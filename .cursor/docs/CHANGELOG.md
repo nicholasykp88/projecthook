@@ -3,6 +3,15 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.55
+
+**`install-mustdo.txt` is short enough to follow: 502 lines down to 291.** It now opens with a QUICK START of
+four steps, and STEP 1 is the one-line install from GitHub, which also updates. The STEP numbers are unchanged,
+so every `ERROR STEP n` from the installer still points at the right place. The four-documents picture and the
+two fallback prompts moved to an APPENDIX (the prompts word for word); the maintainer's history at the end was
+removed. One wrong instruction is gone: the old STEP 1 said running the install again replaces changed files,
+which is only true with `--force` — the one-liner always uses it.
+
 ## 2026-11-25.54
 
 **Saying "I did not check" no longer counts as claiming a check.** The reply checker nudged the AI for "not
