@@ -3,6 +3,12 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.69
+
+**Word Wise gloss is a plain meaning, not a jargon swap.** `.67` used `idempotent (幂等)` — the reader did
+not understand `幂等` either. Gloss = short everyday English *or* simple Chinese explanation; never
+hard→hard. Either language is fine.
+
 ## 2026-11-25.68
 
 **GitHub export is a required release step.** After `svn.py commit`, copy the tracked files into
