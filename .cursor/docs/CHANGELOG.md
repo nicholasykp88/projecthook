@@ -3,10 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.67
+
+**Word Wise tightened in `rules.mdc`.** The `.66` example was `approve (批准)` — an everyday word — so agents
+glossed easy English. Hard/technical examples only; explicit do-not list; at most one gloss; skip if unsure.
+No hook — a checker would false-fire on Chinese in code or logs.
+
 ## 2026-11-25.66
 
 **Four reply rules in `rules.mdc`:** short/firm/clear; name the risk in the reply; Word Wise (Chinese gloss for
 a hard English word once); topic change → `Stopping X. Starting Y.` (a short aside is not a topic change).
+
 
 ## 2026-11-25.65
 

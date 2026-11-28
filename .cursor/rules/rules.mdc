@@ -96,8 +96,10 @@ part. A project that has no document for a job is not asked for one.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
 - **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
   (The plan's `Security:` line stays too.)
-- **Word Wise for hard English.** The first time a hard word appears in a reply, add a short Chinese gloss
-  in parentheses, e.g. `approve (批准)`. Ordinary words stay plain. Keep under 70 lines.
+- **Word Wise for hard English only.** At most one Chinese gloss per reply, and only for a rare or technical
+  word the reader may not know — e.g. `invariant (不变量)`, `idempotent (幂等)`. Never gloss everyday project
+  words: approve, task, file, fix, plan, change, release, risk, next, deploy, commit, hook, log, test, bug.
+  If unsure whether a word is hard, leave it plain. Keep under 70 lines. Prose — no hook checks it.
 - **When the reader changes topic.** Say `Stopping X. Starting Y.` Park the old plan; do not mix both.
   New code needs a new `approve`. A short aside ("sorry, wrong window") is not a topic change.
 - **End every reply with what the reader does next.** The last lines say, in plain words: the exact command to
