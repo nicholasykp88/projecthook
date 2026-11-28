@@ -65,7 +65,7 @@ STEP 5 — ASK FOR A CHANGE
 
     The login button is hard to read. Make it blue.
 
-2. Read the plan the AI shows, then type `approve` (STEP 4).
+2. Read the plan the AI shows, including its `Security:` line, then type `approve` (STEP 4).
 3. Ask for one change at a time. Do not edit files while the AI is working.
 
 
@@ -125,6 +125,8 @@ STEP 8 — CONNECT SVN (required)
     python3 .cursor/hooks/svn.py commit -m "first import"
 
 7. If `check` says `Permission denied`: fix the username, password or key in `svn.conf`, then run it again.
+8. If `commit` says `these added lines look like a key, token or password`: move each value it names
+   (file:line) into an ignored file such as `config.yaml`, read it from there, then commit again.
 
 To look back or go back later:
 

@@ -50,6 +50,7 @@ Next: (nothing planned)
 
 - (not written yet)
 - Reused: <file> `<function>`, or New because: <why nothing fits>
+- Security: <what the change exposes and how it is handled>, or Security: none because <reason>
 - Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>
 - Docs: <file> — <what this change writes there>, or Docs unchanged because: <reason>
 

@@ -308,6 +308,18 @@ def reused_or_new(project: Path) -> str:
     return "missing"
 
 
+# **The plan says what the change risks, before the reader approves it.** Measured: no restatement in five
+# projects named a security consequence, and `svn.py commit` judged file names only, so a key pasted into code
+# would have shipped. One line, read like `Reused:` — the gate checks that it is there, not that it is right.
+def security_stated(project: Path) -> bool:
+    """Whether the restatement has a `Security:` line (a risk and its handling, or `none because …`)."""
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return True
+    return "security:" in hookkit.section(text, "## What I understood").lower()
+
+
 def design_file(project: Path) -> Path | None:
     """The project's design document: the first name in `hookkit.DRAWINGS` that it keeps.
 
@@ -658,15 +670,16 @@ def main() -> int:
     if not hookkit.understood(project):
         where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         return hookkit.deny(
-            f"Fill in `## What I understood` in `{where}` first. Paste these four lines and change the "
+            f"Fill in `## What I understood` in `{where}` first. Paste these five lines and change the "
             "words after each colon:\n"
             "    Asked: what the reader wants, in plain words\n"
             "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
+            "    Security: <what the change exposes and how it is handled>, or Security: none because <reason>\n"
             "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
             "    Docs: <the document this change writes>, or Docs unchanged because: <reason>",
             f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
-            "placeholder. It needs four lines — `Asked:`, `Reused:` or `New because:`, `Read:` naming a "
-            "section of each design document, and `Docs:` saying what you wrote there (or "
+            "placeholder. It needs five lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Read:` "
+            "naming a section of each design document, and `Docs:` saying what you wrote there (or "
             "`Docs unchanged because: <reason>`). Write them, then retry. Their English may be uncertain "
             "and a wrong guess costs a whole turn. **Before writing anything new, read the file map** — "
             "`AGENTS.md` names what owns what, and `ARCHITECTURE.md` holds the rules; a helper that "
@@ -796,6 +809,17 @@ def main() -> int:
             "the rules. Then write either `Reused: <path> ``<name>``` or `New because: <reason>`. A "
             "second copy of a helper drifts from the first: five of eight `showError` copies were "
             "missed when the other three were fixed.",
+        )
+
+    if not security_stated(project):
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"`{where}` does not say what this change risks. The AI must add a `Security:` line to the plan "
+            "and show it to you before you approve.",
+            f"Edit blocked: the restatement in {where} has no `Security:` line. Add one that names what the "
+            "change exposes and how it is handled — input checked, permission enforced, no secret in code — "
+            "or `Security: none because <reason>`. Show the reader the updated plan; a changed plan needs "
+            "their `approve` again.",
         )
 
     # **Approval before code, at the edit and not only at the deploy.** Measured: fifteen edits went into

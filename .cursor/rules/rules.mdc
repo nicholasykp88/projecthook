@@ -4,7 +4,7 @@ alwaysApply: true
 
 # How to work here
 
-Nine principles. Long explanations live in `@.cursor/rules/principles.mdc` — read it when a rule
+Ten principles. Long explanations live in `@.cursor/rules/principles.mdc` — read it when a rule
 needs justifying; the list below is what you follow.
 
 ## Which document answers which question
@@ -30,7 +30,7 @@ part. A project that has no document for a job is not asked for one.
 | **debug a reported fault** | the journal for the reported window, then the flow file's trace for that feature | the design file's "things that have bitten us" list, if it was a new trap |
 | **add a test** | `AGENTS.md` "Testing" — the safe instance and the exact command | the test file; `WORKFLOW.md` `Tested:` |
 | **instrument an event** | the design file's logging section — which logger, what may be written | the code; `WORKFLOW.md` `Log:` |
-| **release / restart** | `AGENTS.md` "Every change ships as a release" | the release stamp, the Release page, the design file's stamp |
+| **release / restart** | `AGENTS.md` "Every change ships as a release" | the release stamp, the Release page, the design file's stamp; then `svn.py commit` — the restart waits until nothing is uncommitted |
 | **propose new work** | the backlog `AGENTS.md` names, if any — it may already be agreed and deferred | that file |
 | **change a hook** | `.cursor/hooks/README.md` — what each hook does, with its measured evidence | that README, its table row |
 | **judge whether a rule applies** | `.cursor/rules/principles.mdc` — the evidence behind each principle | nothing; it is reference |
@@ -44,8 +44,9 @@ part. A project that has no document for a job is not asked for one.
    — if you cannot name what breaks without it, do not add it. Remove what you replaced.
 3. **Evidence, not theory.** Reproduce it, then measure it. A screenshot is not evidence of
    behaviour. When a fix is deployed, prove it arrived. If you were wrong, say so plainly.
-4. **Ask, then act.** Show what you understood: structure, root cause, plan, files, risks. Then stop
-   for approval. When the reader's English is unclear, restate it and let them confirm.
+4. **Ask, then act.** Show what you understood: structure, root cause, plan, files, risks — and a
+   `Security:` line saying what the change exposes and how it is handled, or `Security: none because …`.
+   Then stop for approval. When the reader's English is unclear, restate it and let them confirm.
 
    **How approval is given — and the agent writes the line.** The reader types **`approve`** in the chat.
    `remember-prompt.py` records it, and `gate-understanding.py` then lets **you** set `Approved: yes` in
@@ -54,7 +55,11 @@ part. A project that has no document for a job is not asked for one.
    reader to open the file and change line 7, twice, while the gate would have accepted its own write. Say
    what the plan is, ask for the word, then set the line and continue.
    **Any form of the word counts** — `approve`, `approved`, `I approve`. Not `approval` ("the approval
-   process"), not `yes`/`ok`/`go` (ordinary sentences), and `not approved` cancels it.
+   process"), not `yes`/`ok`/`go` (ordinary sentences). `not approved`, `stop` or `cancel` in a short message
+   cancels it.
+   **Write the plan first, then set the line.** The approval covers the restatement as it reads when
+   `Approved: yes` is written; **a changed plan needs a new `approve`** — code edits are refused until then.
+   `Read:`, `Docs:`, `Tested:` and `Log:` are evidence and may be filled in afterwards.
 5. **Human-maintainable code.** Clear over clever. Explicit over magic. Never use `any`. Types
    before implementation.
 6. **Document in the same change.** A change is not finished until it is written down — in the
@@ -78,9 +83,10 @@ part. A project that has no document for a job is not asked for one.
 ## Replying
 
 - **Start every reply with TLDR.** No exceptions.
-- **Keep it under 70 lines.** `nudge-reply.py` refuses anything longer, so a reply over that is refused
-  after it was written — a whole turn spent on length. Answer in the short form first; detail only when
-  asked for it.
+- **Keep it under 70 lines.** `nudge-reply.py` asks for a shorter reply after a longer one is sent — a whole
+  turn spent on length. Answer in the short form first; detail only when asked for it.
+- **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command
+  run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
 - **Always reply in English**, whatever language the code, logs or the question are in. Prose — no hook checks it.
 - When the user's English is unclear, restate what you understood before answering. Prose — no hook checks it.
 - **End every reply with what the reader does next.** The last lines say, in plain words: the exact command to

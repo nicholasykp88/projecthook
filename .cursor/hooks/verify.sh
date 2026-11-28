@@ -103,7 +103,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see.")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.")
 path.write_text(text)
 PY
 # **The approval line is the reader's.** Measured: a session asked to *discuss* a ticket wrote
@@ -113,7 +113,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see.")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.")
 path.write_text(text)
 PY
 check "the agent setting Approved: yes -> refused" deny gate-understanding.py \
@@ -355,6 +355,15 @@ PY2
 check "a restatement naming the existing code -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
+# **The plan names what the change risks.** Measured: no restatement in five projects said anything about
+# security, and the reader approved plans without seeing it. Only this line differs between the two cases.
+sed -i 's/ Security: none because it is a test fixture\././' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "a restatement with no Security line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+sed -i 's/`alertFor`\./`alertFor` Security: none because it is a test fixture./' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "'Security: none because …' -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
 
 echo
 echo "2. The guard on the guardrails"
@@ -572,7 +581,7 @@ Next: deploy
 
 ## What I understood
 
-- a real restatement, so only the doc check can refuse this deploy\n- Reused: the fixture's own helper
+- a real restatement, so only the doc check can refuse this deploy\n- Reused: the fixture's own helper\n- Security: none because test
 
 ## What the programmer wants
 
@@ -1182,6 +1191,7 @@ Release: 2026-01-01-1
 
 - Asked: t
 - Reused: nothing
+- Security: none because test
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 - Tested: fixture -> ok
@@ -1223,6 +1233,7 @@ Next: -
 
 - Asked: t
 - Reused: nothing
+- Security: none because test
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 - Tested: fixture -> ok
@@ -1311,6 +1322,7 @@ Next: -
 
 - Asked: t
 - Reused: nothing
+- Security: none because test
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 EOF
@@ -1441,7 +1453,7 @@ printf '# a\n\n## Invariants\n\n1. x\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$CGR/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$CGR/.cursor/docs/AGENTS.md"
 printf '# Changelog\n\n## 2026-01-01.1\n\n- something\n' > "$CGR/.cursor/docs/CHANGELOG.md"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$CGR" >/dev/null 2>&1
 KITDIR="$CGR/.cursor/hooks" check "a changelog kept, not named in Read: -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
@@ -1469,7 +1481,7 @@ KITDIR=""
 # for one.
 HARD="$PROBE/hard"
 mkdir -p "$HARD/.cursor/docs"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$HARD/.cursor/docs/FLOW.md"
 mkdir -p "$HARD/.cursor/docs/ARCHITECTURE.md"
 "$KIT/install.sh" "$HARD" >/dev/null 2>&1
@@ -1498,7 +1510,7 @@ printf '<p class="bugfix-day">1 January 2026</p>\n' > "$RESET/templates/bugfix.h
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$RESET/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay.\n' > "$RESET/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$RESET/.cursor/docs/AGENTS.md"
-printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Security: none because test\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$RESET" >/dev/null 2>&1
 python3 - "$RESET" <<'PY'
 import sys
@@ -1555,7 +1567,7 @@ printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LOGF/templates/bugfix.ht
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$LOGF/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$LOGF/.cursor/docs/AGENTS.md"
-printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$LOGF" >/dev/null 2>&1
 printf '{"command":"systemctl restart logfile","hook_event_name":"afterShellExecution"}' \
   | python3 "$LOGF/.cursor/hooks/gate-release.py" >/dev/null 2>&1
@@ -1665,7 +1677,7 @@ printf 'x = 1\n' > "$AWAY/app.py"
 KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""
-printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
 KITDIR="$AWAY/.cursor/hooks" check "the same project, once filled in -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
@@ -1924,7 +1936,7 @@ from pathlib import Path
 path = Path(sys.argv[1])
 path.write_text(path.read_text()
                 .replace("- (not written yet)",
-                         "- the job\n- Reused: nothing\n"
+                         "- the job\n- Reused: nothing\n- Security: none because test\n"
                          "- Read: ARCHITECTURE.md — layout; FLOW.md — traces\n"
                          "- Docs: ARCHITECTURE.md — the layout section")
                 .replace("Approved: no", "Approved: yes"))
@@ -2761,6 +2773,7 @@ Next: -
 
 - Asked: t
 - Reused: nothing
+- Security: none because test
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 - Tested: fixture -> ok
@@ -2804,9 +2817,10 @@ fi
 
 if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
   mkdir -p "$PROBE/repos" && svnadmin create "$PROBE/repos/svnproj"
-  SECRET="pw-$RANDOM-never-printed"
+  # Named SVN_PW, not after the word the commit scan looks for: every project commits this file in its first import.
+  SVN_PW="pw-$RANDOM-never-printed"
   printf '# mine\nurl: file://%s/repos/svnproj\nusername: tester\npassword: %s\npem: /nonexistent/key.pem\n' \
-    "$PROBE" "$SECRET" > "$SV/.cursor/svn.conf"
+    "$PROBE" "$SVN_PW" > "$SV/.cursor/svn.conf"
   sv_out="$("$KIT/install.sh" "$SV" 2>&1)"
   if grep -q 'STEP 8 (SVN) — pem /nonexistent/key.pem does not exist' <<< "$sv_out" \
      && grep -q '^url: file://' "$SV/.cursor/svn.conf"; then
@@ -2893,6 +2907,23 @@ print(result['permission'], result.get('user_message', ''))
     FAIL=$((FAIL + 1))
   fi
   svn propset -q svn:ignore "$(printf 'data\nconfig.yaml')" "$SV"
+  # **A secret inside code has no risky name** — the file-name check above passes `app.py`. The added lines are
+  # scanned, and the refusal names file and line, never the value.
+  FAKE_KEY="live$RANDOM-not-a-real-key"
+  printf 'import os\napi_key = "%s"\n' "$FAKE_KEY" > "$SV/app.py"
+  scan_out="$(python3 "$KIT/svn.py" commit "$SV" -m "release 1" 2>&1)"; scan_rc=$?
+  if [ "$scan_rc" -eq 1 ] && grep -q '^commit refused: .*app.py:2' <<< "$scan_out" \
+     && ! grep -qF "$FAKE_KEY" <<< "$scan_out$(cat "$KIT/decisions.log" 2>/dev/null)" \
+     && grep -q $'\tsvn.py\tcommit refused\tsvnproj: 1 added line(s) look like a secret: app.py:2' "$KIT/decisions.log" 2>/dev/null \
+     && [ -z "$(svn list "file://$PROBE/repos/svnproj" 2>/dev/null)" ]; then
+    printf '  PASS  %-46s refused at app.py:2, value hidden\n' "a key pasted into code is refused"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s exit %s: %s\n' "a key pasted into code is refused" "$scan_rc" \
+      "$(tr '\n' ' ' <<< "$scan_out" | cut -c1-200)"
+    FAIL=$((FAIL + 1))
+  fi
+  printf 'import os\napi_key = os.environ["API_KEY"]\n' > "$SV/app.py"
   commit_out="$(python3 "$KIT/svn.py" commit "$SV" -m "release 1" 2>&1)"
   gate_out="$(sv_gate)"
   if [ "$gate_out" = "allow " ]; then
@@ -2987,7 +3018,7 @@ module.record_deploy(Path('.'), '', '2026-01-02 09:00', svn.revision(Path('.')))
     FAIL=$((FAIL + 1))
   fi
   cp "$PROBE/svn.conf.saved" "$SV/.cursor/svn.conf"
-  if grep -qF "$SECRET" <<< "$sv_out$wrong_out$checkout_out$risky_out$commit_out$log_out$diff_out$revert_out$gate_out$(cat "$SV/.cursor/hooks/decisions.log" 2>/dev/null)"; then
+  if grep -qF "$SVN_PW" <<< "$sv_out$wrong_out$checkout_out$risky_out$scan_out$commit_out$log_out$diff_out$revert_out$gate_out$(cat "$SV/.cursor/hooks/decisions.log" 2>/dev/null)"; then
     printf '  FAIL  %-46s printed\n' "the password reaches no output and no log"
     FAIL=$((FAIL + 1))
   else

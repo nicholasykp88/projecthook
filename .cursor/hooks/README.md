@@ -338,6 +338,7 @@ change went through without it:
 |---|---|---|
 | `Asked:` / plain words | a restatement exists at all | the section is empty or the placeholder |
 | `Reused: <path> <name>` or `New because: <why>` | the agent looked for what already does the job | neither line is present |
+| `Security: <risk and handling>` or `Security: none because <why>` | the plan says what the change exposes, before the reader approves it (since `2026-11-25.58`) | the line is absent |
 | `Read: ARCHITECTURE.md — <section>` | **which sections it actually used** — of `FLOW.md` too, and of `CHANGELOG.md` once the project keeps one (no TODO marker) | the file is named but nothing in it, or a kept document is not named |
 | `Docs: ARCHITECTURE.md — <what changed>` | **what the change wrote into a design document** | absent, unless `Docs unchanged because: <reason>` |
 

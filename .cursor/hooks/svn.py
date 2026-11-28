@@ -63,6 +63,19 @@ KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.jso
 # stopped it. Matched by name, because the content cannot be judged.
 RISKY_NAMES = ("*.db", "*.sqlite", "*.sqlite3", "*.key", "*.crt", ".env", "config.yaml")
 RISKY_FOLDERS = ("data",)
+# **A secret inside a file has no risky name.** These shapes are matched on the lines a commit adds: a private
+# key block, the token formats of AWS, GitHub, Slack and OpenAI, and a quoted value of 8+ characters assigned to
+# password, secret, api_key or token. An unquoted YAML value is not matched, because config files are ignored
+# (`RISKY_NAMES`) and code assigns strings with quotes.
+SECRET_SHAPES = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|\bgh[pousr]_[A-Za-z0-9]{36,}"
+    r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"
+    r"|\bsk-[A-Za-z0-9_-]{20,}"
+    r"|(?i:\b(?:password|passwd|secret|api_?key|token)\b[\"']?\s*[:=]\s*[\"'][^\"'\s]{8,}[\"'])"
+)
+HUNK_START = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
 
 LOCAL_TIMEOUT = 5
 SERVER_TIMEOUT = 120
@@ -334,6 +347,30 @@ def risky_additions(status_output: str) -> list[str]:
     return found
 
 
+def secret_lines(diff_output: str) -> list[str]:
+    """`path:line` for each line `svn diff` shows as added that has the shape of a secret. Never the value."""
+    found: list[str] = []
+    path = ""
+    line_number = 0
+    for line in diff_output.splitlines():
+        if line.startswith("Index: "):
+            path = line[len("Index: "):].strip()
+            continue
+        hunk = HUNK_START.match(line)
+        if hunk:
+            line_number = int(hunk.group(1))
+            continue
+        if line.startswith(("+++ ", "--- ")):
+            continue
+        if line.startswith("+"):
+            if SECRET_SHAPES.search(line):
+                found.append(f"{path}:{line_number}")
+            line_number += 1
+        elif not line.startswith("-"):
+            line_number += 1
+    return found
+
+
 def commit(project: Path, config: SvnConfig, message: str) -> int:
     if not message:
         print('commit needs a message: svn.py commit -m "<release>"')
@@ -364,6 +401,17 @@ def commit(project: Path, config: SvnConfig, message: str) -> int:
         print(f"commit refused: these look like data or secrets and would be uploaded: {'; '.join(risky[:10])}{more}")
         print("ignore them first (install-mustdo.txt STEP 8), e.g. in their folder: svn propset svn:ignore "
               "\"<name>\" <folder> — then commit again")
+        return 1
+    diff = run(project, None, ["svn", "diff", "--internal-diff"], server=False, timeout=SERVER_TIMEOUT)
+    secrets = secret_lines(diff.output)
+    if secrets:
+        more = f" and {len(secrets) - 10} more" if len(secrets) > 10 else ""
+        hookkit.record("commit refused", f"{project.name}: {len(secrets)} added line(s) look like a secret: "
+                                         f"{'; '.join(secrets[:10])}")
+        print(f"commit refused: these added lines look like a key, token or password: "
+              f"{'; '.join(secrets[:10])}{more}")
+        print("move each value into an ignored file (e.g. config.yaml, STEP 8) and read it from there — "
+              "then commit again")
         return 1
     for line in status.output.splitlines():
         if line.startswith("!"):

@@ -3,6 +3,21 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.58
+
+**Two security checks, and the rules brought up to date.**
+
+- **Every plan says what it risks.** Code edits are refused until the plan in `WORKFLOW.md` has a `Security:` line
+  — what the change exposes and how it is handled, or `Security: none because …`. You see it before you type
+  `approve`. Existing projects: the AI's next plan needs this line.
+- **A key pasted into code is not committed.** `svn.py commit` reads the lines a commit adds and refuses private
+  keys, AWS/GitHub/Slack/OpenAI tokens, and quoted passwords or API keys of 8+ characters. It names file and line,
+  never the value. File names were already checked; now the content is too.
+- **`rules.mdc` matches the hooks again:** ten principles, not nine; a changed plan needs a new `approve`; write the
+  plan before `Approved: yes`; a short `stop` or `cancel` cancels; the 70-line check asks for a shorter reply
+  rather than refusing; a check may be claimed only in a turn that ran it; a release is committed to SVN before
+  the restart.
+
 ## 2026-11-25.57
 
 **The two prompts in `install-mustdo.txt` now say who they are for.** "This project is new. Fill in three
