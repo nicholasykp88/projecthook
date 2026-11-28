@@ -12,7 +12,8 @@ STEP 1 — INSTALL (and every update)
 
     rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force /path/to/workspace
 
-2. Only if you see `ERROR nginx`: add this line inside that site's `server { }` block:
+2. Only if the install printed `ERROR nginx` (your project is inside a website folder, so anyone
+   could download .cursor/svn.conf): add this line inside that site's `server { }` block:
 
     location ~ /\. { deny all; }
 
@@ -50,9 +51,16 @@ STEP 4 — CONNECT SVN
     password: <your password>        <- or leave empty and fill pem
     pem:      /root/pem/<key>.pem    <- or leave empty and fill password
 
-3. Create the repository. Paste. <admin> is a user that can sudo on the SVN server:
+3. Create the repository. <admin> is a user that can sudo on the SVN server (not your svn user).
+   Paste ONE of these:
+
+   If <admin> logs in with a PEM key:
 
     ssh -t -i /root/pem/<admin key>.pem <admin>@<your server> sudo /var/svn/add_project_folder.sh <project name>
+
+   If <admin> logs in with a password (it asks twice: login, then sudo):
+
+    ssh -t <admin>@<your server> sudo /var/svn/add_project_folder.sh <project name>
 
    "is an existing repository" is fine. Go on.
 

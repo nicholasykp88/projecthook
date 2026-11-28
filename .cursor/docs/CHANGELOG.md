@@ -3,6 +3,15 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.61
+
+**`install-mustdo.txt`: two lines made clear.**
+
+- STEP 1 point 2 says why the nginx line exists: the project is inside a website folder, so anyone could download
+  `.cursor/svn.conf`. Only when the install printed `ERROR nginx`.
+- STEP 4 point 3 offers two labelled lines — the admin logs in with a PEM key, or with a password (asked twice:
+  login, then sudo). Paste one.
+
 ## 2026-11-25.60
 
 **`install-mustdo.txt` is copy and paste, step by step.** Found while installing `/scripts/firewall`.
