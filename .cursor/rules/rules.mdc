@@ -94,6 +94,15 @@ part. A project that has no document for a job is not asked for one.
 - **Always reply in English**, whatever language the code, logs or the question are in. Prose — no hook checks it.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
 - **End every reply with what the reader does next.** The last lines say, in plain words: the exact command to
- run or word to type, anything they must not do, or "nothing — it is finished". One action per line. Measured:
- the reader had to ask "what should I do?" after a reply whose next step was buried mid-message. Prose — no
- hook checks it.
+  run or word to type, anything they must not do, or "nothing — it is finished". One action per line. Measured:
+  the reader had to ask "what should I do?" after a reply whose next step was buried mid-message. Prose — no
+  hook checks it.
+- **After a restart/release succeeds, end with this fixed block** (do not replace it with a sentence). Numbers
+  come from `WORKFLOW.md` `Release:` and `Last deploy:` after the gate wrote them. No SVN → drop `· SVN r<N>`.
+  Measured: organization releases 199–201 said "Release X is live" in prose, and the reader still asked
+  `deployed?`. Prose — no hook checks it.
+  ```
+  Released: <stamp> · SVN r<N> · live since <HH:MM>
+  What you do next:
+  - <one action, or nothing — it is finished>
+  ```

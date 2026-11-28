@@ -3,6 +3,12 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.65
+
+**After every successful restart, end with a fixed `Released:` block.** Stamp, SVN revision and time in one
+standing shape — not a sentence buried in the reply. Measured: organization 199–201 said "Release X is live" and
+the reader still asked `deployed?`.
+
 ## 2026-11-25.64
 
 **When the request is unclear: be specific, translate, or give choices.** Written into `rules.mdc` (rule 4 and
