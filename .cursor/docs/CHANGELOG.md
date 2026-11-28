@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.60
+
+**`install-mustdo.txt` is copy and paste, step by step.** Found while installing `/scripts/firewall`.
+
+- Every action is a paste block or one click; the only typing is filling the blanks in `svn.conf`, which the
+  install creates. Nothing is created by hand.
+- STEP 2: open a NEW Agent chat — the documents are created only when a chat starts. The firewall window's old
+  chat (opened before the install) never created them.
+- STEP 4: the repository is created with `ssh -t -i <admin key> <admin>@<server> sudo …` — without `-t` sudo cannot
+  ask for its password, and the SVN user (`vega`) is not allowed to sudo. "is an existing repository" is fine.
+  The pem line is marked "ONLY IF YOU USE A PEM KEY".
+- Running `verify.sh` is no longer an install step (it tests the kit). PROMPT A/B are only for `ERROR STEP 3`.
+
 ## 2026-11-25.59
 
 **`install-mustdo.txt` is an installation guide only — five steps.**

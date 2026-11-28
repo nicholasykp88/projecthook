@@ -1,103 +1,98 @@
 HOW TO INSTALL PROJECTHOOK
 ==========================
 
-If something goes wrong at any step: paste what you see into the Cursor chat and ask "why?".
-If the kit itself is wrong: open an issue at https://github.com/nicholasykp88/projecthook/issues
+Copy each indented block, paste it into the terminal, press Enter. Change only the <...> parts.
+Stuck? Paste what you see into the Cursor chat and ask "why?".
 
 
-STEP 1 — INSTALL OR UPDATE
---------------------------
+STEP 1 — INSTALL (and every update)
+-----------------------------------
 
-1. Change `/path/to/workspace` to the folder that holds your projects (or to one project), then run:
+1. Paste. Change /path/to/workspace to your projects folder (or one project):
 
     rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force /path/to/workspace
 
-2. Run the same line again for every update.
-3. A new project gets the kit only with its own path: `... install.sh --force /path/to/myproject`.
-4. If you see `ERROR nginx`: add this line to that site's `server { }` block, then run `nginx -s reload`:
+2. Only if you see `ERROR nginx`: add this line inside that site's `server { }` block:
 
     location ~ /\. { deny all; }
 
+   Then paste:
 
-STEP 2 — OPEN THE PROJECT IN A NEW WINDOW
------------------------------------------
-
-1. In Cursor: File > New Window > Open Folder > `/path/to/myproject` (the project, not the folder above it).
+    nginx -s reload
 
 
-STEP 3 — LET THE AI FILL IN THE DOCUMENTS
------------------------------------------
+STEP 2 — OPEN THE PROJECT
+-------------------------
 
-1. Paste nothing. The AI starts by itself and fills in the documents in `.cursor/docs/` from your code.
-2. When it shows what it wrote, read the first two sections of `.cursor/docs/ARCHITECTURE.md`.
-   If they describe a program you do not recognise, tell the AI what is wrong.
-3. If the AI did not start by itself, paste PROMPT A (project has code) or PROMPT B (empty project) below.
+1. In Cursor: File > New Window > Open Folder > /path/to/myproject
+2. Open a NEW Agent chat: click + (New Chat).
+   The documents are created only when a new chat starts. An old chat never creates them.
+
+
+STEP 3 — WAIT FOR THE AI
+------------------------
+
+1. In that new chat, paste nothing. Wait: the AI creates the documents and shows you what it wrote.
+2. If it describes your program wrongly, tell it in the chat.
 
 
 STEP 4 — CONNECT SVN
 --------------------
 
-1. Put your key in `/root/pem/` (skip if you use a password):
+1. ONLY IF YOU USE A PEM KEY TO ACCESS SVN (skip if you use a password). Paste. Change <key>:
 
-    mkdir -p /root/pem && chmod 700 /root/pem
-    mv <your key>.pem /root/pem/ && chmod 400 /root/pem/<your key>.pem
+    mkdir -p /root/pem && chmod 700 /root/pem && mv <key>.pem /root/pem/ && chmod 400 /root/pem/<key>.pem
 
-2. Open `/path/to/myproject/.cursor/svn.conf` and fill in (the repository name must be the project's name):
+2. Open /path/to/myproject/.cursor/svn.conf (the install made it) and fill in the blanks:
 
     url:      svn+ssh://<your server>/<project name>
     username: <your svn user>
-    password: <your password>          <- or leave empty and use pem
-    pem:      /root/pem/<your key>.pem <- or leave empty and use password
+    password: <your password>        <- or leave empty and fill pem
+    pem:      /root/pem/<key>.pem    <- or leave empty and fill password
 
-3. If the repository does not exist yet, create it on your SVN server, for example:
+3. Create the repository. Paste. <admin> is a user that can sudo on the SVN server:
 
-    ssh <admin>@<your server> sudo /var/svn/add_project_folder.sh <project name>
+    ssh -t -i /root/pem/<admin key>.pem <admin>@<your server> sudo /var/svn/add_project_folder.sh <project name>
 
-4. Run, one at a time:
+   "is an existing repository" is fine. Go on.
+
+4. Paste:
 
     cd /path/to/myproject
     python3 .cursor/hooks/svn.py check
     python3 .cursor/hooks/svn.py checkout
     python3 .cursor/hooks/svn.py status
 
-5. In the `status` list, find secrets and data (`config.yaml`, databases, uploads, logs). Ignore each one:
+5. A secret or data file in that list (config.yaml, a database, logs)? Paste once per file:
 
     svn propset svn:ignore "config.yaml" .
 
-6. Make the first commit:
+6. Paste:
 
     python3 .cursor/hooks/svn.py commit -m "first import"
 
-7. If `check` says `Permission denied`: fix the username, password or key in `svn.conf`, then run it again.
-8. If `commit` says `these added lines look like a key, token or password`: move each value it names
-   (file:line) into an ignored file such as `config.yaml`, read it from there, then commit again.
+   "Permission denied"            -> fix svn.conf, paste point 4 again.
+   "look like a key or password"  -> move that value into config.yaml, paste point 6 again.
 
 
-STEP 5 — CHECK THE INSTALL
---------------------------
+STEP 5 — CHECK
+--------------
 
-1. Run the STEP 1 line again. It is done when the last line says:
+1. Paste the STEP 1 line again. Done when the last line is:
 
     install-mustdo: every step a file can prove is done.
 
-2. Any `ERROR STEP n` line names the step above to do again:
+2. Each ERROR line says which step to redo:
 
-    ERROR  STEP 1 — no `Docs: …check-drift.py` line  run the STEP 1 line again
-    ERROR  STEP 2 — <files> not in .cursor/docs/     do STEP 2
-    ERROR  STEP 3 — <file> is still a template       do STEP 3
-    ERROR  STEP 4 (SVN) — <what is wrong>            do STEP 4
-    ERROR  nginx — <project> is inside the nginx root
-                                                     do STEP 1, point 4
-
-3. Run the kit's own tests:
-
-    cd /path/to/myproject && ./.cursor/hooks/verify.sh
-
-   If any line says FAIL, open an issue at https://github.com/nicholasykp88/projecthook/issues and paste it.
+    ERROR  STEP 1 ...        paste the STEP 1 line again
+    ERROR  STEP 2 ...        do STEP 2
+    ERROR  STEP 3 ...        open a new chat and paste PROMPT A (has code) or PROMPT B (empty) below
+    ERROR  STEP 4 (SVN) ...  do STEP 4
+    ERROR  nginx ...         do STEP 1, point 2
 
 
 ====================================================================================================
-PROMPTS FOR STEP 3 (only if the AI did not start by itself)
+PROMPTS (only for ERROR STEP 3)
 ====================================================================================================
 
 
