@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.59
+
+**`install-mustdo.txt` is an installation guide only — five steps.**
+
+- Kept: 1 install or update, 2 open the project, 3 the AI fills the documents, 4 connect SVN, 5 check the install
+  (errors table and `verify.sh`). PROMPT A/B are unchanged, word for word.
+- Removed, because they are daily use, not installation: approving a plan, asking for a change, SVN log/diff/revert,
+  "when the kit refuses…", the DO NOT list, the four-documents table. The AI asks for `approve` itself.
+- The step numbers the kit prints follow: the drift-line error is now `STEP 1` (run the install line again), SVN is
+  `STEP 4` (was 8) in `install.sh`, `svn.py` and `svn.conf.template`. STEP 2 and 3 are unchanged.
+
 ## 2026-11-25.58
 
 **Two security checks, and the rules brought up to date.**

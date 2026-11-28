@@ -8,7 +8,7 @@
 #   pem       full path to the key, e.g. /root/pem/<name>.pem — keep keys in /root/pem/, never in the project
 #
 # Then: python3 .cursor/hooks/svn.py check, and python3 .cursor/hooks/svn.py checkout.
-# The steps are in .cursor/docs/install-mustdo.txt, STEP 8.
+# The steps are in .cursor/docs/install-mustdo.txt, STEP 4.
 url:
 username:
 password:

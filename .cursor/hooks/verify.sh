@@ -2787,7 +2787,7 @@ else
   printf '  FAIL  %-46s %s\n' "install writes svn.conf, root-only" "$(stat -c '%a' "$SV/.cursor/svn.conf" 2>&1)"
   FAIL=$((FAIL + 1))
 fi
-if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 8 (SVN) — .*has no url' <<< "$sv_out" \
+if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 4 (SVN) — .*has no url' <<< "$sv_out" \
    && grep -q 'files copied' <<< "$sv_out"; then
   printf '  PASS  %-46s ERROR, exit 1, files copied\n' "an empty svn.conf is an install-mustdo error"
   PASS=$((PASS + 1))
@@ -2806,11 +2806,11 @@ fi
 for doc in ARCHITECTURE FLOW AGENTS; do printf '# %s\n\nfilled from the code\n' "$doc" > "$SV/.cursor/docs/$doc.md"; done
 sed -i '/check-drift/d' "$SV/.cursor/docs/WORKFLOW.md"
 sv_check="$("$KIT/install.sh" --check "$SV" 2>&1)"; sv_rc=$?
-if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 7' <<< "$sv_check" && grep -q 'This copy is current' <<< "$sv_check"; then
-  printf '  PASS  %-46s ERROR, exit 1\n' "--check reports install-mustdo too (STEP 7)"
+if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 1' <<< "$sv_check" && grep -q 'This copy is current' <<< "$sv_check"; then
+  printf '  PASS  %-46s ERROR, exit 1\n' "--check reports install-mustdo too (STEP 1)"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s exit %s\n' "--check reports install-mustdo too (STEP 7)" "$sv_rc"
+  printf '  FAIL  %-46s exit %s\n' "--check reports install-mustdo too (STEP 1)" "$sv_rc"
   FAIL=$((FAIL + 1))
 fi
 "$KIT/install.sh" "$SV" >/dev/null 2>&1
@@ -2822,7 +2822,7 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
   printf '# mine\nurl: file://%s/repos/svnproj\nusername: tester\npassword: %s\npem: /nonexistent/key.pem\n' \
     "$PROBE" "$SVN_PW" > "$SV/.cursor/svn.conf"
   sv_out="$("$KIT/install.sh" "$SV" 2>&1)"
-  if grep -q 'STEP 8 (SVN) — pem /nonexistent/key.pem does not exist' <<< "$sv_out" \
+  if grep -q 'STEP 4 (SVN) — pem /nonexistent/key.pem does not exist' <<< "$sv_out" \
      && grep -q '^url: file://' "$SV/.cursor/svn.conf"; then
     printf '  PASS  %-46s named, file kept\n' "a missing pem is named; a filled svn.conf is kept"
     PASS=$((PASS + 1))
@@ -3053,7 +3053,7 @@ HOLD="$PROBE/svnhold"
 mkdir -p "$HOLD/one/.cursor/docs"
 printf '## What I understood\n\n- x\n' > "$HOLD/one/.cursor/docs/WORKFLOW.md"
 hold_out="$("$KIT/install.sh" "$HOLD" 2>&1)"; hold_rc=$?
-if [ "$hold_rc" -eq 1 ] && grep -q '^    ERROR  STEP 8' <<< "$hold_out" \
+if [ "$hold_rc" -eq 1 ] && grep -q '^    ERROR  STEP 4' <<< "$hold_out" \
    && grep -q 'have install-mustdo steps not done' <<< "$hold_out"; then
   printf '  PASS  %-46s shown, exit 1\n' "the folder table shows install-mustdo errors"
   PASS=$((PASS + 1))

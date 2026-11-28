@@ -1,5 +1,5 @@
-HOW TO INSTALL AND USE PROJECTHOOK
-==================================
+HOW TO INSTALL PROJECTHOOK
+==========================
 
 If something goes wrong at any step: paste what you see into the Cursor chat and ask "why?".
 If the kit itself is wrong: open an issue at https://github.com/nicholasykp88/projecthook/issues
@@ -13,9 +13,8 @@ STEP 1 — INSTALL OR UPDATE
     rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force /path/to/workspace
 
 2. Run the same line again for every update.
-3. Read the `ERROR STEP n` lines at the end. Each one is a step below that you have not done yet.
-4. A new project gets the kit only with its own path: `... install.sh --force /path/to/myproject`.
-5. If you see `ERROR nginx`: add this line to that site's `server { }` block, then run `nginx -s reload`:
+3. A new project gets the kit only with its own path: `... install.sh --force /path/to/myproject`.
+4. If you see `ERROR nginx`: add this line to that site's `server { }` block, then run `nginx -s reload`:
 
     location ~ /\. { deny all; }
 
@@ -24,74 +23,19 @@ STEP 2 — OPEN THE PROJECT IN A NEW WINDOW
 -----------------------------------------
 
 1. In Cursor: File > New Window > Open Folder > `/path/to/myproject` (the project, not the folder above it).
-2. Run:
-
-    ls /path/to/myproject/.cursor/docs/
-
-3. Expect: `WORKFLOW.md  ARCHITECTURE.md  FLOW.md  AGENTS.md`.
-4. If one is missing, run this, paste the output into the Cursor chat, and ask "why are the documents missing?":
-
-    cat /path/to/myproject/.cursor/hooks/decisions.log
 
 
 STEP 3 — LET THE AI FILL IN THE DOCUMENTS
 -----------------------------------------
 
-1. Paste nothing. The AI starts by itself and fills ARCHITECTURE.md, FLOW.md and AGENTS.md from your code.
-2. Wait until it shows you what it wrote.
-3. Open `.cursor/docs/ARCHITECTURE.md` and read the first two sections.
-4. If they describe a program you do not recognise, tell the AI in the chat what is wrong.
-5. If the AI did not start by itself, paste PROMPT A (project has code) or PROMPT B (empty project) from the
-   APPENDIX into the chat.
+1. Paste nothing. The AI starts by itself and fills in the documents in `.cursor/docs/` from your code.
+2. When it shows what it wrote, read the first two sections of `.cursor/docs/ARCHITECTURE.md`.
+   If they describe a program you do not recognise, tell the AI what is wrong.
+3. If the AI did not start by itself, paste PROMPT A (project has code) or PROMPT B (empty project) below.
 
 
-STEP 4 — APPROVE THE PLAN
--------------------------
-
-1. Wait until the AI shows its plan.
-2. Type in the chat:
-
-    approve
-
-3. Do not edit any file yourself. The AI sets `Approved: yes`.
-4. To cancel, type `not approved`.
-5. When the AI wants to restart a service, Cursor asks you. Click allow only if the release is what you want.
-
-
-STEP 5 — ASK FOR A CHANGE
--------------------------
-
-1. Type what you want in the chat, for example:
-
-    The login button is hard to read. Make it blue.
-
-2. Read the plan the AI shows, including its `Security:` line, then type `approve` (STEP 4).
-3. Ask for one change at a time. Do not edit files while the AI is working.
-
-
-STEP 6 — CHECK THE KIT WORKS
-----------------------------
-
-1. Run:
-
-    cd /path/to/myproject && ./.cursor/hooks/verify.sh
-
-2. Expect the last line to end with `0 failed`.
-3. If not, open an issue at https://github.com/nicholasykp88/projecthook/issues and paste the FAIL lines.
-
-
-STEP 7 — DOCUMENT DRIFT CHECK
------------------------------
-
-1. Do nothing: the install adds this line to `.cursor/docs/WORKFLOW.md`:
-
-    Docs: python3 .cursor/hooks/check-drift.py --check .
-
-2. If `ERROR STEP 7` appears, run the STEP 1 line again.
-
-
-STEP 8 — CONNECT SVN (required)
--------------------------------
+STEP 4 — CONNECT SVN
+--------------------
 
 1. Put your key in `/root/pem/` (skip if you use a password):
 
@@ -128,52 +72,33 @@ STEP 8 — CONNECT SVN (required)
 8. If `commit` says `these added lines look like a key, token or password`: move each value it names
    (file:line) into an ignored file such as `config.yaml`, read it from there, then commit again.
 
-To look back or go back later:
 
-    python3 .cursor/hooks/svn.py log                 # last 10 commits
-    python3 .cursor/hooks/svn.py diff -r 3           # what commit 3 changed
-    python3 .cursor/hooks/svn.py revert -r 3         # files back to commit 3, then:
-    python3 .cursor/hooks/svn.py commit -m "revert to r3"
+STEP 5 — CHECK THE INSTALL
+--------------------------
 
+1. Run the STEP 1 line again. It is done when the last line says:
 
-WHAT THE ERRORS AFTER INSTALL MEAN
-----------------------------------
+    install-mustdo: every step a file can prove is done.
 
+2. Any `ERROR STEP n` line names the step above to do again:
+
+    ERROR  STEP 1 — no `Docs: …check-drift.py` line  run the STEP 1 line again
     ERROR  STEP 2 — <files> not in .cursor/docs/     do STEP 2
     ERROR  STEP 3 — <file> is still a template       do STEP 3
-    ERROR  STEP 7 — no `Docs: …check-drift.py` line  run the STEP 1 line again
-    ERROR  STEP 8 (SVN) — <what is wrong>            do STEP 8
+    ERROR  STEP 4 (SVN) — <what is wrong>            do STEP 4
     ERROR  nginx — <project> is inside the nginx root
-                                                     do STEP 1, point 5
+                                                     do STEP 1, point 4
 
-Done when the install prints: `install-mustdo: every step a file can prove is done.`
+3. Run the kit's own tests:
 
-When the kit refuses something while you work, read its message: it names what to do. If it asks for
-something impossible, open an issue at https://github.com/nicholasykp88/projecthook/issues
+    cd /path/to/myproject && ./.cursor/hooks/verify.sh
 
-
-DO NOT
-------
-
-1. Do not open the folder above your project. Open `/path/to/myproject`.
-2. Do not install without `--force`.
-3. Do not edit files while the AI is working.
-4. Do not edit `Approved:` in WORKFLOW.md. Type `approve` instead.
+   If any line says FAIL, open an issue at https://github.com/nicholasykp88/projecthook/issues and paste it.
 
 
 ====================================================================================================
-APPENDIX
+PROMPTS FOR STEP 3 (only if the AI did not start by itself)
 ====================================================================================================
-
-
-THE FOUR DOCUMENTS (in each project's .cursor/docs/)
-----------------------------------------------------
-
-    WORKFLOW.md      the current task and whether it is approved   reset after every release
-    ARCHITECTURE.md  what the program is                           updated with every change
-    FLOW.md          where each action goes in the code            updated with every change
-    AGENTS.md        what an AI must know before touching it       read every session
-    CHANGELOG.md     what changed in each release                  added to, never rewritten
 
 
 PROMPT A — THE PROJECT ALREADY HAS CODE

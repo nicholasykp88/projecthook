@@ -153,7 +153,7 @@ def problems(project: Path) -> list[str]:
         return [f"{CONFIG} is missing — run install.sh to create it, then fill in url, username, and password or pem"]
     if not config.url:
         return [f"{CONFIG} has no url — SVN is required: fill in url, username, and password or pem "
-                "(install-mustdo.txt STEP 8)"]
+                "(install-mustdo.txt STEP 4)"]
     found: list[str] = []
     if not config.url.startswith(SCHEMES):
         found.append(f"{CONFIG}: url {config.url!r} is not an SVN address — it starts with svn+ssh://, svn://, "
@@ -399,7 +399,7 @@ def commit(project: Path, config: SvnConfig, message: str) -> int:
             timeout=SERVER_TIMEOUT)
         more = f" and {len(risky) - 10} more" if len(risky) > 10 else ""
         print(f"commit refused: these look like data or secrets and would be uploaded: {'; '.join(risky[:10])}{more}")
-        print("ignore them first (install-mustdo.txt STEP 8), e.g. in their folder: svn propset svn:ignore "
+        print("ignore them first (install-mustdo.txt STEP 4), e.g. in their folder: svn propset svn:ignore "
               "\"<name>\" <folder> — then commit again")
         return 1
     diff = run(project, None, ["svn", "diff", "--internal-diff"], server=False, timeout=SERVER_TIMEOUT)
@@ -410,7 +410,7 @@ def commit(project: Path, config: SvnConfig, message: str) -> int:
                                          f"{'; '.join(secrets[:10])}")
         print(f"commit refused: these added lines look like a key, token or password: "
               f"{'; '.join(secrets[:10])}{more}")
-        print("move each value into an ignored file (e.g. config.yaml, STEP 8) and read it from there — "
+        print("move each value into an ignored file (e.g. config.yaml, STEP 4) and read it from there — "
               "then commit again")
         return 1
     for line in status.output.splitlines():

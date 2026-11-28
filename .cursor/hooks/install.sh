@@ -325,7 +325,7 @@ mustdo_report() {
   local line found served_by="" root
   echo
   if is_project "$TARGET"; then
-    # STEP 2, 3 and 7 read the documents through `hookkit`, so the names and the template test are the gates' own.
+    # STEP 1, 2 and 3 read the documents through `hookkit`, so the names and the template test are the gates' own.
     found="$( python3 - "$HERE" "$TARGET" <<'PY'
 import re, sys
 sys.path.insert(0, sys.argv[1])
@@ -344,17 +344,17 @@ for name in wanted[1:]:
               "it from the code; the session that opens the project asks it to.")
 state = hookkit.state_path(project).read_text(errors="replace") if hookkit.state_path(project).is_file() else ""
 if state and not re.search(r"^Docs:.*check-drift\.py --check", state, re.M):
-    print("STEP 7 — WORKFLOW.md has no `Docs: python3 .cursor/hooks/check-drift.py --check .` line. "
+    print("STEP 1 — WORKFLOW.md has no `Docs: python3 .cursor/hooks/check-drift.py --check .` line. "
           "Run install.sh again; it writes the line.")
 PY
 )" || true
     while IFS= read -r line; do
       [ -n "$line" ] && mustdo_error "$line"
     done <<< "$found"
-    # STEP 8: `svn.py check` prints one line per problem, and tries the server once the file is complete.
+    # STEP 4: `svn.py check` prints one line per problem, and tries the server once the file is complete.
     found="$( python3 "$HERE/svn.py" check "$TARGET" 2>&1 )" || true
     while IFS= read -r line; do
-      [ -n "$line" ] && mustdo_error "STEP 8 (SVN) — $line"
+      [ -n "$line" ] && mustdo_error "STEP 4 (SVN) — $line"
     done <<< "$found"
   else
     mustdo_error "STEP 2 — $TARGET has no .cursor/docs/WORKFLOW.md yet. Open it in Cursor (File > New Window); the first session writes the four documents. Then run this install again."
@@ -720,7 +720,7 @@ if is_project "$TARGET"; then
     echo "  kept    svn.conf (already present — never overwritten)"
   else
     (umask 077 && cp "$HERE/svn.conf.template" "$TARGET/.cursor/svn.conf")
-    echo "  wrote   svn.conf from the template — fill in url, username, and password or pem (install-mustdo STEP 8)"
+    echo "  wrote   svn.conf from the template — fill in url, username, and password or pem (install-mustdo STEP 4)"
   fi
 
   # **The drift check is declared by the installer, not typed by the reader.** Measured: the sheet's last
