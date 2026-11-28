@@ -108,10 +108,12 @@ part. A project that has no document for a job is not asked for one.
   hook checks it.
 - **After a restart/release succeeds, end with this fixed block** (do not replace it with a sentence). Numbers
   come from `WORKFLOW.md` `Release:` and `Last deploy:` after the gate wrote them. No SVN → drop `· SVN r<N>`.
-  Measured: organization releases 199–201 said "Release X is live" in prose, and the reader still asked
-  `deployed?`. Prose — no hook checks it.
+  For **projectHook**, also name GitHub (`v<stamp>` or short commit) after the export push; if copy/commit/tag/push
+  failed, write `GitHub BLOCKED: <one-line reason>` and the next step is fix/retry — never "nothing — it is
+  finished". Measured: `.67` shipped on SVN while GitHub stayed on `.66`, and the agent did not say so.
+  Prose — no hook checks it.
   ```
-  Released: <stamp> · SVN r<N> · live since <HH:MM>
+  Released: <stamp> · SVN r<N> · GitHub <tag-or-BLOCKED> · live since <HH:MM>
   What you do next:
   - <one action, or nothing — it is finished>
   ```

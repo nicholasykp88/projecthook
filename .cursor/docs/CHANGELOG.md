@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.68
+
+**GitHub export is a required release step.** After `svn.py commit`, copy the tracked files into
+`/root/projecthook-git`, commit, tag `v<VERSION>`, push. The `Released:` block in `rules.mdc` must name
+GitHub or shout `GitHub BLOCKED`. Measured: `.67` left the public repo on `.66` and the agent finished
+without saying so. No new script — same 21-file `git ls-files` list; secrets stay out of the export.
+
 ## 2026-11-25.67
 
 **Word Wise tightened in `rules.mdc`.** The `.66` example was `approve (批准)` — an everyday word — so agents
