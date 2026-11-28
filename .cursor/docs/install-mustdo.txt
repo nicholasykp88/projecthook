@@ -1,39 +1,21 @@
-HOW TO USE THIS KIT
-===================
+HOW TO INSTALL AND USE PROJECTHOOK
+==================================
 
-This kit makes an AI follow a written process instead of guessing: it writes down what it understood, waits
-for your `approve`, keeps the design documents true, and commits every release to SVN.
-
-
-QUICK START
------------
-
-1. Install or update (change only the last path, to the folder that holds your projects):
-
-    rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force /path/to/workspace
-
-2. Open each project in its own Cursor window. The AI writes the project's documents.
-3. When the AI shows its plan, type `approve`.
-4. Fill in `.cursor/svn.conf` (STEP 8).
-
-The install prints `ERROR STEP n` for each step not done yet. That is your to-do list, not a failure.
+If something goes wrong at any step: paste what you see into the Cursor chat and ask "why?".
+If the kit itself is wrong: open an issue at https://github.com/nicholasykp88/projecthook/issues
 
 
 STEP 1 — INSTALL OR UPDATE
 --------------------------
 
-Run the QUICK START line. The same line installs the first time and updates every time after.
+1. Change `/path/to/workspace` to the folder that holds your projects (or to one project), then run:
 
-- It installs into every project in that folder that has a `.cursor/docs/WORKFLOW.md`. For a new project, or
-  one project only, put that project's path instead (`/scripts/myproject`).
-- `--force` replaces only the kit's own files (the old one kept as `<name>.pre-upgrade`). Your documents,
-  `svn.conf`, logs and your own hooks are never touched.
-- To see what is behind without changing anything:
+    rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force /path/to/workspace
 
-    bash /tmp/projecthook-main/.cursor/hooks/install.sh --check /path/to/workspace
-
-**If it prints an ERROR about nginx**, the project is inside a website. Add this to that site's `server { }`
-block and reload nginx, so nobody can download `.cursor/`:
+2. Run the same line again for every update.
+3. Read the `ERROR STEP n` lines at the end. Each one is a step below that you have not done yet.
+4. A new project gets the kit only with its own path: `... install.sh --force /path/to/myproject`.
+5. If you see `ERROR nginx`: add this line to that site's `server { }` block, then run `nginx -s reload`:
 
     location ~ /\. { deny all; }
 
@@ -41,168 +23,155 @@ block and reload nginx, so nobody can download `.cursor/`:
 STEP 2 — OPEN THE PROJECT IN A NEW WINDOW
 -----------------------------------------
 
-In Cursor: File > New Window, then open the project folder itself (`/scripts/myproject`, not `/scripts`).
-Hooks only work in the folder you open.
+1. In Cursor: File > New Window > Open Folder > `/path/to/myproject` (the project, not the folder above it).
+2. Run:
 
-You should then have these in `/scripts/myproject/.cursor/docs/`:
+    ls /path/to/myproject/.cursor/docs/
 
-    WORKFLOW.md       what we are doing now, and whether it is approved
-    ARCHITECTURE.md   what this program is
-    FLOW.md           where a click actually goes
-    AGENTS.md         what an AI must know before touching this folder
+3. Expect: `WORKFLOW.md  ARCHITECTURE.md  FLOW.md  AGENTS.md`.
+4. If one is missing, run this, paste the output into the Cursor chat, and ask "why are the documents missing?":
 
-If one is missing, run `cat /scripts/myproject/.cursor/hooks/decisions.log` and send what it prints.
+    cat /path/to/myproject/.cursor/hooks/decisions.log
 
 
 STEP 3 — LET THE AI FILL IN THE DOCUMENTS
 -----------------------------------------
 
-You paste nothing. The kit sends the AI the task: read the code, then fill in ARCHITECTURE.md, FLOW.md and
-AGENTS.md. Where it cannot tell, it writes `unknown — <what to check>`; that is correct, not a failure.
+1. Paste nothing. The AI starts by itself and fills ARCHITECTURE.md, FLOW.md and AGENTS.md from your code.
+2. Wait until it shows you what it wrote.
+3. Open `.cursor/docs/ARCHITECTURE.md` and read the first two sections.
+4. If they describe a program you do not recognise, tell the AI in the chat what is wrong.
+5. If the AI did not start by itself, paste PROMPT A (project has code) or PROMPT B (empty project) from the
+   APPENDIX into the chat.
 
-**Check it before you accept it.** Read the first two sections of ARCHITECTURE.md. If it describes a program you
-do not recognise, say so — every later change is checked against that drawing.
 
-If the AI got no task (an older install), paste PROMPT A or B from the APPENDIX.
+STEP 4 — APPROVE THE PLAN
+-------------------------
 
-
-STEP 4 — TYPE "approve"
------------------------
-
-When the AI shows what it understood and what it will change, reply with one word:
+1. Wait until the AI shows its plan.
+2. Type in the chat:
 
     approve
 
-The AI then sets `Approved: yes` itself and continues. **Do not edit any file.**
-
-- `approve`, `approved` and `I approve` count. `yes`, `ok` and `go` do not.
-- One approve covers one plan. If the AI changes the plan, it must ask again.
-- `not approved` or `stop` (in a short message) cancels it.
-- Before a restart, Cursor asks you once more — shipping is a separate decision.
+3. Do not edit any file yourself. The AI sets `Approved: yes`.
+4. To cancel, type `not approved`.
+5. When the AI wants to restart a service, Cursor asks you. Click allow only if the release is what you want.
 
 
-STEP 5 — ASK FOR YOUR CHANGE
-----------------------------
+STEP 5 — ASK FOR A CHANGE
+-------------------------
+
+1. Type what you want in the chat, for example:
 
     The login button is hard to read. Make it blue.
 
-The AI writes its plan, waits for `approve`, changes the code, updates ARCHITECTURE.md or FLOW.md if a rule or
-flow changed, records a test, and commits to SVN before any restart.
+2. Read the plan the AI shows, then type `approve` (STEP 4).
+3. Ask for one change at a time. Do not edit files while the AI is working.
 
 
-STEP 6 — CHECK THE KIT IS ALIVE
--------------------------------
+STEP 6 — CHECK THE KIT WORKS
+----------------------------
 
-    cd /scripts/myproject && ./.cursor/hooks/verify.sh
+1. Run:
 
-It must end with `0 failed`. It changes nothing. If anything failed, the install is broken — report it.
+    cd /path/to/myproject && ./.cursor/hooks/verify.sh
+
+2. Expect the last line to end with `0 failed`.
+3. If not, open an issue at https://github.com/nicholasykp88/projecthook/issues and paste the FAIL lines.
 
 
-STEP 7 — THE DOCUMENT DRIFT CHECK (automatic)
----------------------------------------------
+STEP 7 — DOCUMENT DRIFT CHECK
+-----------------------------
 
-Nothing to do. The installer adds this line to WORKFLOW.md:
+1. Do nothing: the install adds this line to `.cursor/docs/WORKFLOW.md`:
 
     Docs: python3 .cursor/hooks/check-drift.py --check .
 
-Before every restart it checks that line counts and `file:line` references in the documents still match the
-code. If the line is missing, run the install again.
+2. If `ERROR STEP 7` appears, run the STEP 1 line again.
 
 
-STEP 8 — CONNECT THE PROJECT TO ITS SVN REPOSITORY (required)
--------------------------------------------------------------
+STEP 8 — CONNECT SVN (required)
+-------------------------------
 
-Each project has its own repository, **named like the project** (`/scripts/organization` uses
-`.../organization`). Fill in `/scripts/myproject/.cursor/svn.conf` (root-only, never committed or logged):
-
-    url:      svn+ssh://<your server>/<repo name>
-    username: <your svn user>
-    password: <your password>          <- or leave empty and use pem
-    pem:      /root/pem/<your key>.pem <- or leave empty and use password
-
-Keep keys in `/root/pem/`, never inside the project:
+1. Put your key in `/root/pem/` (skip if you use a password):
 
     mkdir -p /root/pem && chmod 700 /root/pem
     mv <your key>.pem /root/pem/ && chmod 400 /root/pem/<your key>.pem
 
-If the repository does not exist yet, create it on the server (Cursor asks you before the AI runs `sudo`):
+2. Open `/path/to/myproject/.cursor/svn.conf` and fill in (the repository name must be the project's name):
 
-    ssh <admin>@<your server> sudo /var/svn/add_project_folder.sh <repo name>
+    url:      svn+ssh://<your server>/<project name>
+    username: <your svn user>
+    password: <your password>          <- or leave empty and use pem
+    pem:      /root/pem/<your key>.pem <- or leave empty and use password
 
-Then connect and make the first commit:
+3. If the repository does not exist yet, create it on your SVN server, for example:
 
-    cd /scripts/myproject
-    python3 .cursor/hooks/svn.py check          # must report nothing wrong
-    python3 .cursor/hooks/svn.py checkout       # this folder becomes the working copy; your files stay
-    python3 .cursor/hooks/svn.py status         # read the list: all of it will be uploaded
-    python3 .cursor/hooks/svn.py commit -m "first import"
+    ssh <admin>@<your server> sudo /var/svn/add_project_folder.sh <project name>
 
-**Ignore secrets and data before the first commit** (a `config.yaml` with keys, uploads, databases, logs):
+4. Run, one at a time:
+
+    cd /path/to/myproject
+    python3 .cursor/hooks/svn.py check
+    python3 .cursor/hooks/svn.py checkout
+    python3 .cursor/hooks/svn.py status
+
+5. In the `status` list, find secrets and data (`config.yaml`, databases, uploads, logs). Ignore each one:
 
     svn propset svn:ignore "config.yaml" .
 
-`commit` refuses files named `*.db`, `*.sqlite`, `*.key`, `*.crt`, `.env`, `config.yaml` or anything in `data/`
-until they are ignored. The kit's own files (`svn.conf`, `*.pem`, logs) are ignored already.
+6. Make the first commit:
 
-After this, a restart waits until everything is committed. To look back or go back:
+    python3 .cursor/hooks/svn.py commit -m "first import"
 
-    python3 .cursor/hooks/svn.py log                 # the last 10 commits
-    python3 .cursor/hooks/svn.py diff                # what is not committed yet
+7. If `check` says `Permission denied`: fix the username, password or key in `svn.conf`, then run it again.
+
+To look back or go back later:
+
+    python3 .cursor/hooks/svn.py log                 # last 10 commits
     python3 .cursor/hooks/svn.py diff -r 3           # what commit 3 changed
     python3 .cursor/hooks/svn.py revert -r 3         # files back to commit 3, then:
     python3 .cursor/hooks/svn.py commit -m "revert to r3"
-
-`Permission denied` from `check` means the username, password or key is wrong for that server.
 
 
 WHAT THE ERRORS AFTER INSTALL MEAN
 ----------------------------------
 
-    ERROR  STEP 2 — <files> not in .cursor/docs/     open the project itself in Cursor (STEP 2)
-    ERROR  STEP 3 — <file> is still a template       let the AI fill it in (STEP 3)
-    ERROR  STEP 7 — no `Docs: …check-drift.py` line  run the install again
-    ERROR  STEP 8 (SVN) — <what is wrong>            fill svn.conf, fix the key, or check out (STEP 8)
+    ERROR  STEP 2 — <files> not in .cursor/docs/     do STEP 2
+    ERROR  STEP 3 — <file> is still a template       do STEP 3
+    ERROR  STEP 7 — no `Docs: …check-drift.py` line  run the STEP 1 line again
+    ERROR  STEP 8 (SVN) — <what is wrong>            do STEP 8
     ERROR  nginx — <project> is inside the nginx root
-                                                     add the rule from STEP 1, then reload nginx
+                                                     do STEP 1, point 5
 
-When none is left the install says `install-mustdo: every step a file can prove is done.`
+Done when the install prints: `install-mustdo: every step a file can prove is done.`
 
-**A refusal from the kit while you work** names the file to fix in its message. It is the kit working, not an
-error. If a refusal asks for something impossible, that is a bug in the kit — report it, do not work around it.
+When the kit refuses something while you work, read its message: it names what to do. If it asks for
+something impossible, open an issue at https://github.com/nicholasykp88/projecthook/issues
 
 
-THE THREE THINGS PEOPLE GET WRONG
----------------------------------
+DO NOT
+------
 
-1. Opening `/scripts` instead of `/scripts/myproject`. Hooks only work in the folder you open.
-2. Installing again without `--force`. Changed kit files are then kept, and you run old rules.
-3. Editing files by hand while the AI is mid-task. Finish one step before starting the next.
+1. Do not open the folder above your project. Open `/path/to/myproject`.
+2. Do not install without `--force`.
+3. Do not edit files while the AI is working.
+4. Do not edit `Approved:` in WORKFLOW.md. Type `approve` instead.
 
 
 ====================================================================================================
-APPENDIX — FOR THE CURIOUS, AND FOR AN AI THAT GOT NO TASK
+APPENDIX
 ====================================================================================================
 
 
-THE FOUR DOCUMENTS
-------------------
+THE FOUR DOCUMENTS (in each project's .cursor/docs/)
+----------------------------------------------------
 
-All live in the project's `.cursor/docs/` folder, never beside the code (a website would serve them).
-
-    WORKFLOW.md      what are we doing RIGHT NOW, and is it approved?   wiped after every release
-    ARCHITECTURE.md  what is this program? (the blueprint)              edited with every change
-    FLOW.md          where does a click go? (the traces)                edited with every change
-    AGENTS.md        what must an AI know before touching this folder?  read every session
-    CHANGELOG.md     what changed and why, release by release           appended, never rewritten
-
-The order of one change:
-
-    you ask -> the AI writes its plan in WORKFLOW.md -> you type approve -> it reads ARCHITECTURE.md
-    and FLOW.md, changes the code, updates them if a rule or flow changed -> it records a test ->
-    it commits to SVN -> Cursor asks you before the restart -> WORKFLOW.md is reset for the next task
-
-Every later change also needs a `Docs:` line in the plan, saying what it wrote into a design document, or
-`Docs unchanged because: <reason>`. That is what stops the documents describing yesterday's code.
+    WORKFLOW.md      the current task and whether it is approved   reset after every release
+    ARCHITECTURE.md  what the program is                           updated with every change
+    FLOW.md          where each action goes in the code            updated with every change
+    AGENTS.md        what an AI must know before touching it       read every session
+    CHANGELOG.md     what changed in each release                  added to, never rewritten
 
 
 PROMPT A — THE PROJECT ALREADY HAS CODE (fallback only)

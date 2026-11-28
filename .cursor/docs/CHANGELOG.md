@@ -3,6 +3,14 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.56
+
+**`install-mustdo.txt` now gives instructions, not explanations (291 lines down to 260).** Every step is numbered
+commands with the result to expect. "Tell me" and "report it" named nobody; each now says where to go: paste the
+output into the Cursor chat and ask "why?", or open an issue at
+https://github.com/nicholasykp88/projecthook/issues for a bug in the kit. Paths are `/path/to/myproject`, not this
+server's `/scripts/...`. STEP numbers, the errors table and the two AI prompts are unchanged.
+
 ## 2026-11-25.55
 
 **`install-mustdo.txt` is short enough to follow: 502 lines down to 291.** It now opens with a QUICK START of
