@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.62
+
+**`hooks/README.md` is the short manual a project needs: 694 lines down to 131.**
+
+- Kept: what each hook and tool does, how a change goes, the plan lines and what refuses them, the facts file, the
+  limits, and what to check when something goes wrong (every decision the log can hold).
+- Removed: install and upgrade text (`install-mustdo.txt` owns it), and the history of each check — six lessons
+  that were only in the README moved into projectHook's `ARCHITECTURE.md` first, under "Things that have bitten
+  us". The CHANGELOG and the README never shared a line; the README repeated the design document.
+- It stays in `hooks/`: it is copied into every project with the hooks.
+
 ## 2026-11-25.61
 
 **`install-mustdo.txt`: two lines made clear.**
