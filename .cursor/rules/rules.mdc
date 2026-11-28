@@ -32,7 +32,7 @@ part. A project that has no document for a job is not asked for one.
 | **instrument an event** | the design file's logging section — which logger, what may be written | the code; `WORKFLOW.md` `Log:` |
 | **release / restart** | `AGENTS.md` "Every change ships as a release" | the release stamp, the Release page, the design file's stamp; then `svn.py commit` — the restart waits until nothing is uncommitted |
 | **propose new work** | the backlog `AGENTS.md` names, if any — it may already be agreed and deferred | that file |
-| **change a hook** | `.cursor/hooks/README.md` — what each hook does, with its measured evidence | that README, its table row |
+| **change a hook** | `.cursor/hooks/README.md` — what each hook does; projectHook's `.cursor/docs/ARCHITECTURE.md` — why, with the measured evidence | that README's table row; projectHook's ARCHITECTURE.md, if a lesson is new |
 | **judge whether a rule applies** | `.cursor/rules/principles.mdc` — the evidence behind each principle | nothing; it is reference |
 
 **A document nobody updates is worse than none**: the next reader believes it. Every rule below that says

@@ -3,6 +3,11 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.63
+
+**`rules.mdc`: the "change a hook" row points at the right document.** The README says what each hook does;
+projectHook's `ARCHITECTURE.md` holds why, with the measured evidence (moved there in `.62`).
+
 ## 2026-11-25.62
 
 **`hooks/README.md` is the short manual a project needs: 694 lines down to 131.**
