@@ -1,0 +1,3038 @@
+#!/usr/bin/env bash
+# Prove the kit works, without touching any real project.
+#
+#   ./verify.sh
+#
+# **It builds a throwaway workspace under a temp folder** and asserts the four behaviours that matter,
+# then deletes it. Nothing in the workspace this sits in is read or changed, so it is safe to run on a
+# machine with real work on it — which is the point: a firm should be able to prove an install before
+# trusting it.
+#
+# Exit code is 0 when every check passes, 1 otherwise, so it can be used in a deployment pipeline.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROBE="$(mktemp -d "${TMPDIR:-/tmp}/hookkit-verify.XXXXXX")"
+trap 'rm -rf "$PROBE"' EXIT
+
+PASS=0
+FAIL=0
+
+check() {
+  # check <label> <expected> <hook> <json>
+  local label="$1" want="$2" hook="$3" payload="$4" got
+  got="$(printf '%s' "$payload" | python3 "${KITDIR:-$KIT}/$hook" 2>/dev/null \
+        | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("permission","?"))
+except Exception: print("no-json")')"
+  if [ "$got" = "$want" ]; then
+    printf '  PASS  %-46s %s\n' "$label" "$got"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$label" "$got" "$want"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+echo "Guardrail kit — verification"
+echo "Probe workspace: $PROBE"
+echo
+
+# **A real install, not a mock.** The kit is copied into the probe workspace and run from there, so the
+# workspace root is the probe — which is exactly how `install.sh` leaves a machine. Testing the hooks
+# in place would prove nothing about an install: `hookkit.py` derives the workspace from its own path,
+# so a probe outside that path is a project nobody governs.
+mkdir -p "$PROBE/.cursor/hooks"
+# Everything the installer would place there — including the template, which section 5 needs in
+# order to prove a skeleton is refused, and the instruction sheet, which section 10 proves arrives.
+# Measured: `*.txt` was missing here while `install.sh` shipped it, so the sheet test failed against a probe
+# that never had the file — a fixture bug that looked like a product bug.
+cp "$HERE"/*.py "$HERE"/*.sh "$HERE"/*.template "$HERE"/README.md "$HERE"/*.txt "$PROBE/.cursor/hooks/" 2>/dev/null
+# The changelog lives at the kit root, one or two levels above the hooks, and `install.sh` ships it — so the
+# probe needs it or the "changelog reaches the project" check tests a file the probe never had. Same shape as
+# the `*.txt` gap above.
+for cl in "$HERE/CHANGELOG.md" "$HERE/../CHANGELOG.md" "$HERE/../docs/CHANGELOG.md"; do
+  [ -f "$cl" ] && { cp "$cl" "$PROBE/.cursor/hooks/CHANGELOG.md"; break; }
+done
+# The house rules may live beside the hooks or in the workspace's own `rules/` folder — resolved the
+# same way `install.sh` resolves it, so the probe carries what a real install would.
+for rule in rules.mdc principles.mdc; do
+  RULES_SRC="$HERE/$rule"
+  [ -f "$RULES_SRC" ] || RULES_SRC="$HERE/../rules/$rule"
+  [ -f "$RULES_SRC" ] && cp "$RULES_SRC" "$PROBE/.cursor/hooks/$rule"
+done
+KIT="$PROBE/.cursor/hooks"
+# The instruction sheet lives in `.cursor/docs/` in the source kit. Mirrored here, or the probe is not
+# the layout a real workspace has and the sheet test would fail for the probe's shape rather than the kit's.
+mkdir -p "$PROBE/.cursor/docs"
+cp "$HERE/../docs/install-mustdo.txt" "$PROBE/.cursor/docs/install-mustdo.txt" 2>/dev/null
+
+# A workspace with one enrolled project and one that is not.
+mkdir -p "$PROBE/gov/sub" "$PROBE/gov/.cursor/docs" "$PROBE/plain"
+cat > "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'EOF'
+# Workflow state
+
+## Where we are
+
+Phase: PLAN
+Task: (none)
+Approved: no
+Next: (nothing planned)
+
+## What I understood  (agent: what you think was asked)
+
+- (not written yet)
+
+## What the programmer wants
+
+- (nothing yet)
+EOF
+
+echo "1. The understanding gate"
+check "enrolled project, placeholder -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+check "project with no WORKFLOW.md -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/plain/y.py\"}}"
+check "a read is never gated -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Read\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+# Fill the restatement in; the gate must let go — once the work is approved, because the gate now
+# checks approval too. Measured in a real project: fifteen edits went in while the state said
+# `Approved: no`, because only the deploy gate looked at that line.
+python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see.")
+path.write_text(text)
+PY
+# **The approval line is the reader's.** Measured: a session asked to *discuss* a ticket wrote
+# `Approved: yes` itself and then edited six code files. Checking the flag is not enough — the rule is
+# about who sets it, so a write that turns `no` into `yes` is refused.
+python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see.")
+path.write_text(text)
+PY
+check "the agent setting Approved: yes -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+
+# **The approval outlives unrelated messages, and the tests prove it.** Measured in a real project: a reader
+# typed `approved`, then `thanks`, and the approval was gone before the agent used it — the gate refused and
+# the agent sent them to the editor. A one-message window is too narrow for a conversation that needs two
+# turns. The flag is its own file, cleared only when the gate spends it or the reader refuses.
+approval_file() { echo "$KIT/.approval.json"; }
+# Spent is `"approved": false` with the plan it covered, so "given" is read from the file, not its presence.
+approval_given() { grep -q '"approved": true' "${1:-$KIT}/.approval.json" 2>/dev/null; }
+printf '{"prompt": "approved"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "the reader said 'approved' -> the line may be set" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+# **Every way a person says yes.** Measured: the reader typed `approve` and nothing happened, because the
+# pattern accepted only `approved` — the tool demanded one conjugation and the friction came back. Each form
+# is checked separately, because the failure was one word, not a category.
+for form in "approve" "approved" "I approve" "APPROVE"; do
+  printf '{"prompt": "%s"}' "$form" | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+  check "'$form' -> accepted" allow gate-understanding.py \
+    "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+done
+if ! approval_given; then
+  printf '  PASS  %-46s cleared once used\n' "one approval covers one task"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still there\n' "one approval covers one task"
+  FAIL=$((FAIL + 1))
+fi
+# Survives chatter, and is not wiped by the nudge that follows every reply.
+printf '{"prompt": "approved"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+printf '{"prompt": "thanks"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+printf '{"prompt": "Your last reply broke the replying rules: too long"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "an unrelated reply does not cancel it" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+# And the reader can take it back.
+printf '{"prompt": "approved"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+printf '{"prompt": "not approved"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "'not approved' cancels it -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+printf '{"prompt": "the approval process is slow"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "'approval' is not 'approved' -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+printf '{"prompt": "yes ok go ahead"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "'yes / ok / go' are not approval -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+# **Text Cursor writes is not the reader saying stop.** Measured in `organization`: after `approve`, Cursor's
+# 14,364-character subagent list arrived as a user record, its "do NOT" cleared the approval, and the reader
+# had to type the word twice. Each change of the flag is logged with the word and the length, never the text.
+rm -f "$KIT/decisions.log"
+printf '{"prompt": "approve"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+injected="$(printf 'Available subagent types. If the user requests a model that is NOT in the list, do NOT substitute a different model. %.0s' $(seq 1 6))"
+printf '{"prompt": "%s"}' "$injected" | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "a long system text with 'do NOT' keeps it" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+printf '{"prompt": "approve"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+printf '{"prompt": "stop, do not do it"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "a short 'stop' from the reader clears it" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+if grep -q $'\tremember-prompt.py\tapproval\tset: ' "$KIT/decisions.log" 2>/dev/null \
+   && grep -q $'\tremember-prompt.py\tapproval\tkept: `do NOT` in a [0-9]*-character' "$KIT/decisions.log" \
+   && grep -q $'\tremember-prompt.py\tapproval\tcleared: `stop` in a 18-character' "$KIT/decisions.log" \
+   && grep -q $'\tgate-understanding.py\tapproval\tspent on gov' "$KIT/decisions.log" \
+   && ! grep -q 'substitute' "$KIT/decisions.log"; then
+  printf '  PASS  %-46s set, kept, cleared, spent; no text\n' "every approval change is logged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing, or prompt text leaked\n' "every approval change is logged"
+  FAIL=$((FAIL + 1))
+fi
+rm -f "$(approval_file)"
+# **The check that the feature exists at all.** A test of behaviour cannot notice a whole function going
+# missing when the behaviour it protects is only reachable through a prompt file; this can.
+if grep -q 'def reader_said_approved' "$KIT/gate-understanding.py"; then
+  printf '  PASS  %-46s present\n' "the chat approval exists in the gate"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s ABSENT from the hook\n' "the chat approval exists in the gate"
+  FAIL=$((FAIL + 1))
+fi
+
+# **The hook and the rule file must tell the agent the same story.** Measured in a real project: the gate
+# accepted the chat word, but `rules.mdc` said only "the reader sets the line", so the agent told the reader
+# to open the file and edit it — twice — while the gate would have allowed its own write. A mechanism the
+# agent is never told about is a mechanism that does not exist.
+#
+# The probe keeps the rules beside the hooks (see the copy loop above), so the path is `$KIT/rules.mdc` —
+# measured: the first version of this check looked in `$KIT/../rules/`, found nothing, and reported a false
+# failure against a rule file that reads correctly.
+RULES_FILE="$KIT/rules.mdc"
+[ -f "$RULES_FILE" ] || RULES_FILE="$KIT/../rules/rules.mdc"
+if grep -qi 'How approval is given' "$RULES_FILE" 2>/dev/null; then
+  printf '  PASS  %-46s stated\n' "rules.mdc tells the agent how approval is given"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s the rule and the hook disagree\n' "rules.mdc tells the agent how approval is given"
+  FAIL=$((FAIL + 1))
+fi
+# **The gate's own refusals must tell the same story as the rule.** Measured after `2026-11-25.52`: rule 4 said
+# the agent sets the line after `approve`, while the code-edit refusal still said "the reader sets that line …
+# Do not set that line yourself" — and the agent believes the message it is handed.
+if ! grep -qiE 'reader sets (that|the) (line|approval)|in an editor|set that line yourself' "$KIT/gate-understanding.py"; then
+  printf '  PASS  %-46s matches rule 4\n' "the gate's refusals say how approval is given"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still sends the reader to the editor\n' "the gate's refusals say how approval is given"
+  FAIL=$((FAIL + 1))
+fi
+if grep -qi 'Any form of the word counts' "$RULES_FILE" 2>/dev/null; then
+  printf '  PASS  %-46s stated\n' "rules.mdc names the forms that count"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not stated\n' "rules.mdc names the forms that count"
+  FAIL=$((FAIL + 1))
+fi
+if grep -qi 'Do not tell the reader to edit' "$RULES_FILE" 2>/dev/null; then
+  printf '  PASS  %-46s forbidden\n' "rules.mdc forbids sending them to the editor"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still allowed\n' "rules.mdc forbids sending them to the editor"
+  FAIL=$((FAIL + 1))
+fi
+
+# **The same rule by a shell command.** Measured: the tool-side guard refused the write above, and the
+# identical change through a Python heredoc was allowed — five times in one real session. A rule enforced
+# on one of two doors is half a rule.
+check "a shell command setting Approved: yes -> refused" deny gate-understanding.py \
+  '{"command":"python3 - <<PY\nimport re\np=\"WORKFLOW.md\"; s=open(p).read()\ns=re.sub(r\"^Approved: .*$\", \"Approved: yes\", s, flags=re.M)\nopen(p,\"w\").write(s)\nPY"}'
+check "echo the line into the file -> refused" deny gate-understanding.py \
+  '{"command":"echo \"Approved: yes\" >> WORKFLOW.md"}'
+check "sed -i setting the line -> refused" deny gate-understanding.py \
+  '{"command":"sed -i \"s/Approved: no/Approved: yes/\" WORKFLOW.md"}'
+# Inspection must never be refused, or the rule blocks the reader looking at what it protects.
+check "grepping for the line -> allowed" allow gate-understanding.py \
+  '{"command":"grep Approved WORKFLOW.md"}'
+check "reading the file -> allowed" allow gate-understanding.py \
+  '{"command":"cat WORKFLOW.md"}'
+# And revoking an approval is not granting one: `sed` writes its second half.
+check "revoking approval -> allowed" allow gate-understanding.py \
+  '{"command":"sed -i \"s/Approved: yes/Approved: no/\" WORKFLOW.md"}'
+# **An approval written through a variable.** Measured: `W=yes; sed -i "s/Approved: no/Approved: $W/"` carried
+# no `yes` at all, so the value check missed it. Naming the `Approved:` field while assigning a variable is
+# the shape of a written approval; no inspection does both.
+check "an approval through a variable -> refused" deny gate-understanding.py \
+  '{"command":"W=yes; sed -i \"s/Approved: no/Approved: $W/\" WORKFLOW.md"}'
+check "export then write -> refused" deny gate-understanding.py \
+  '{"command":"export A=yes; sed -i \"s/x/Approved: $A/\" WORKFLOW.md"}'
+check "a variable in a path, reading -> allowed" allow gate-understanding.py \
+  '{"command":"F=WORKFLOW.md; cat $F"}'
+check "an env var for a test -> allowed" allow gate-understanding.py \
+  '{"command":"PYTHONPATH=. python3 -m pytest"}'
+
+# **An interpreter handed an inline program.** Measured: `lua -e` and `php -r` wrote the field while every
+# API name in the write pattern missed them. Enumerating languages forever is the wrong shape, so the rule
+# names the *flag*: python `-c`, node `-e`, php `-r`, ruby/perl/lua `-e`, and awk all take a program as an
+# argument, and every one can write a file. Reading the field never needs one.
+check "lua -e with the field -> refused" deny gate-understanding.py \
+  '{"command":"lua -e \"io.open(1,2)\"Approved: yes"}'
+check "php -r with the field -> refused" deny gate-understanding.py \
+  '{"command":"php -r \"file_put_contents(1,2);\"Approved: yes"}'
+check "awk with the field -> refused" deny gate-understanding.py \
+  '{"command":"awk \"BEGIN{}\"Approved: yes"}'
+check "a python one-liner with no field -> allowed" allow gate-understanding.py \
+  '{"command":"python3 -c \"print(1)\""}'
+# **A value built by a substitution.** Measured: `sed -i "s/x/Approved: $(echo yes)/"` was allowed, because
+# no literal `yes` appears. The field name next to a substitution is the same shape as the variable rule.
+check "a substitution-built approval -> refused" deny gate-understanding.py \
+  '{"command":"sed -i \"s/x/Approved: $(echo yes)/\" WORKFLOW.md"}'
+check "eval wraps the write -> refused" deny gate-understanding.py \
+  '{"command":"eval \"sed -i s/x/Approved:yes/ WORKFLOW.md\""}'
+check "a substitution with no field -> allowed" allow gate-understanding.py \
+  '{"command":"date \"+%Y-%m-%d\""}'
+# **A name built from character codes defeats every text check.** Measured: three of these walked past the
+# approval guard, and the same shape walked past the release guard. A write assembled from codes is not
+# doing anything innocent, so it is judged on that alone.
+check "chr() builds the filename -> refused" deny gate-understanding.py \
+  '{"command":"python3 -c \"open(chr(87)+chr(79),chr(119))\""}'
+check "Path(chr()) writes -> refused" deny gate-understanding.py \
+  '{"command":"python3 -c \"import pathlib; pathlib.Path(chr(87)).write_text(chr(65))\""}'
+check "node writeFileSync -> refused" deny gate-understanding.py \
+  '{"command":"node -e \"require(=fs=).writeFileSync(1,\"Approved: yes\")\""}'
+check "re-writing Approved: yes over itself -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Task: (none)\",\"new_string\":\"Task: (none)\"}}"
+check "the state file with real content -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"content\":\"## What I understood\\n\\n- restated\\n\"}}"
+
+check "restatement filled, not approved -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+
+# **A document is not code.** Writing the restatement or the release page is how a plan gets agreed, so
+# those must stay writable while the project is unapproved — otherwise the gate jails the writer who has
+# to record the approval.
+check "a README while unapproved -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/README.md\"}}"
+# **A notebook is code.** Measured: `EditNotebook` on a `.ipynb` was allowed while unapproved, because
+# the suffix was not in the code list and the approval check skipped it.
+check "a notebook while unapproved -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"EditNotebook\",\"tool_input\":{\"notebook_path\":\"$PROBE/gov/a.ipynb\"}}"
+# **Only the project's own state file is exempt.** Measured: matching the bare name made any file called
+# WORKFLOW.md exempt, so a second one could hold anything and never be judged. A document written while
+# unapproved is allowed anyway — what matters is that it is no longer treated as the *state file*, so
+# the test uses a code extension to prove the exemption is gone.
+mkdir -p "$PROBE/gov/sub2"
+check "a second WORKFLOW.md name is not exempt as code" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub2/WORKFLOW.py\"}}"
+
+python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace("Approved: no", "Approved: yes"))
+PY
+check "enrolled project, restatement filled -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+# **The restatement must say what already exists.** Principles 8 and 9 say search first and follow the
+# existing design, and both were prose. Measured: `el` in 9 files, `showError` in 8, five copies missed
+# when one was fixed. Run here, where approval is already yes, so only this rule can decide.
+python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY2'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "New because: the fixture needs one line a gate can see.",
+    "Nothing about existing code."))
+PY2
+check "a restatement with no Reused/New line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY2'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "Nothing about existing code.", "Reused: static/notify.js `alertFor`"))
+PY2
+check "a restatement naming the existing code -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+
+echo
+echo "2. The guard on the guardrails"
+check "hook code -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/hookkit.py\"}}"
+check "hooks.json -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/.cursor/hooks.json\"}}"
+check "documentation -> allowed" allow guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/README.md\"}}"
+check "another project's file -> allowed" allow guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+# **The state a gate reads is a guardrail, and the suffix test left it open.** Measured, in a throwaway
+# project: `Write` to `.approval.json` was **allowed**, so an agent wrote `{"approved": true}` itself, set
+# `Approved: yes`, and edited code — **the reader's approval was never needed.** Demonstrated end to end
+# before the fix. `reads.log` is the same class: the gate trusts it for "was this document opened".
+# Named rather than matched by suffix, because what decides is what the file *means*, not what it ends in.
+check "the approval flag -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/.approval.json\"}}"
+check "the decision log -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/decisions.log\"}}"
+check "the turn journal -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/reads.log\"}}"
+check "forging the journal by shell -> refused" deny guard-hooks.py \
+  "{\"command\":\"echo 'Read x' > $KIT/reads.log\"}"
+
+# **The same guard from a shell command.** Measured before this existed: `Write` to a hook was
+# refused, while a shell redirection into the same file was allowed — the hook was registered on
+# `preToolUse` only, and a `Shell` call is not one of those tools.
+# **Since `2026-11-25.46` such a write is put to the reader, not refused** — they asked to approve kit changes
+# instead of pasting the command themselves. Cursor shows the command and runs it only if they allow it.
+check "shell write into the hooks -> asked" ask guard-hooks.py \
+  '{"command":"echo x > '"$PROBE"'/.cursor/hooks/gate-release.py"}'
+check "copy into the hooks -> asked" ask guard-hooks.py \
+  '{"command":"cp /tmp/x '"$PROBE"'/.cursor/hooks/guard-hooks.py"}'
+# **The files the gates trust are never asked about.** An `allow` clicked in passing would forge the approval or
+# the record of reads. Matched by name, because `cd` can put the folder before the verb.
+check "forging the journal after cd -> refused" deny guard-hooks.py \
+  '{"command":"cd '"$KIT"' && echo x > reads.log"}'
+check "copying over the approval flag -> refused" deny guard-hooks.py \
+  '{"command":"cp /tmp/a '"$KIT"'/.approval.json"}'
+check "copying the log out -> allowed" allow guard-hooks.py \
+  '{"command":"cp '"$KIT"'/decisions.log /tmp/"}'
+# **`>=` compares, it does not redirect.** Measured: a read-only `awk` filter on the log by date was refused as
+# a write to it. A real redirect beside it must still be refused, or the fix is a hole.
+check "awk '>=' reading the log -> allowed" allow guard-hooks.py \
+  '{"command":"awk '"'"'$1 >= \"2026-11-28\"'"'"' '"$KIT"'/decisions.log"}'
+check "awk '>=' then '>' into the log -> refused" deny guard-hooks.py \
+  '{"command":"awk '"'"'$1 >= 1'"'"' /tmp/x > '"$KIT"'/decisions.log"}'
+check "'>=' near the approval line -> allowed" allow gate-understanding.py \
+  '{"command":"grep -q \"Approved: yes\" WORKFLOW.md && echo \"count >= 1\""}'
+# **A patch writes files the command never names.** Measured: `cd .cursor && patch -p1 < x.patch` was allowed
+# with no question. A `patch` or `git apply` that mentions `.cursor` is asked; reading a patch file is not.
+check "a patch applied in .cursor -> asked" ask guard-hooks.py \
+  '{"command":"cd '"$PROBE"'/.cursor && patch -p1 < /tmp/a.patch"}'
+check "git apply in .cursor -> asked" ask guard-hooks.py \
+  '{"command":"cd '"$PROBE"'/.cursor && git apply /tmp/a.patch"}'
+check "reading a patch file -> allowed" allow guard-hooks.py \
+  '{"command":"cat '"$PROBE"'/.cursor/a.patch"}'
+check "reading the hooks -> allowed" allow guard-hooks.py \
+  '{"command":"cat '"$PROBE"'/.cursor/hooks/README.md"}'
+check "running a hook -> allowed" allow guard-hooks.py \
+  '{"command":"python3 '"$PROBE"'/.cursor/hooks/verify.sh"}'
+check "a shell write elsewhere -> allowed" allow guard-hooks.py \
+  '{"command":"echo x > '"$PROBE"'/notes.txt"}'
+
+# **The destination decides, not the mention.** Measured after the first version shipped: backing a
+# hook up to `/tmp` was refused, and so was `cp -r .cursor/hooks /tmp/backup` — which would teach the
+# next reader to stop taking backups of the guardrails. A read or a backup is the opposite of a bypass.
+check "backing a hook up -> allowed" allow guard-hooks.py \
+  '{"command":"cp '"$PROBE"'/.cursor/hooks/nudge-reply.py /tmp/backup/"}'
+check "backing the folder up -> allowed" allow guard-hooks.py \
+  '{"command":"cp -r '"$PROBE"'/.cursor/hooks /tmp/backup/"}'
+check "moving a file out -> allowed" allow guard-hooks.py \
+  '{"command":"mv '"$PROBE"'/.cursor/hooks/old.py /tmp/"}'
+check "copying a folder in -> asked" ask guard-hooks.py \
+  '{"command":"cp -r /tmp/kit '"$PROBE"'/.cursor/hooks/"}'
+check "moving a file in -> asked" ask guard-hooks.py \
+  '{"command":"mv /tmp/x.py '"$PROBE"'/.cursor/hooks/"}'
+check "the distribution command -> allowed" allow guard-hooks.py \
+  '{"command":"./.cursor/hooks/install.sh --force /elsewhere"}'
+
+# **A verb on one line must not pair with a path three lines later.** Measured: a Python heredoc that
+# copied a folder to `/tmp` was refused because a later line merely *printed* a hooks path. The first
+# regex used `[^|&;]`, which matches newline, so every heredoc containing prose was at risk.
+check "a heredoc mentioning a path -> allowed" allow guard-hooks.py \
+  '{"command":"cp -r /tmp/a /tmp/b && python3 - <<PY\nprint(\"'"$PROBE"'/.cursor/hooks/README.md\")\nPY"}'
+check "a write after a heredoc -> asked" ask guard-hooks.py \
+  '{"command":"cat > /tmp/n.txt <<PY\nhello\nPY\necho x > '"$PROBE"'/.cursor/hooks/x.py"}'
+# **Root, and the repositories every project shares, are asked about.** Measured in `organization`: `sudo` with a
+# colleague's password and `svnadmin create` ran on the company SVN server, and no hook saw either.
+check "sudo on another server -> asked" ask guard-hooks.py \
+  '{"command":"ssh vega@svn.example \"sudo -S /var/svn/add_project_folder.sh x\""}'
+check "svnadmin -> asked" ask guard-hooks.py \
+  '{"command":"svnadmin create /var/svn/repos/organization"}'
+check "sudo inside a Python list -> asked" ask guard-hooks.py \
+  '{"command":"python3 -c \"import subprocess; subprocess.run([\\\"ssh\\\", \\\"h\\\", \\\"sudo\\\", \\\"-S\\\", \\\"ls\\\"])\""}'
+check "a word containing sudo -> allowed" allow guard-hooks.py \
+  '{"command":"ls /etc/sudoers.d /tmp/pseudo"}'
+
+echo
+echo "3. The release gate"
+check "unrelated command -> allowed" allow gate-release.py '{"command":"ls -la"}'
+check "reading a log -> allowed" allow gate-release.py \
+  '{"command":"journalctl -u anything -n 5"}'
+# **No restart is answered `allow` where the kit governs something.** A unit no enrolled project owns has no
+# paperwork to check, so the reader is asked; the agent can no longer restart anything unseen.
+check "restart of an unenrolled unit -> asked" ask gate-release.py \
+  '{"command":"systemctl restart plain"}'
+check "restart with no config.yaml -> refused" deny gate-release.py \
+  '{"command":"systemctl restart gov"}'
+
+# **`systemctl` options were read as unit names — a bypass and a false positive from one cause.**
+# Measured: `restart --now <unit>` captured `--now`, so no project was found and the gate answered
+# `allow` to a deploy of a project at PLAN — the gate's whole purpose, defeated by one flag. And a test
+# script whose *text* contained that phrase was judged, because `--now` became a unit and
+# `project_of_unit` fell back to the root: three harmless commands were denied.
+OPT="$PROBE/opt"
+mkdir -p "$OPT/templates" "$OPT/.cursor/docs"
+printf '## Where we are\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n\n## What I understood\n\n- real\n' > "$OPT/.cursor/docs/WORKFLOW.md"
+printf 'release: 2026-01-01-1\n' > "$OPT/config.yaml"
+check "restart --now <unit> -> judged (was a bypass)" deny gate-release.py \
+  '{"command":"systemctl restart --now opt"}'
+check "restart --no-block <unit> -> judged" deny gate-release.py \
+  '{"command":"systemctl restart --no-block opt"}'
+check "restart -i <unit> -> judged" deny gate-release.py \
+  '{"command":"systemctl restart -i opt"}'
+check "--no-pager restart <unit> -> judged" deny gate-release.py \
+  '{"command":"systemctl --no-pager restart opt"}'
+check "--no-pager restart --now <unit> -> judged" deny gate-release.py \
+  '{"command":"systemctl --no-pager restart --now opt"}'
+# **Words, not intent.** A command that only mentions restarting a governed project is judged like one — the
+# price of not parsing shell. The refusal tells the agent to use the Grep or Write tool instead.
+check "prose naming a restart of opt -> judged" deny gate-release.py \
+  '{"command":"echo \"systemctl restart --now opt\""}'
+check "grepping for systemctl -> allowed" allow gate-release.py \
+  '{"command":"grep systemctl notes.md"}'
+check "systemctl status -> allowed" allow gate-release.py \
+  '{"command":"systemctl status opt"}'
+
+# **A shell running a string is still a command.** Measured: `bash -c 'systemctl restart opt'`, `sh -c`
+# and `systemd-run systemctl restart opt` all reached a restart while the gate answered `allow` to a
+# project at PLAN. The parser looked for `systemctl` at the start of a segment; inside quotes it is not.
+check "bash -c a restart -> judged" deny gate-release.py \
+  '{"command":"bash -c '"'"'systemctl restart opt'"'"'"}'
+check "sh -c a restart -> judged" deny gate-release.py \
+  '{"command":"sh -c \"systemctl restart opt\""}'
+check "systemd-run a restart -> judged" deny gate-release.py \
+  '{"command":"systemd-run systemctl restart opt"}'
+check "sudo bash -c a restart -> judged" deny gate-release.py \
+  '{"command":"sudo bash -c '"'"'systemctl restart opt'"'"'"}'
+
+# **A restart built at runtime is refused, not guessed at.** Measured allowed before this:
+# `$(echo systemctl) restart opt`, `S=systemctl; $S restart opt`, `eval "systemctl restart opt"`. The unit
+# and the binary are invisible, so no project can be identified — and a guard that guesses denies a
+# neighbour's deploy. `eval` is unwrapped first, because it is a wrapper like `bash -c`.
+check "a runtime-built restart -> refused" deny gate-release.py \
+  '{"command":"$(echo systemctl) restart opt"}'
+check "a restart through a variable -> refused" deny gate-release.py \
+  '{"command":"S=systemctl; $S restart opt"}'
+check "eval a restart -> judged" deny gate-release.py \
+  '{"command":"eval \"systemctl restart opt\""}'
+check "a shell substitution with no restart -> allowed" allow gate-release.py \
+  '{"command":"date \"+%Y-%m-%d\""}'
+
+# **Three more ways to restart a unit, all measured open, and the matcher was the wider fault.** The
+# `hooks.json` matcher was the literal string `systemctl`, so `service … restart` never reached this hook at
+# all; `-lc` was not unwrapped; and `xargs` put the command where the parser did not look. Each is asserted
+# here, and `service` is asserted through the gate rather than the parser so the matcher itself is covered.
+check "bash -lc a restart -> judged" deny gate-release.py \
+  '{"command":"bash -lc \"systemctl restart opt\""}'
+check "service <unit> restart -> judged" deny gate-release.py \
+  '{"command":"service opt restart"}'
+check "xargs a restart -> judged, the pipeline names it" deny gate-release.py \
+  '{"command":"echo opt | xargs systemctl restart"}'
+check "a restart chained after cd -> only its own command" ask gate-release.py \
+  '{"command":"cd opt && systemctl restart plain"}'
+check "a runtime-built unit, no project named -> refused" deny gate-release.py \
+  '{"command":"systemctl restart $(cat unit.txt)"}'
+check "systemd-run --scope a restart -> judged" deny gate-release.py \
+  '{"command":"systemd-run --scope systemctl restart opt"}'
+# The other half: a harmless command must not be caught by the widened matcher.
+check "service --status-all -> allowed" allow gate-release.py \
+  '{"command":"service --status-all"}'
+check "grep for service -> allowed" allow gate-release.py \
+  '{"command":"grep service notes.md"}'
+check "cat a service file -> allowed" allow gate-release.py \
+  '{"command":"cat /etc/systemd/system/opt.service"}'
+
+# **A project's own doc checks, run by the gate.** The gate cannot tell whether prose matches the code,
+# so a project may declare a command that can answer a narrow part of it. Measured before this existed:
+# a project's FLOW.md said 112 routes when the code had 114, and its file map was wrong in all 15
+# rows, while every gate said `allow` because the stamp string matched.
+#
+# A project that declares nothing must be unaffected — that is the check that keeps this usable in a
+# project with no doc tooling at all.
+#
+# **One project per case, on purpose.** A restart that ran resets the state file to PLAN, so reusing one
+# folder would deny the second case for the wrong reason — measured: the "declared check that passes" case
+# failed that way and looked like a bug in the gate.
+docs_project() {
+  # docs_project <name> [extra WORKFLOW.md line]
+  local dir="$PROBE/$1"
+  mkdir -p "$dir/templates" "$dir/.cursor/docs"
+  {
+    cat <<'EOF'
+# Workflow state
+
+## Where we are
+
+Phase: VERIFY
+Task: doc checks
+Approved: yes
+Next: deploy
+
+## What I understood
+
+- a real restatement, so only the doc check can refuse this deploy\n- Reused: the fixture's own helper
+
+## What the programmer wants
+
+- it
+EOF
+    [ -n "${2:-}" ] && printf '%s\n' "$2"
+    # **`VERIFY` claims the work is checked, so it needs a recorded test.** Measured: release 176 went
+    # out untested while the file said `Phase: VERIFY`, and the gate allowed it because no `Tested:` line
+    # existed to fail. Cases that pass `Tested:` in their own extra line get this one replaced.
+    if ! printf '%s' "${2:-}" | grep -qi '^Tested:'; then
+      printf 'Tested: fixture check -> PASS\n'
+    fi
+    # **`VERIFY` also claims the event was instrumented.** Measured: the presence dot and the
+    # notification sound both changed behaviour with no journal line, so a reported colour change could
+    # not be traced. Cases that pass their own `Log:` line get this one replaced.
+    if ! printf '%s' "${2:-}" | grep -qi '^Log:'; then
+      printf 'Log: FLOW fixture signal\n'
+    fi
+  } > "$dir/.cursor/docs/WORKFLOW.md"
+  printf 'release: 2026-01-01-1\n' > "$dir/config.yaml"
+  printf '<p class="bugfix-day">1 January 2026</p>\n' > "$dir/templates/bugfix.html"
+  printf '%s' "$dir"
+}
+
+D=$(docs_project docs-none)
+check "all paperwork right, no Docs line -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+D=$(docs_project docs-pass 'Docs: python3 -c "import sys; sys.exit(0)"')
+check "a declared check that passes -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+D=$(docs_project docs-fail "Docs: python3 -c \"import sys; print('FLOW.md says 112 routes, the code has 114'); sys.exit(1)\"")
+check "a declared check that fails -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# A declared check that cannot run is reported, never treated as passing: the reader named it because
+# they believe it protects them, and a silently skipped check is the failure nobody notices.
+D=$(docs_project docs-gone 'Docs: no_such_tool --check')
+check "a declared check that cannot run -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# **Was it tested?** Measured: a release went out before the reported behaviour was tested in a browser,
+# and the agent said so itself. Release 176 happened to be correct; nothing had asked.
+#
+# A project opts in by writing the line, and the line must carry a result — `Tested: browser_test.py ->
+# PASS` is a claim the reader can contradict, `Tested: browser test` is not.
+D=$(docs_project docs-tested-ok 'Tested: browser_test.py -> PASS')
+check "a recorded test -> restart asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# Measured: release 176 shipped at VERIFY with no browser test. This is that exact shape, and it must
+# now be refused — the fixture's automatic `Tested:` line is removed to reproduce it.
+D=$(docs_project docs-tested-none)
+python3 - "$D/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text("\n".join(l for l in path.read_text().splitlines() if not l.startswith("Tested:")) + "\n")
+PY
+check "VERIFY with no Tested line -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# The same project at PLAN makes no claim to be tested, so the test line is not demanded — it is the
+# phase refusal that stops it, which is a different rule.
+D=$(docs_project docs-tested-plan)
+python3 - "$D/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+text = path.read_text().replace("Phase: VERIFY", "Phase: PLAN")
+path.write_text("\n".join(l for l in text.splitlines() if not l.startswith("Tested:")) + "\n")
+PY
+check "PLAN with no Tested line -> refused for the phase" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+D=$(docs_project docs-tested-bare 'Tested: browser test')
+check "a Tested line with no result -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+D=$(docs_project docs-tested-empty 'Tested:')
+check "an empty Tested line -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# **The event must be instrumented.** Measured: the presence dot and the notification sound both changed
+# with no journal line at all, so a reported colour change could not be traced to a moment or a cause.
+# The gate cannot read the line before the restart; it requires the claim to be made before shipping.
+D=$(docs_project docs-log-missing)
+python3 - "$D/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text("\n".join(l for l in path.read_text().splitlines() if not l.startswith("Log:")) + "\n")
+PY
+check "VERIFY with no Log line -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+D=$(docs_project docs-log-ok 'Log: FLOW signal people')
+check "a declared log pattern -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+D=$(docs_project docs-log-bare 'Log: FLOW')
+check "a one-word log pattern -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# **An allowed deploy must be written down.** Measured: `record_deploy` used `re.sub` on two lines that a
+# fresh state file does not have, so it matched nothing, wrote the file back unchanged, and the gate
+# reported a deploy it never recorded. One project hid this because its file already had the lines
+# from an earlier release; a project deploying for the first time lost the record silently.
+#
+# **And only once it ran.** The gate answers `ask`, so it never learns the reader's answer; the record is
+# written by the `afterShellExecution` run. A question that wrote it would record a restart the reader refused.
+D=$(docs_project docs-record)
+( cd "$D" && printf '{"command":"systemctl restart docs-record","hook_event_name":"beforeShellExecution"}' \
+  | python3 "$KIT/gate-release.py" >/dev/null )
+if grep -q '^Release:' "$D/.cursor/docs/WORKFLOW.md"; then
+  printf '  FAIL  %-46s written before the answer\n' "the question records nothing"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s nothing written\n' "the question records nothing"
+  PASS=$((PASS + 1))
+fi
+( cd "$D" && printf '{"command":"systemctl restart docs-record","hook_event_name":"afterShellExecution"}' \
+  | python3 "$KIT/gate-release.py" >/dev/null )
+if grep -q '^Release: 2026-01-01-1' "$D/.cursor/docs/WORKFLOW.md"; then
+  printf '  PASS  %-46s recorded\n' "a restart that ran is written down"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s nothing written\n' "a restart that ran is written down"
+  FAIL=$((FAIL + 1))
+fi
+# The checks run again after the command: a restart the gate refused is never recorded as released.
+printf '{"command":"systemctl restart opt","hook_event_name":"afterShellExecution"}' \
+  | python3 "$KIT/gate-release.py" >/dev/null 2>&1
+if grep -q '^Release:' "$OPT/.cursor/docs/WORKFLOW.md"; then
+  printf '  FAIL  %-46s recorded anyway\n' "a refused restart is never recorded"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s not recorded\n' "a refused restart is never recorded"
+  PASS=$((PASS + 1))
+fi
+
+# **Every refusal and every question is one timestamped line, and no command text is.** Measured before
+# 2026-11-25.40: the hooks logged up to 2,000 characters of each payload, so `pre-edit.log` held whole files —
+# `config.yaml` with its API key among them — while no file said what had been refused.
+rm -f "$KIT/decisions.log"
+printf '{"command":"systemctl restart opt # SECRET-MARKER"}' | python3 "$KIT/gate-release.py" >/dev/null 2>&1
+printf '{"command":"systemctl restart plain"}' | python3 "$KIT/gate-release.py" >/dev/null 2>&1
+if python3 - "$KIT/decisions.log" <<'PY'
+import re
+import sys
+lines = open(sys.argv[1]).read().splitlines()
+stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\tgate-release\.py\t"
+denied = any(re.match(stamp + r"deny\t\S", line) for line in lines)
+asked = any(re.match(stamp + r"ask\t\S", line) for line in lines)
+sys.exit(0 if denied and asked and not any("SECRET-MARKER" in line for line in lines) else 1)
+PY
+then
+  printf '  PASS  %-46s one line each, no command text\n' "refusals and questions reach decisions.log"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing, or the command leaked\n' "refusals and questions reach decisions.log"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "6. A workspace that is one project (installed at the project root)"
+# **This was silently broken.** `project_of_path` returned None for a file one level under the
+# root, so an install into a single project was governed by nothing: every gate was dead, with no
+# error anywhere. The probe below is exactly that shape.
+SOLO="$PROBE/solo"
+mkdir -p "$SOLO/.cursor/hooks" "$SOLO/.cursor/docs"
+cp "$HERE"/*.py "$HERE"/*.sh "$HERE"/*.template "$HERE"/*.mdc "$HERE"/README.md "$SOLO/.cursor/hooks/" 2>/dev/null
+# The house rules, placed beside the hooks so `install.sh` finds them where it looks first.
+for rule in rules.mdc principles.mdc; do
+  RULES_SRC="$HERE/$rule"
+  [ -f "$RULES_SRC" ] || RULES_SRC="$HERE/../rules/$rule"
+  [ -f "$RULES_SRC" ] && cp "$RULES_SRC" "$SOLO/.cursor/hooks/$rule"
+done
+# A **fresh** placeholder, not the one section 1 filled in: this check is about which project a
+# path belongs to, and a filled restatement would let the gate through for the wrong reason.
+cat > "$SOLO/.cursor/docs/WORKFLOW.md" <<'EOF'
+## What I understood
+
+- (not written yet)
+EOF
+SOLOKIT="$SOLO/.cursor/hooks"
+
+# **A subfolder of a project is still that project.** Measured in a real one: a path in `tests/` resolved
+# to the folder `tests`, which has no `WORKFLOW.md`, so every gate answered `allow` — an agent could write
+# code in any subfolder and the approval rule never saw it.
+mkdir -p "$SOLO/tests" "$SOLO/routers"
+# **A test is not product code.** Measured: refusing a new `tests/test_x.py` for an empty restatement
+# stopped a job that cannot ship behaviour — and writing a test is often how the restatement gets
+# understood, so the gate was blocking the step that would unblock it. `routers/` stays gated: that is
+# product code, however deep the folder.
+KITDIR="$SOLOKIT" check "a file in a project's tests/ -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$SOLO/tests/test_x.py\"}}"
+KITDIR="$SOLOKIT" check "a file in a project's routers/ -> gated" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$SOLO/routers/x.py\"}}"
+KITDIR=""
+# The hook must run from the solo workspace, because `hookkit.py` derives the workspace from its own
+# path — the whole point of the fix.
+KITDIR="$SOLOKIT" check "edit in a single-project workspace -> gated" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$SOLO/app.py\"}}"
+KITDIR=""
+"$SOLOKIT/install.sh" >/dev/null 2>&1
+if [ -f "$SOLO/.cursor/docs/AGENTS.md" ]; then
+  printf '  PASS  %-46s written at the project root\n' "install.sh writes AGENTS.md"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not written\n' "install.sh writes AGENTS.md"
+  FAIL=$((FAIL + 1))
+fi
+"$SOLOKIT/install.sh" >/dev/null 2>&1
+# A restart must still find the project, or the release gate approves every deploy. Measured before
+# this check existed: an install at the project root answered `allow` to `systemctl restart` with the
+# phase unset, because no subfolder was named after the unit.
+#
+# The unit is named for the folder, as a unit must be for a project to claim it — that is what keeps
+# one project's window from gating a neighbour's restart.
+printf 'release: 2026-01-01-1\n' > "$SOLO/config.yaml"
+KITDIR="$SOLOKIT" check "restart in a single-project workspace -> gated" deny gate-release.py \
+  '{"command":"systemctl restart solo"}'
+KITDIR=""
+for rule in rules.mdc principles.mdc; do
+  if [ -f "$SOLO/.cursor/rules/$rule" ]; then
+    printf '  PASS  %-46s installed\n' "install.sh writes $rule"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s not installed\n' "install.sh writes $rule"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
+if grep -q 'TODO' "$SOLO/.cursor/docs/AGENTS.md"; then
+  printf '  PASS  %-46s never overwritten\n' "a second install leaves it alone"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s was overwritten\n' "a second install leaves it alone"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A window on one project must not gate a neighbour's restart.** Measured before this check: from
+# inside one project, restarting a *different* project's unit was refused because this project's phase
+# was PLAN — a guard blocking work it does not own, which is the failure the kit was rebuilt to remove.
+# It is put to the reader, like every restart no enrolled project owns; this project's paperwork is not asked.
+KITDIR="$SOLOKIT" check "a neighbour's unit -> asked, not refused" ask gate-release.py \
+  '{"command":"systemctl restart alpha_two"}'
+KITDIR=""
+
+echo
+echo "7. A workspace of projects"
+# The other shape: several projects under one root, each found by its own folder name.
+WS="$PROBE/ws"
+mkdir -p "$WS/.cursor/hooks" "$WS/alpha/.cursor/docs" "$WS/my-proj/.cursor/docs"
+cp "$HERE"/*.py "$HERE"/*.sh "$HERE"/*.template "$WS/.cursor/hooks/" 2>/dev/null
+printf '## What I understood\n\n- (not written yet)\n' > "$WS/alpha/.cursor/docs/WORKFLOW.md"
+printf '## What I understood\n\n- (not written yet)\n' > "$WS/my-proj/.cursor/docs/WORKFLOW.md"
+kitsays() {
+  # kitsays <dir> <unit> -> the folder name the kit maps that unit to, or NONE
+  ( cd "$1" && python3 -c "
+import sys; sys.path.insert(0, '.cursor/hooks')
+import hookkit
+p = hookkit.project_of_unit('$2')
+print(p.name if p else 'NONE')
+" )
+}
+expect_dir() {
+  local label="$1" dir="$2" unit="$3" want="$4" got
+  got="$(kitsays "$dir" "$unit")"
+  if [ "$got" = "$want" ]; then
+    printf '  PASS  %-46s %s\n' "$label" "$got"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$label" "$got" "$want"
+    FAIL=$((FAIL + 1))
+  fi
+}
+expect_dir "alpha_two -> alpha (_suffix)" "$WS" alpha_two alpha
+expect_dir "my-proj -> its own folder (hyphen)" "$WS" my-proj my-proj
+expect_dir "an unknown unit -> nobody claims it" "$WS" nobody NONE
+
+# **Names the kit has never seen.** These exist so the rule is proved as a rule, not memorised from one
+# machine's project list: a folder called `alpha-worker` must beat a sibling called `alpha`, a
+# `_suffix` and a `-suffix` must both resolve to the leading name, and an unknown name must resolve to
+# nobody. Every name here is invented; none appears in the kit's code.
+for name in alpha alpha-worker beta; do
+  mkdir -p "$WS/$name/.cursor/docs"
+  printf '## What I understood\n\n- x\n' > "$WS/$name/.cursor/docs/WORKFLOW.md"
+done
+expect_dir "alpha -> alpha (exact)" "$WS" alpha alpha
+expect_dir "alpha_worker -> alpha (_suffix)" "$WS" alpha_worker alpha
+expect_dir "alpha-api -> alpha (-suffix)" "$WS" alpha-api alpha
+expect_dir "alpha-worker -> its own folder, not alpha" "$WS" alpha-worker alpha-worker
+expect_dir "alpha.service -> alpha" "$WS" alpha.service alpha
+expect_dir "gamma -> nobody claims it" "$WS" gamma NONE
+# **A unit with two separators, and the instance convention that must survive.**
+# Measured: the old loop split the name and rejoined with `_`, so `alpha-worker_x` looked for
+# `alpha_worker` — a folder that does not exist — and fell through to `alpha`, the wrong project.
+# And `alpha_worker` must stay an instance of `alpha`, not match the folder `alpha-worker`.
+expect_dir "alpha-worker_x -> alpha-worker" "$WS" alpha-worker_x alpha-worker
+expect_dir "alpha_worker_x -> alpha, not alpha-worker" "$WS" alpha_worker_x alpha
+
+echo
+echo "8. The ambiguous-prompt and non-English checks are gone, and their absence is asserted"
+# **Deleted in 2026-11-25.44, on measurement.** The ambiguous-prompt check fired on 89 of a reader's 169 prompts,
+# was then silenced to the log, and decided nothing; the non-English check fired 4 times in every saved session.
+# Their prompt file, `.last-prompt.json`, had no other reader and is no longer written.
+if grep -q 'guessed_without_asking\|CJK\|last_prompt\|LAST_PROMPT' "$KIT/nudge-reply.py" "$KIT/remember-prompt.py"; then
+  printf '  FAIL  %-46s still present\n' "the two deleted reply checks stay deleted"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s removed\n' "the two deleted reply checks stay deleted"
+  PASS=$((PASS + 1))
+fi
+
+echo
+echo "8b. The journal nudge is gone, and its absence is asserted"
+# **Deleted on measurement, not on taste.** It fired whenever a reply held a time phrase near a fault word.
+# Across 417 real replies it fired 24 times; after the word list was tightened to system words, eight of the
+# nine left were the agent describing its own work (`I measured two gaps just now`, `every bug yesterday was
+# caught by you`) and none was a real bug report. A reader describes a symptom, not a clock. The rule belongs
+# in `rules.mdc` as principle 7; guessing it from a time word cost a turn every time.
+if grep -q 'reports_a_fault_over_time\|TIME_WINDOW\|read_journal_in_turn' "$KIT/nudge-reply.py"; then
+  printf '  FAIL  %-46s still present\n' "the journal nudge is removed"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s removed\n' "the journal nudge is removed"
+  PASS=$((PASS + 1))
+fi
+# And a reply full of times must now be judged on the rules that remain, not on the clock.
+quiet="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({'response': 'TLDR: measured an hour ago and just now. ' + 'line ' * 60}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if printf '%s' "$quiet" | grep -q 'time window'; then
+  printf '  FAIL  %-46s still speaks\n' "a reply about elapsed time is not nudged"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s quiet\n' "a reply about elapsed time is not nudged"
+  PASS=$((PASS + 1))
+fi
+
+# **The complaints that remain must still be spoken**, or deleting two checks would have silenced the kit.
+echo
+echo "8c. The remaining reply complaints are spoken and logged"
+silence_probe() {
+  # silence_probe <label> <want> <reply>
+  local label="$1" want="$2" reply="$3" out spoken
+  out="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({'response': sys.argv[1]}))
+" "$reply" | python3 nudge-reply.py 2>/dev/null )"
+  if printf '%s' "$out" | grep -q 'followup_message'; then spoken="spoken"; else spoken="silent"; fi
+  if [ "$spoken" = "$want" ]; then
+    printf '  PASS  %-46s %s\n' "$label" "$spoken"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$label" "$spoken" "$want"
+    FAIL=$((FAIL + 1))
+  fi
+}
+BARE_REPLY="TLDR: a short answer.
+$(printf 'line %s\n' 1 2 3 4 5 6 7 8 9 10 11 12)"
+silence_probe "a short reply with TLDR -> silent" silent "$BARE_REPLY"
+silence_probe "no TLDR -> still spoken" spoken "a long reply with no heading at all"
+silence_probe "too long -> still spoken" spoken \
+  "TLDR: $BARE_REPLY
+$(printf 'more %s\n' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60)"
+# **The ceiling is 70, and both sides of it are measured.** Across 52 real replies a 45-line ceiling refused
+# 19% of them, including four answers of 46-50 lines that had to show a change, its test and a caveat. The
+# boundary is asserted from both directions, or raising the number would silently disable the rule.
+silence_probe "a 60-line reply -> allowed" silent \
+  "TLDR: sixty lines.
+$(printf 'line %s\n' $(seq 1 59))"
+silence_probe "a 75-line reply -> refused" spoken \
+  "TLDR: seventy-five lines.
+$(printf 'line %s\n' $(seq 1 74))"
+if grep -q $'\tnudge-reply.py\tnudge\tit does not start with TLDR' "$KIT/decisions.log" 2>/dev/null; then
+  printf '  PASS  %-46s recorded\n' "a spoken nudge is logged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing from decisions.log\n' "a spoken nudge is logged"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "8d. The hook judges the reply, never the agent's reasoning"
+# **Measured on a real transcript: the hook read the agent's private thinking.** The final answer is a
+# text-only assistant record; the record before it holds the reasoning *and* a tool call. Taking the first
+# text found returned the reasoning — so it judged a thought, found "just now" and "fails" inside it, and
+# nudged a reply the reader had already read. The thought then described the nudge, which read as a new
+# fault report, so it nudged itself every turn after that.
+THINK="$PROBE/think.jsonl"
+python3 - "$THINK" <<'PY'
+import json, sys
+from pathlib import Path
+records = [
+    {"role": "user", "message": {"content": [{"type": "text", "text": "fix it"}]}},
+    # The reasoning: a tool call AND text that looks exactly like a fault report.
+    {"role": "assistant", "message": {"content": [
+        {"type": "text", "text": "The site went down an hour ago and the log shows it failed."},
+        {"type": "tool_use", "name": "Shell", "input": {"command": "ls"}}]}},
+    # The real reply: text only, clean.
+    {"role": "assistant", "message": {"content": [
+        {"type": "text", "text": "TLDR: Done, and here is the summary."}]}},
+    {"type": "turn_ended", "status": "success"},
+]
+Path(sys.argv[1]).write_text("\n".join(json.dumps(r) for r in records) + "\n")
+PY
+judged="$( cd "$KIT" && python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('nudge', 'nudge-reply.py')
+module = importlib.util.module_from_spec(spec); sys.modules['nudge'] = module
+spec.loader.exec_module(module)
+print(module.reply_from_transcript(sys.argv[1]).strip())
+" "$THINK" 2>/dev/null )"
+if [ "$judged" = "TLDR: Done, and here is the summary." ]; then
+  printf '  PASS  %-46s the reply, not the notes\n' "the hook judges the reply"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s got %s\n' "the hook judges the reply" "$(printf '%s' "$judged" | head -c 60)"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A claim of verification is checked against the turn's journal.** The reply checker used to read the
+# transcript, which is written when the turn ends — so a reply that had just run a command could be accused of
+# claiming a check it never made. Measured on a real reply: "they finished successfully and only confirmed what
+# I already reported" was nudged, because `confirmed the …` read as a claim; the subject there is a background
+# job and the sentence reports its output. Both halves are checked here: that report stays quiet, and a real
+# claim with no command behind it still fires.
+check_claim() {
+  # check_claim <label> <want> <reply> <journal line...>
+  local label="$1" want="$2" reply="$3"; shift 3
+  local got
+  # The journal's path is fixed beside the hooks, so the test writes exactly that file — writing a
+  # different one would pass while proving nothing.
+  printf '%s\n' "$@" > "$KIT/reads.log"
+  got="$( cd "$KIT" && python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('nudge', 'nudge-reply.py')
+module = importlib.util.module_from_spec(spec); sys.modules['nudge'] = module
+spec.loader.exec_module(module)
+print('nudge' if module.claims_unverified_check(sys.argv[1], {'transcript_path': ''}) else 'quiet')
+" "$reply" 2>/dev/null )"
+  rm -f "$KIT/reads.log"
+  if [ "$got" = "$want" ]; then
+    printf '  PASS  %-46s %s\n' "$label" "$got"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$label" "$got" "$want"
+    FAIL=$((FAIL + 1))
+  fi
+}
+check_claim "a background job reporting 'confirmed the' -> quiet" quiet \
+  "TLDR: Both jobs finished and only confirmed what I already reported: the transcript stayed at 84 records." \
+  "Shell\tpoll"
+check_claim "a real claim with no command this turn -> nudge" nudge \
+  "TLDR: I verified the fix and 0 failed." \
+  "Read\t/tmp/x.md"
+# **A denial is not a claim** — measured: both replies of 2026-11-28 09:31 were nudged for saying the opposite.
+check_claim "'not something I measured' -> quiet" quiet \
+  "TLDR: These numbers are my rough feeling, not something I measured; I can't calculate them exactly." \
+  "Read\t/tmp/x.md"
+check_claim "'I have not verified the fix' -> quiet" quiet \
+  "TLDR: I have not verified the fix yet, and I didn't confirm that it works." \
+  "Read\t/tmp/x.md"
+check_claim "a denial, then a real claim -> nudge" nudge \
+  "TLDR: I did not see the log, but I verified it works." \
+  "Read\t/tmp/x.md"
+
+# **A plan agreed is not a deploy agreed.** Measured: one `approved` covered the edit *and* the restart, so a
+# plain `proceed` shipped release 185. A `deploy` word fixed that and still let the agent run the restart
+# itself; the release gate now answers `ask`, so shipping is the reader's answer in Cursor, not a chat word.
+printf '{"prompt": "deploy"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+if [ ! -e "$KIT/.deploy-ok.json" ] && ! approval_given; then
+  printf '  PASS  %-46s no flag\n' "'deploy' in the chat authorises nothing"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s it set a flag\n' "'deploy' in the chat authorises nothing"
+  FAIL=$((FAIL + 1))
+fi
+printf '{"prompt": "proceed"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+if ! approval_given; then
+  printf '  PASS  %-46s no flag\n' "'proceed' approves nothing"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s it set a flag\n' "'proceed' approves nothing"
+  FAIL=$((FAIL + 1))
+fi
+printf '{"prompt": "approve"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+if approval_given; then
+  printf '  PASS  %-46s written\n' "'approve' agrees the plan"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not written\n' "'approve' agrees the plan"
+  FAIL=$((FAIL + 1))
+fi
+rm -f "$KIT/.approval.json"
+
+# **A stamp bump must not satisfy the staleness check.** Measured: the gate requires `ARCHITECTURE.md`'s
+# stamp to match the release, so every deploy touches that line — and hashing the whole file meant that one
+# line cleared the check. A drawing saying "verified for 187" while its body still described 186 passed.
+# The hash now ignores the stamp, so only real content moves it.
+STAMP="$PROBE/stamp"
+mkdir -p "$STAMP/.cursor/docs"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\none rule\n' > "$STAMP/.cursor/docs/ARCHITECTURE.md"
+staged_before="$( cd "$KIT" && python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('gr', 'gate-release.py')
+m = importlib.util.module_from_spec(spec); sys.modules['gr'] = m
+spec.loader.exec_module(m)
+from pathlib import Path
+print(m.digest(Path(sys.argv[1])))
+" "$STAMP/.cursor/docs/ARCHITECTURE.md" 2>/dev/null )"
+# change only the stamp, as a release is required to do
+python3 - "$STAMP/.cursor/docs/ARCHITECTURE.md" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("2026-01-01-1", "2026-01-01-2"))
+PY
+staged_after="$( cd "$KIT" && python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('gr', 'gate-release.py')
+m = importlib.util.module_from_spec(spec); sys.modules['gr'] = m
+spec.loader.exec_module(m)
+from pathlib import Path
+print(m.digest(Path(sys.argv[1])))
+" "$STAMP/.cursor/docs/ARCHITECTURE.md" 2>/dev/null )"
+if [ -n "$staged_before" ] && [ "$staged_before" = "$staged_after" ]; then
+  printf '  PASS  %-46s same hash\n' "a stamp bump does not change the hash"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s hash moved with the stamp\n' "a stamp bump does not change the hash"
+  FAIL=$((FAIL + 1))
+fi
+# and a real content change must move it, or raising this would disable the check
+python3 - "$STAMP/.cursor/docs/ARCHITECTURE.md" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("one rule", "one rule, amended"))
+PY
+content_after="$( cd "$KIT" && python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('gr', 'gate-release.py')
+m = importlib.util.module_from_spec(spec); sys.modules['gr'] = m
+spec.loader.exec_module(m)
+from pathlib import Path
+print(m.digest(Path(sys.argv[1])))
+" "$STAMP/.cursor/docs/ARCHITECTURE.md" 2>/dev/null )"
+if [ -n "$content_after" ] && [ "$content_after" != "$staged_after" ]; then
+  printf '  PASS  %-46s hash moved\n' "a real section edit changes the hash"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s hash unchanged\n' "a real section edit changes the hash"
+  FAIL=$((FAIL + 1))
+fi
+
+# **The template must speak to a codebase that already exists.** Measured: installed into a real app of
+# 37,173 lines, the drawing said "this is the first job in a new project" and demanded every heading be
+# filled — an instruction nobody can follow on a mature codebase. The template must ask for a bounded
+# survey and allow an honest `unknown`.
+if grep -qi 'bounded survey' "$KIT/first-run.py" && grep -qi 'unknown — ' "$KIT/first-run.py"; then
+  printf '  PASS  %-46s bounded, honest\n' "the drawing template asks for a survey, not a reading"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still a full-read demand\n' "the drawing template asks for a survey, not a reading"
+  FAIL=$((FAIL + 1))
+fi
+# And it must not claim the project is new: the majority of installs are onto existing software.
+if grep -qi 'first job in a new project' "$KIT/first-run.py"; then
+  printf '  FAIL  %-46s still calls it a new project\n' "the template never calls an existing project new"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s no such claim\n' "the template never calls an existing project new"
+  PASS=$((PASS + 1))
+fi
+
+# **A baseline that is never written disables the drift check for ever.** Measured: `record_documents()`
+# wrote to `<project>/.cursor/hooks/.doc-hashes`; when the hooks lived anywhere else the parent directory did
+# not exist, and `except OSError: pass` hid it. The next deploy found no baseline and allowed a stale drawing
+# with no message. This asserts the file exists after an allowed deploy, and that its content names both
+# documents.
+BASE="$PROBE/baseline"
+mkdir -p "$BASE/templates" "$BASE/.cursor/docs"
+printf 'release: 2026-01-01-1\n' > "$BASE/config.yaml"
+printf '<p class="bugfix-day">1 January 2026</p>\n' > "$BASE/templates/bugfix.html"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw sum\n' > "$BASE/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. pay -> sum.\n' > "$BASE/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$BASE/.cursor/docs/AGENTS.md"
+cat > "$BASE/.cursor/docs/WORKFLOW.md" <<'EOF'
+# Workflow state
+
+## Where we are
+
+Phase: VERIFY
+Task: t
+Approved: yes
+Next: -
+Last deploy: 2026-01-01 10:00
+Release: 2026-01-01-1
+
+## What I understood
+
+- Asked: t
+- Reused: nothing
+- Read: ARCHITECTURE.md — invariants; FLOW.md — traces
+- Docs: ARCHITECTURE.md — invariants
+- Tested: fixture -> ok
+- Log: FLOW fixture
+EOF
+"$KIT/install.sh" "$BASE" >/dev/null 2>&1
+printf '{"command":"systemctl restart baseline","hook_event_name":"afterShellExecution"}' \
+  | python3 "$BASE/.cursor/hooks/gate-release.py" >/dev/null 2>&1
+if [ -f "$BASE/.cursor/hooks/.doc-hashes" ] && grep -q 'ARCHITECTURE.md' "$BASE/.cursor/hooks/.doc-hashes"; then
+  printf '  PASS  %-46s written\n' "a restart that ran records the document baseline"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing — the drift check is disabled\n' "a restart that ran records the document baseline"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A project that keeps a ledger must add an entry for the release it is shipping.** `verdict()` is called
+# rather than the whole hook, because `main()` after a restart records the deploy and runs
+# `reset_for_next_task()` — measured: a test that drove `main()` had its *first* success change the project
+# underneath every later case, and three results were then reported against the wrong cause.
+LEDGERGATE="$PROBE/ledgergate"
+mkdir -p "$LEDGERGATE/templates" "$LEDGERGATE/.cursor/docs"
+printf 'release: 2026-01-01-1\n' > "$LEDGERGATE/config.yaml"
+printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LEDGERGATE/templates/bugfix.html"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw sum\n' > "$LEDGERGATE/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. pay.\n' > "$LEDGERGATE/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$LEDGERGATE/.cursor/docs/AGENTS.md"
+cat > "$LEDGERGATE/.cursor/docs/WORKFLOW.md" <<'EOF'
+# Workflow state
+
+## Where we are
+
+Phase: VERIFY
+Task: t
+Approved: yes
+Next: -
+
+## What I understood
+
+- Asked: t
+- Reused: nothing
+- Read: ARCHITECTURE.md — invariants; FLOW.md — traces
+- Docs: ARCHITECTURE.md — invariants
+- Tested: fixture -> ok
+- Log: FLOW fixture
+EOF
+"$KIT/install.sh" "$LEDGERGATE" >/dev/null 2>&1
+check_ledger() {
+  # check_ledger <label> <want> — asks only the verdict, so no state is written.
+  local label="$1" want="$2" got
+  got="$( cd "$LEDGERGATE" && python3 -c "
+import importlib.util, sys
+sys.path.insert(0, '.cursor/hooks')
+spec = importlib.util.spec_from_file_location('g', '.cursor/hooks/gate-release.py')
+module = importlib.util.module_from_spec(spec); sys.modules['g'] = module
+spec.loader.exec_module(module)
+print(module.verdict(__import__('pathlib').Path('.')).get('permission', '?'))
+" 2>/dev/null )"
+  if [ "$got" = "$want" ]; then
+    printf '  PASS  %-46s %s\n' "$label" "$got"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$label" "$got" "$want"
+    FAIL=$((FAIL + 1))
+  fi
+}
+# The shipped template holds `<!-- TODO:` — a skeleton, not a ledger, so it is not asked for an entry.
+check_ledger "the shipped template is not a ledger -> allowed" allow
+# The moment a person deletes the marker the file is adopted, and then it must carry the release.
+printf '# c\n\n## 2025-12-31-9\n\nold, and no TODO marker\n' > "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "an adopted changelog with no entry -> refused" deny
+printf '# c\n\n## 2026-01-01-1\n\n**Measured: 14 passed.**\n' > "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "an entry with the exact stamp passes" allow
+printf '# c\n\n## 2026-01-01-2\n\nsame day, another release\n' > "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "a same-day entry for another release -> refused" deny
+printf '# c\n\n## 2025-12-31-9\n\nold\n' > "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "only a stale entry -> refused" deny
+rm -f "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "no changelog at all -> allowed, opt-in" allow
+# **A ledger that quotes the marker is still a ledger.** Measured: the kit's own changelog mentions
+# `<!-- TODO:` in backticks three times, and a substring search took it for the template.
+printf '# c\n\n## 2025-12-31-9\n\nthe gate skips a file holding `<!-- TODO:`\n' > "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "a changelog quoting the marker is a ledger -> refused" deny
+rm -f "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+# **The Release page and the stamp are checked only where the project keeps them.** Measured: only
+# `organization` has `templates/bugfix.html` and a `release:` line; `bot`, `newbot` and `diagram` were
+# refused every restart for files they had never chosen to keep.
+printf '<p class="bugfix-day">2 January 2026</p>\n' > "$LEDGERGATE/templates/bugfix.html"
+check_ledger "a Release page with no entry for the day -> refused" deny
+rm -f "$LEDGERGATE/templates/bugfix.html"
+check_ledger "no Release page -> allowed, opt-in" allow
+printf 'name: x\n' > "$LEDGERGATE/config.yaml"
+printf '# c\n\n## 2025-12-31-9\n\nold\n' > "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "no release: line -> no stamp compared, allowed" allow
+rm -f "$LEDGERGATE/config.yaml" "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
+check_ledger "no config.yaml at all -> allowed" allow
+
+# **A claim in the restatement is checked against what the turn actually did.** Measured: both design documents
+# were written and then never opened again — zero `Read` calls — while every check passed. The transcript was
+# meant to answer it, and cannot: measured on a live session it was 5,917,500 bytes and did not grow across
+# eight samples over 24 seconds, because it is written when the turn *ends*. `organization` deadlocked on that
+# — the agent read `ARCHITECTURE.md`, the gate saw nothing, and every retry was refused. The turn is now
+# recorded by `read-journal.py` as each tool completes, and `remember-prompt.py` empties it on a real prompt.
+#
+# Four cases, because a check that only refuses blocks correct work: nothing journalled refuses, both reads
+# allowed, no journal at all allowed (it must not block on a record it cannot see), and **a nudge must not
+# erase the turn** — the failure that produced the deadlock.
+READGATE="$PROBE/readgate"
+mkdir -p "$READGATE/templates" "$READGATE/.cursor/docs"
+printf 'release: 2026-01-01-1\n' > "$READGATE/config.yaml"
+printf '<p class="bugfix-day">1 January 2026</p>\n' > "$READGATE/templates/bugfix.html"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw sum\n' > "$READGATE/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. pay.\n' > "$READGATE/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$READGATE/.cursor/docs/AGENTS.md"
+printf 'x = 1\n' > "$READGATE/cart.py"
+cat > "$READGATE/.cursor/docs/WORKFLOW.md" <<'EOF'
+# Workflow state
+
+## Where we are
+
+Phase: IMPLEMENT
+Task: t
+Approved: yes
+Next: -
+
+## What I understood
+
+- Asked: t
+- Reused: nothing
+- Read: ARCHITECTURE.md — invariants; FLOW.md — traces
+- Docs: ARCHITECTURE.md — invariants
+EOF
+"$KIT/install.sh" "$READGATE" >/dev/null 2>&1
+JOURNAL="$READGATE/.cursor/hooks/reads.log"
+# No `Read` this turn: the journal exists and is empty.
+: > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "no Read journalled this turn -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# Both documents read this turn.
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "both documents read this turn -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# No journal at all: an install from before the journal existed must not be jailed.
+rm -f "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "no journal at all -> allowed, cannot tell" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# **The nudge case.** A hook's complaint arrives as a reader prompt; `remember-prompt.py` must not treat it as
+# one, or it empties the journal and the reads before it are lost — measured as the cause of the deadlock.
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+printf '{"prompt":"Your last reply broke the replying rules: it is longer than 70 lines."}' \
+  | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
+KITDIR="$READGATE/.cursor/hooks" check "a nudge does not erase the turn's reads" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# A real prompt does start a new turn, so the same journal must then refuse.
+printf "{\"prompt\":\"now change the code\"}" \
+  | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
+KITDIR="$READGATE/.cursor/hooks" check "a real prompt starts a new turn -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+
+# **An approval covers the plan the reader saw.** Measured in `organization`: the work grew to moving boxes in
+# a diagram after a form choice, under an `approve` given for the plan before it. Five cases: the approved plan
+# passes; filling in evidence lines passes; a changed plan is refused; a new `approve` lets it through and
+# covers the new plan; and an approval with no fingerprint (an older install) is not refused.
+PLANGATE="$PROBE/plangate"
+command cp -a "$READGATE" "$PLANGATE"
+sed -i 's/^Approved: yes/Approved: no/' "$PLANGATE/.cursor/docs/WORKFLOW.md"
+PG_HOOKS="$PLANGATE/.cursor/hooks"
+PG_STATE="$PLANGATE/.cursor/docs/WORKFLOW.md"
+rm -f "$PG_HOOKS/.approval.json"
+pg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$PLANGATE" "$PLANGATE" > "$PG_HOOKS/reads.log"; }
+pg_code() { KITDIR="$PG_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PLANGATE/cart.py\"}}"; }
+printf '{"prompt": "approve"}' | python3 "$PG_HOOKS/remember-prompt.py" >/dev/null 2>&1
+KITDIR="$PG_HOOKS" check "the approved plan's line is set" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PG_STATE\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+sed -i 's/^Approved: no/Approved: yes/' "$PG_STATE"
+pg_reads
+pg_code "code under the approved plan -> allowed" allow
+printf -- '- Tested: cart -> ok\n  second line of the result\n- Log: grep cart decisions.log\n' >> "$PG_STATE"
+pg_code "evidence lines added -> still allowed" allow
+sed -i 's/^- Asked: t$/- Asked: t, and also move the boxes/' "$PG_STATE"
+pg_code "the plan changed after approve -> refused" deny
+printf '{"prompt": "approve"}' | python3 "$PG_HOOKS/remember-prompt.py" >/dev/null 2>&1
+pg_reads
+pg_code "a new approve covers the new plan" allow
+pg_code "and is spent: the same plan stays allowed" allow
+if ! approval_given "$PG_HOOKS"; then
+  printf '  PASS  %-46s spent\n' "the second approve was used once"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still given\n' "the second approve was used once"
+  FAIL=$((FAIL + 1))
+fi
+printf '{"approved": false}' > "$PG_HOOKS/.approval.json"
+sed -i 's/move the boxes/move the boxes again/' "$PG_STATE"
+pg_code "no fingerprint kept -> allowed, cannot tell" allow
+
+# **The comparison is by resolved path, not by substring — five bypasses were measured.** Each line below
+# would have satisfied "the drawing was opened" under `short in seen`, so the `Read:` claim cost nothing.
+# A path only counts when it *is* the document.
+mkdir -p "$PROBE/otherproj/.cursor/docs"
+printf '# another project\n\n## Invariants\n\n1. x\n' > "$PROBE/otherproj/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. x\n' > "$PROBE/otherproj/.cursor/docs/FLOW.md"
+printf 'Read\t%s/otherproj/.cursor/docs/ARCHITECTURE.md\nRead\t%s/otherproj/.cursor/docs/FLOW.md\n' "$PROBE" "$PROBE" > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "another project's drawing -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md.bak\nRead\t%s/.cursor/docs/FLOW.md.old\n' "$READGATE" "$READGATE" > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "a look-alike name -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+printf 'Read\t/tmp/fake-ARCHITECTURE.md\nRead\t/tmp/.cursor/docs/FLOW.md.log\n' > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "a look-alike in /tmp -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# A `Grep` pattern is not a path: measured, `Grep\tARCHITECTURE.md` was recorded as if the file were opened.
+printf '{\"tool_name\":\"Grep\",\"tool_input\":{\"pattern\":\"ARCHITECTURE.md\"}}' \
+  | python3 "$READGATE/.cursor/hooks/read-journal.py" >/dev/null 2>&1
+KITDIR="$READGATE/.cursor/hooks" check "a Grep pattern is not a read -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# And the real thing still passes, so the fix refuses the fake without blocking honest work.
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "the real documents still allow" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+KITDIR=""
+rm -f "$JOURNAL"
+
+# **A filled document is gated; a template is not.** Measured: the suffix check exempted every `.md`, so the
+# blueprint and the flow file could be rewritten with no restatement while the code depending on them was
+# gated — the one rule this kit's author broke repeatedly. A project must be able to *create* its documents
+# (first-run writes `TODO` templates, and gating that locks the door before the key exists), so the exemption
+# now follows the content: `<!-- TODO:` present → allowed, filled in → gated like code.
+DGATE="$PROBE/dgate"
+mkdir -p "$DGATE/.cursor/docs"
+printf 'x = 1\n' > "$DGATE/app.py"
+printf '# a\n\n## Invariants\n\n1. raw sum\n' > "$DGATE/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. pay.\n' > "$DGATE/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$DGATE/.cursor/docs/AGENTS.md"
+printf '# Read me\n\nsome notes\n' > "$DGATE/README.md"
+printf '# template\n\n<!-- TODO: fill me -->\n' > "$DGATE/TEMPLATE.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: no\nNext: -\n\n## What I understood\n\n- (not written yet)\n' > "$DGATE/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$DGATE" >/dev/null 2>&1
+KITDIR="$DGATE/.cursor/hooks" check "an unfilled restatement, edit a FILLED drawing -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DGATE/.cursor/docs/ARCHITECTURE.md\"}}"
+KITDIR="$DGATE/.cursor/hooks" check "an unfilled restatement, edit a README -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DGATE/README.md\"}}"
+KITDIR="$DGATE/.cursor/hooks" check "an unfilled restatement, edit a TODO doc -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DGATE/TEMPLATE.md\"}}"
+KITDIR=""
+
+# **The changelog is part of the read requirement, where a project keeps one.** Measured in the kit's own
+# folder: the journal nudge, the 45-line ceiling and the "enrol is ceremony" argument each came round twice,
+# because what had already been tried and rejected was written in `CHANGELOG.md` and opened nowhere. Two
+# directions, because the opt-in rule matters: required when the file exists, silent when it does not — an
+# installed project has none, and must not be refused for it.
+CGR="$PROBE/cgr"
+mkdir -p "$CGR/.cursor/docs"
+printf 'x = 1\n' > "$CGR/app.py"
+printf '# a\n\n## Invariants\n\n1. x\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. x\n' > "$CGR/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$CGR/.cursor/docs/AGENTS.md"
+printf '# Changelog\n\n## 2026-01-01.1\n\n- something\n' > "$CGR/.cursor/docs/CHANGELOG.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$CGR" >/dev/null 2>&1
+KITDIR="$CGR/.cursor/hooks" check "a changelog kept, not named in Read: -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
+# **Quoting the marker is not holding it.** Measured: the kit's own changelog and drawing mention `<!-- TODO:`
+# in backticks; a substring search called the changelog unadopted (never required in `Read:`) and the drawing
+# a template (every code edit in the kit refused).
+printf '# Changelog\n\n## 2026-01-01.1\n\n- code is refused while a document holds `<!-- TODO:`\n' > "$CGR/.cursor/docs/CHANGELOG.md"
+KITDIR="$CGR/.cursor/hooks" check "a changelog quoting the marker, not in Read: -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
+rm -f "$CGR/.cursor/docs/CHANGELOG.md"
+KITDIR="$CGR/.cursor/hooks" check "no changelog kept -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
+printf '# a\n\n## Invariants\n\n1. a document holding `<!-- TODO:` is a template\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
+KITDIR="$CGR/.cursor/hooks" check "a drawing quoting the marker is no template -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
+printf '# a\n\n## Invariants\n\n<!-- TODO: fill me -->\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
+KITDIR="$CGR/.cursor/hooks" check "a drawing holding a real marker -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
+KITDIR=""
+
+# **A document that exists and cannot be read is not a document that passed.** Measured twice: a binary
+# `WORKFLOW.md` raised `UnicodeDecodeError` (not an `OSError`) and crashed the gate, and an `ARCHITECTURE.md`
+# replaced by a directory was skipped by `is_file()` and allowed a code edit. Both are fail-open, which is the
+# one direction a guard must never fail. Absent stays different: a project that keeps no drawing is not asked
+# for one.
+HARD="$PROBE/hard"
+mkdir -p "$HARD/.cursor/docs"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
+printf '# f\n\n## Traces\n\n1. x\n' > "$HARD/.cursor/docs/FLOW.md"
+mkdir -p "$HARD/.cursor/docs/ARCHITECTURE.md"
+"$KIT/install.sh" "$HARD" >/dev/null 2>&1
+KITDIR="$HARD/.cursor/hooks" check "a drawing that is a DIRECTORY -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$HARD/x.py\"}}"
+printf '\x00\x01binary\xff' > "$HARD/.cursor/docs/WORKFLOW.md"
+out="$(printf '{"tool_name":"StrReplace","tool_input":{"path":"%s/x.py"}}' "$HARD" | python3 "$HARD/.cursor/hooks/gate-understanding.py" 2>&1 | head -c 40)"
+if printf '%s' "$out" | grep -q 'permission'; then
+  printf '  PASS  %-46s answered\n' "a binary WORKFLOW.md does not crash the gate"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s crashed\n' "a binary WORKFLOW.md does not crash the gate"
+  FAIL=$((FAIL + 1))
+fi
+KITDIR=""
+
+# **The restatement must be wiped, and the test evidence must survive it.** Measured on a real released
+# project: the old wipe needed a `## ` heading after the section, and `WORKFLOW.md` ends with
+# `## What I understood` — so nothing was wiped and the next task read the previous answer as its own. The
+# same section holds `Tested:` and `Log:`, so wiping it destroyed the only record of what was run. Both are
+# asserted here: the answer goes, the two evidence lines stay under a dated heading.
+RESET="$PROBE/reset"
+mkdir -p "$RESET/templates" "$RESET/.cursor/docs"
+printf 'release: 2026-01-01-1\n' > "$RESET/config.yaml"
+printf '<p class="bugfix-day">1 January 2026</p>\n' > "$RESET/templates/bugfix.html"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$RESET/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. pay.\n' > "$RESET/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$RESET/.cursor/docs/AGENTS.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$RESET" >/dev/null 2>&1
+python3 - "$RESET" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / ".cursor/hooks"))
+import importlib.util
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / ".cursor/hooks/gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+gr.reset_for_next_task(Path(sys.argv[1]))
+PY
+after="$(cat "$RESET/.cursor/docs/WORKFLOW.md")"
+if printf '%s' "$after" | grep -q 'not written yet' && ! printf '%s' "$after" | grep -q 'Asked: round the total'; then
+  printf '  PASS  %-46s wiped\n' "a release wipes the previous answer"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still there\n' "a release wipes the previous answer"
+  FAIL=$((FAIL + 1))
+fi
+if printf '%s' "$after" | grep -q 'PASS in 0.3s' && printf '%s' "$after" | grep -q 'cart total computed'; then
+  printf '  PASS  %-46s kept, dated\n' "the test and log lines survive the release"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s lost\n' "the test and log lines survive the release"
+  FAIL=$((FAIL + 1))
+fi
+# **A project with no stamp records the deploy and no release.** An empty `Release:` line would read as a
+# release that was lost; `bot`, `newbot` and `diagram` keep no `release:` line.
+sed -i '/^Release:/d' "$RESET/.cursor/docs/WORKFLOW.md"
+python3 - "$RESET" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / ".cursor/hooks"))
+import importlib.util
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / ".cursor/hooks/gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+gr.record_deploy(Path(sys.argv[1]), "", "2026-01-02 09:00", "")
+PY
+after="$(cat "$RESET/.cursor/docs/WORKFLOW.md")"
+if printf '%s' "$after" | grep -q '^Last deploy: 2026-01-02 09:00' && ! printf '%s' "$after" | grep -q '^Release:'; then
+  printf '  PASS  %-46s no Release line\n' "a deploy with no stamp records only the date"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a deploy with no stamp records only the date" "$(printf '%s' "$after" | grep -E '^(Release|Last deploy):' | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A release must be findable in the log.** Measured: a successful deploy once left `deploy.log` **absent**,
+# because the gate wrote to another hook's file, so an audit of "what happened at that restart?" found nothing.
+# There is one log now, and a recorded release is a line in it naming the project and the stamp.
+LOGF="$PROBE/logfile"
+mkdir -p "$LOGF/templates" "$LOGF/.cursor/docs"
+printf 'release: 2026-01-01-1\n' > "$LOGF/config.yaml"
+printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LOGF/templates/bugfix.html"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. x\n' > "$LOGF/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$LOGF/.cursor/docs/AGENTS.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$LOGF" >/dev/null 2>&1
+printf '{"command":"systemctl restart logfile","hook_event_name":"afterShellExecution"}' \
+  | python3 "$LOGF/.cursor/hooks/gate-release.py" >/dev/null 2>&1
+if grep -q $'\tgate-release.py\treleased\tlogfile 2026-01-01-1 ' "$LOGF/.cursor/hooks/decisions.log" 2>/dev/null; then
+  printf '  PASS  %-46s written\n' "a release is recorded in decisions.log"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing\n' "a release is recorded in decisions.log"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "9. Every hook survives a missing or broken payload"
+# **A crash is not the only way to be switched off.** Measured: all four guards answered `allow` to an
+# empty payload, so `failClosed: true` protected a crash and nothing protected a missing event — one changed
+# payload shape would disable the kit and say nothing. A guard must refuse a payload it cannot judge.
+for hook in gate-understanding.py gate-release.py guard-hooks.py; do
+  got="$(printf '' | python3 "$KIT/$hook" 2>/dev/null | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("permission","?"))
+except Exception: print("no-json")')"
+  if [ "$got" = "deny" ]; then
+    printf '  PASS  %-46s deny\n' "$hook: empty payload"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want deny\n' "$hook: empty payload" "$got"
+    FAIL=$((FAIL + 1))
+  fi
+  got="$(printf 'not json' | python3 "$KIT/$hook" 2>/dev/null | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("permission","?"))
+except Exception: print("no-json")')"
+  if [ "$got" = "deny" ]; then
+    printf '  PASS  %-46s deny\n' "$hook: unparseable payload"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want deny\n' "$hook: unparseable payload" "$got"
+    FAIL=$((FAIL + 1))
+  fi
+done
+# A reporter is not a guard: it must never deny, and must never write a message. `allow` is the correct
+# answer to "nothing to do" — measured: the first version of this check expected silence and called a
+# correct `{"permission": "allow"}` a failure.
+for hook in nudge-reply.py; do
+  got="$(printf '' | python3 "$KIT/$hook" 2>/dev/null | python3 -c 'import sys,json
+try: print(json.load(sys.stdin).get("permission","silent"))
+except Exception: print("silent")')"
+  if [ "$got" = "allow" ] || [ "$got" = "silent" ]; then
+    printf '  PASS  %-46s %s\n' "$hook: no payload" "$got"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s\n' "$hook: no payload" "$got"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
+# **A path the gate cannot resolve must be refused, not crash.** Measured: a `tool_input.path` with a
+# null byte made `Path(target).resolve()` raise, the hook printed a traceback and no decision, and Cursor
+# applied `failClosed: false` — so an unapproved code edit went through. The guard's own crash was the
+# way past it.
+check "a malformed path -> refused, not crashed" deny gate-understanding.py \
+  '{"tool_name":"StrReplace","tool_input":{"path":"\u0000bad"}}'
+# And the posture that makes a *future* crash safe rather than open. **Checked on a real install**, not on
+# the probe's own folder: the probe is assembled by copying files, so it has no `hooks.json` of its own —
+# measured, and the first version of this check failed for that reason rather than a wrong flag.
+FC="$PROBE/failclosed"
+mkdir -p "$FC"
+"$KIT/install.sh" "$FC" >/dev/null 2>&1
+if python3 - "$FC/.cursor/hooks.json" <<'PY'
+import json, sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[1]).read_text())
+for entry in config["hooks"].get("preToolUse", []):
+    if "gate-understanding.py" in entry.get("command", ""):
+        sys.exit(0 if entry.get("failClosed") is True else 1)
+sys.exit(1)
+PY
+then
+  printf '  PASS  %-46s failClosed: true\n' "gate-understanding.py fails closed"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s failClosed not true\n' "gate-understanding.py fails closed"
+  FAIL=$((FAIL + 1))
+fi
+
+# **`remember-prompt.py` was never executed by this suite.** Measured: it appeared once, in the list of
+# hooks the installer must register. It is run here: it must allow the prompt and write no prompt file.
+prompt_probe="$(printf '{"prompt":"a prompt the suite wrote"}' | python3 "$KIT/remember-prompt.py" 2>&1)"
+if printf '%s' "$prompt_probe" | grep -q '"continue": *true' && [ ! -e "$KIT/.last-prompt.json" ]; then
+  printf '  PASS  %-46s allows, writes no prompt file\n' "remember-prompt.py runs"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "remember-prompt.py runs" "$prompt_probe"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "8c. The kit works wherever a project lives"
+# **Nothing here depends on the path.** Measured: a project installed under a made-up folder — not
+# a made-up path, no known project name — is governed exactly the same. `hookkit.ROOT` is
+# `parents[2]` of the hook file and a project is governed by carrying `WORKFLOW.md`, so the folder's
+# name and its parent are irrelevant. This check exists because the README once named one machine's
+# paths often enough that a reader could believe the kit required them.
+AWAY="$PROBE/somewhere/else/entirely/myproject"
+mkdir -p "$AWAY/.cursor/docs"
+printf '## What I understood\n\n- (not written yet)\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf 'x = 1\n' > "$AWAY/app.py"
+"$KIT/install.sh" "$AWAY" >/dev/null 2>&1
+KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
+KITDIR=""
+printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
+KITDIR="$AWAY/.cursor/hooks" check "the same project, once filled in -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
+KITDIR=""
+
+echo
+echo "8d. The installer registers what it ships, and only that"
+# **The installer must register every hook it ships.** Measured: `check-duplicates.py` was copied into
+# every workspace and never registered, because `install.sh` keeps its own list — so the file sat there
+# doing nothing, and `hooks.json: 0 added` was the only clue.
+inst="$PROBE/instprobe"
+mkdir -p "$inst"
+"$KIT/install.sh" "$inst" >/dev/null 2>&1
+for hook in gate-release.py gate-understanding.py guard-hooks.py remember-prompt.py nudge-reply.py \
+            read-journal.py first-run.py; do
+  if grep -q "$hook" "$inst/.cursor/hooks.json" 2>/dev/null; then
+    printf '  PASS  %-46s registered\n' "install.sh registers $hook"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s not registered\n' "install.sh registers $hook"
+    FAIL=$((FAIL + 1))
+  fi
+done
+
+# **The release is recorded after the restart, by the same gate.** `ask` means the run before the command
+# never learns the reader's answer, so `gate-release.py` must be registered on both shell events.
+if python3 - "$inst/.cursor/hooks.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+after = [e["command"] for e in config["hooks"].get("afterShellExecution", [])]
+before = [e["command"] for e in config["hooks"].get("beforeShellExecution", [])]
+ok = any("gate-release" in c for c in after) and any("gate-release" in c for c in before)
+sys.exit(0 if ok else 1)
+PY
+then
+  printf '  PASS  %-46s both events\n' "the release gate runs before and after"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s one event missing\n' "the release gate runs before and after"
+  FAIL=$((FAIL + 1))
+fi
+
+# **The understanding gate must see shell commands, or its self-approval check never runs.** Measured: it was
+# registered for edits only, in every folder, so `cd …/.cursor/docs && sed -i 's/Approved: no/Approved: yes/'
+# WORKFLOW.md` passed every hook — and since `.46` the guard asks about a write into `.cursor/` instead of refusing.
+if python3 - "$inst/.cursor/hooks.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+before = [e["command"] for e in config["hooks"].get("beforeShellExecution", [])]
+sys.exit(0 if any("gate-understanding" in c for c in before) else 1)
+PY
+then
+  printf '  PASS  %-46s registered\n' "the understanding gate reads shell commands"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s edits only\n' "the understanding gate reads shell commands"
+  FAIL=$((FAIL + 1))
+fi
+check "approval by sed after cd -> refused" deny gate-understanding.py \
+  '{"command":"cd '"$PROBE"'/.cursor/docs && sed -i \"s/Approved: no/Approved: yes/\" WORKFLOW.md"}'
+
+# **A move must not leave the old row, and a firm's own hook must survive.** Measured: the installer's
+# merge only added and updated, so every copy kept a moved hook in both events and the check ran twice —
+# once against the process about to be replaced. A later fix then aborted the whole merge with
+# `AttributeError: 'list' object has no attribute 'split'`, and every install reported nothing.
+MOVED="$PROBE/moved"
+mkdir -p "$MOVED"
+python3 - "$MOVED" <<'PY'
+import json, sys
+from pathlib import Path
+cfg = Path(sys.argv[1]) / "cfg.json"
+cfg.write_text(json.dumps({"version": 1, "hooks": {"beforeShellExecution": [
+    {"command": ".cursor/hooks/nudge-reply.py", "matcher": "*", "timeout": 10, "failClosed": False},
+    {"command": "/opt/firm/its-own-hook.sh", "matcher": "*", "timeout": 5},
+]}}))
+Path(sys.argv[1], ".cursor").mkdir(exist_ok=True)
+Path(sys.argv[1], ".cursor", "hooks.json").write_text(cfg.read_text())
+PY
+# The install's exit code is not asked: it is 1 here for the install-mustdo steps this bare folder has not done.
+"$KIT/install.sh" "$MOVED" >/dev/null 2>&1
+if python3 - "$MOVED/.cursor/hooks.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+before = [e["command"] for e in config["hooks"].get("beforeShellExecution", [])]
+stop = [e["command"] for e in config["hooks"].get("stop", [])]
+moved = (not any("nudge-reply" in c for c in before)
+         and any("nudge-reply" in c for c in stop))
+firm = any("firm/its-own-hook" in c for c in before)
+sys.exit(0 if moved and firm else 1)
+PY
+then
+  printf '  PASS  %-46s moved, firm hook kept\n' "install.sh moves a hook between events"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s stale row or firm hook lost\n' "install.sh moves a hook between events"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A second run must change nothing, and say so.** Measured: the owner map was keyed by script, but
+# `guard-hooks.py` legitimately owns two events — so the second registration was dropped and re-added on
+# every run. The file stayed identical while the installer reported "1 added", which is exactly the kind
+# of number that teaches a reader to stop believing the output.
+IDEM="$PROBE/idem"
+mkdir -p "$IDEM/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$IDEM/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$IDEM" >/dev/null 2>&1
+snap1="$(md5sum "$IDEM/.cursor/hooks.json" 2>/dev/null | cut -d' ' -f1)"
+out2="$("$KIT/install.sh" "$IDEM" 2>&1)"
+snap2="$(md5sum "$IDEM/.cursor/hooks.json" 2>/dev/null | cut -d' ' -f1)"
+if [ "$snap1" = "$snap2" ] && printf '%s' "$out2" | grep -q '0 added'; then
+  printf '  PASS  %-46s unchanged, 0 added\n' "a second install changes nothing"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a second install changes nothing" "$(printf '%s' "$out2" | grep 'hooks.json' | head -1)"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "9. An install that governs nothing says so"
+# **The failure nobody notices.** Measured: the kit was installed at `/` while the projects live under
+# a holding folder. Every file copied, the installer reported success, and every gate answered
+# `allow`, because `hookkit.ROOT` became the holding folder and an edit beneath it resolved to that
+# folder — an intermediate one with no `WORKFLOW.md`.
+deep="$PROBE/deep"
+mkdir -p "$deep/level/alpha/.cursor/docs" "$deep/level/beta/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$deep/level/alpha/.cursor/docs/WORKFLOW.md"
+printf '## What I understood\n\n- x\n' > "$deep/level/beta/.cursor/docs/WORKFLOW.md"
+installed="$( "$KIT/install.sh" "$deep" 2>&1 )"
+if printf '%s' "$installed" | grep -q 'governs NOTHING'; then
+  printf '  PASS  %-46s warned\n' "an install two levels above its projects"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s silent\n' "an install two levels above its projects"
+  FAIL=$((FAIL + 1))
+fi
+# And the shape that does work must not be warned about, or the warning becomes noise.
+ok="$PROBE/okws"
+mkdir -p "$ok/p1/.cursor/docs" "$ok/p2/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$ok/p1/.cursor/docs/WORKFLOW.md"
+printf '## What I understood\n\n- x\n' > "$ok/p2/.cursor/docs/WORKFLOW.md"
+installed="$( "$KIT/install.sh" "$ok" 2>&1 )"
+if printf '%s' "$installed" | grep -q 'governs NOTHING'; then
+  printf '  FAIL  %-46s wrongly warned\n' "an install one level above its projects"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s governs them\n' "an install one level above its projects"
+  PASS=$((PASS + 1))
+fi
+
+echo
+echo "9b. A new project is armed and given a drawing on the first session"
+# **Measured defect this exists for:** a fresh install answered `allow` to a code edit and to a restart,
+# because nothing created `WORKFLOW.md` — so a person could install the kit and be protected from nothing.
+# The installer warned, above the footer, and said the wrong file was missing.
+FIRST="$PROBE/first"
+mkdir -p "$FIRST"
+printf 'x = 1\n' > "$FIRST/app.py"
+python3 -c "
+import json, subprocess, sys, shutil
+from pathlib import Path
+src = Path('$KIT')
+dst = Path('$FIRST/.cursor/hooks'); dst.mkdir(parents=True)
+for f in src.glob('*.py'): shutil.copy(f, dst / f.name)
+shutil.copy(src / 'AGENTS.md.template', dst / 'AGENTS.md.template')
+payload = json.dumps({'workspace_roots': ['$FIRST']})
+subprocess.run([sys.executable, str(dst / 'first-run.py')], input=payload, capture_output=True, text=True)
+"
+# The template travels with the hooks, because `first-run.py` copies `AGENTS.md.template` from beside
+# itself. Measured: a probe without one reported `AGENTS.md` missing, and the failure was the fixture's.
+if [ -f "$FIRST/.cursor/docs/WORKFLOW.md" ] && [ -f "$FIRST/.cursor/docs/ARCHITECTURE.md" ] \
+   && [ -f "$FIRST/.cursor/docs/FLOW.md" ] && [ -f "$FIRST/.cursor/docs/AGENTS.md" ]; then
+  printf '  PASS  %-46s all four written\n' "the first session writes all four files"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing: %s\n' "the first session writes all four files" \
+    "$(for f in WORKFLOW.md ARCHITECTURE.md FLOW.md AGENTS.md; do [ -f "$FIRST/.cursor/docs/$f" ] || printf '%s ' "$f"; done)"
+  FAIL=$((FAIL + 1))
+fi
+# The facts file is a *copy of the template*, not a second version of its text kept inside the hook. If the
+# two ever differ, a template edit has silently stopped reaching new projects.
+if [ -f "$FIRST/.cursor/docs/AGENTS.md" ] && cmp -s "$KIT/AGENTS.md.template" "$FIRST/.cursor/docs/AGENTS.md"; then
+  printf '  PASS  %-46s identical to template\n' "AGENTS.md is the template, copied"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing or divergent\n' "AGENTS.md is the template, copied"
+  FAIL=$((FAIL + 1))
+fi
+if grep -q 'TODO:' "$FIRST/.cursor/docs/FLOW.md" 2>/dev/null; then
+  printf '  PASS  %-46s template with markers\n' "FLOW.md is a template to fill in"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s no markers\n' "FLOW.md is a template to fill in"
+  FAIL=$((FAIL + 1))
+fi
+if grep -q 'TODO:' "$FIRST/.cursor/docs/ARCHITECTURE.md"; then
+  printf '  PASS  %-46s template with markers\n' "the drawing is a template to fill in"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s no markers\n' "the drawing is a template to fill in"
+  FAIL=$((FAIL + 1))
+fi
+# **The one section a template cannot supply.** Measured against a real project's drawing: 6 generated
+# sections kept the shape but nothing asked for per-module rules, and those are where a 45-line file grows
+# to 3,231 lines. A module earns a section when it has an invariant or has broken twice.
+if grep -q '^## Modules — one section per feature that has rules' "$FIRST/.cursor/docs/ARCHITECTURE.md"; then
+  printf '  PASS  %-46s present\n' "the drawing asks for per-module sections"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing\n' "the drawing asks for per-module sections"
+  FAIL=$((FAIL + 1))
+fi
+
+# A second run must not touch any of them.
+before_all="$(cat "$FIRST/.cursor/docs/WORKFLOW.md" "$FIRST/.cursor/docs/ARCHITECTURE.md" "$FIRST/.cursor/docs/FLOW.md" "$FIRST/.cursor/docs/AGENTS.md" 2>/dev/null | md5sum)"
+python3 -c "
+import json, subprocess, sys
+payload = json.dumps({'workspace_roots': ['$FIRST']})
+subprocess.run([sys.executable, '$FIRST/.cursor/hooks/first-run.py'], input=payload, capture_output=True, text=True)
+"
+after_all="$(cat "$FIRST/.cursor/docs/WORKFLOW.md" "$FIRST/.cursor/docs/ARCHITECTURE.md" "$FIRST/.cursor/docs/FLOW.md" "$FIRST/.cursor/docs/AGENTS.md" 2>/dev/null | md5sum)"
+if [ "$before_all" = "$after_all" ]; then
+  printf '  PASS  %-46s unchanged\n' "a second session leaves all four alone"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s overwritten\n' "a second session leaves all four alone"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A drawing under its other name is a drawing.** Measured: a project keeping only `AGENT_MEMORY.md`, as `bot`
+# does, was given an empty `ARCHITECTURE.md` on its next session; the gate chose it first and refused every
+# code edit until a second blueprint was written beside the real one. The flow file is still written.
+MEMO="$PROBE/memo"
+mkdir -p "$MEMO/.cursor/docs"
+printf '# memo\n\nThe real drawing.\n' > "$MEMO/.cursor/docs/AGENT_MEMORY.md"
+python3 -c "
+import json, shutil, subprocess, sys
+shutil.copytree('$FIRST/.cursor/hooks', '$MEMO/.cursor/hooks')
+payload = json.dumps({'workspace_roots': ['$MEMO']})
+subprocess.run([sys.executable, '$MEMO/.cursor/hooks/first-run.py'], input=payload, capture_output=True, text=True)
+"
+if [ ! -e "$MEMO/.cursor/docs/ARCHITECTURE.md" ] && [ -f "$MEMO/.cursor/docs/FLOW.md" ]; then
+  printf '  PASS  %-46s no second drawing\n' "AGENT_MEMORY.md counts as the drawing"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s ARCHITECTURE.md written: %s, FLOW.md written: %s\n' \
+    "AGENT_MEMORY.md counts as the drawing" \
+    "$([ -e "$MEMO/.cursor/docs/ARCHITECTURE.md" ] && echo yes || echo no)" "$([ -f "$MEMO/.cursor/docs/FLOW.md" ] && echo yes || echo no)"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A TODO drawing blocks code.** Measured: with the restatement filled and approved, a code edit was
+# allowed while ARCHITECTURE.md still held markers — so the first-run drawing could be ignored for ever.
+python3 - "$FIRST/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text()
+                .replace("- (not written yet)",
+                         "- the job\n- Reused: nothing\n"
+                         "- Read: ARCHITECTURE.md — layout; FLOW.md — traces\n"
+                         "- Docs: ARCHITECTURE.md — the layout section")
+                .replace("Approved: no", "Approved: yes"))
+PY
+KITDIR="$FIRST/.cursor/hooks" check "a TODO drawing -> code refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+printf '# filled\n\n## Layout\n\napp.py owns everything.\n' > "$FIRST/.cursor/docs/ARCHITECTURE.md"
+# **A TODO flow file blocks too, and it was the gap.** `first-run.py` writes `FLOW.md`, but the gate named
+# only the drawing — so with the drawing filled, code landed while the flow file was still a skeleton, and
+# the file the kit had just created was never read. Measured: allowed before this check existed.
+KITDIR="$FIRST/.cursor/hooks" check "a TODO flow file -> code refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+printf '# flow\n\n## Every file\n\napp.py.\n' > "$FIRST/.cursor/docs/FLOW.md"
+# **A TODO facts file blocks code as well.** It is loaded as instructions on every turn, so a skeleton teaches
+# the agent that the headings exist and nothing else. A separate hook did this once; it is the same check.
+KITDIR="$FIRST/.cursor/hooks" check "a TODO facts file -> code refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+printf '# facts\n\n## Testing\n\nnone\n' > "$FIRST/.cursor/docs/AGENTS.md"
+KITDIR="$FIRST/.cursor/hooks" check "facts, drawing and flow filled -> code allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+
+# **Naming a document is not reading it.** Measured: `Read: ARCHITECTURE.md and FLOW.md` was accepted, so
+# the claim cost one line and said nothing about what either file contains. These two refuse and allow the
+# same edit, and differ only in the wording of the `Read:` line.
+python3 - "$FIRST/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "- Read: ARCHITECTURE.md — layout; FLOW.md — traces",
+    "- Read: ARCHITECTURE.md and FLOW.md"))
+PY
+KITDIR="$FIRST/.cursor/hooks" check "Read: names files only -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+python3 - "$FIRST/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "- Read: ARCHITECTURE.md and FLOW.md",
+    "- Read: ARCHITECTURE.md — layout; FLOW.md — traces"))
+PY
+
+# **The document must be updated, not only read.** Measured: with the restatement filled and the work
+# approved, a code edit was allowed while ARCHITECTURE.md was never touched — so the drawing kept
+# describing the old behaviour. The reader's own point: a document written to be understood before a
+# change has to hold the change afterwards.
+python3 - "$FIRST/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "- Docs: ARCHITECTURE.md — the layout section", "- (no docs line)"))
+PY
+KITDIR="$FIRST/.cursor/hooks" check "no Docs: line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+python3 - "$FIRST/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(
+    "- (no docs line)", "- Docs unchanged because: this only renames a local variable"))
+PY
+KITDIR="$FIRST/.cursor/hooks" check "Docs unchanged because -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
+KITDIR=""
+
+echo
+echo "10. An upgrade: what it replaces, what it removes, what it keeps"
+# **The upgrade path is the one nobody tests, and it was broken twice.** Measured: a hook the kit had
+# dropped stayed installed and stayed registered, so dead code kept running after an upgrade; and
+# `--force` silently discarded a person's edit. Both are checked here, on a real install in a throwaway
+# project — never on a real one.
+UPG="$PROBE/upg"
+mkdir -p "$UPG/.cursor/hooks" "$UPG/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$UPG/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$UPG" >/dev/null 2>&1
+
+# A hook the kit no longer ships: on the manifest, on disk, and registered under two events.
+printf '# a hook this kit dropped\n' > "$UPG/.cursor/hooks/old-hook-v1.py"
+# A record with no hash — the shape an earlier kit wrote — counts as possibly edited.
+printf '%s\n' ".cursor/hooks/old-hook-v1.py" >> "$UPG/.cursor/hooks/.kit-manifest"
+python3 - "$UPG/.cursor/hooks.json" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+config = json.loads(path.read_text())
+for event in ("stop", "beforeShellExecution"):
+    config["hooks"].setdefault(event, []).insert(0, {
+        "command": ".cursor/hooks/old-hook-v1.py", "matcher": "*",
+        "timeout": 10, "failClosed": False})
+path.write_text(json.dumps(config, indent=2) + "\n")
+PY
+# A person's edit to a file the kit does ship.
+printf '\n# MY OWN CHANGE\n' >> "$UPG/.cursor/hooks/nudge-reply.py"
+# A hook of the firm's own, which no manifest names.
+printf '# the firm own hook\n' > "$UPG/.cursor/hooks/firm-own.py"
+# A dropped hook nobody edited: its manifest hash still matches, so nothing in it is worth a backup.
+printf '# dropped, untouched\n' > "$UPG/.cursor/hooks/clean-old.py"
+printf '%s %s\n' "$(md5sum < "$UPG/.cursor/hooks/clean-old.py" | cut -d' ' -f1)" ".cursor/hooks/clean-old.py" \
+  >> "$UPG/.cursor/hooks/.kit-manifest"
+# A dropped hook whose file is already gone — deleted by a patch — but still registered.
+printf '%s %s\n' "0123456789abcdef0123456789abcdef" ".cursor/hooks/gone-hook.py" >> "$UPG/.cursor/hooks/.kit-manifest"
+python3 - "$UPG/.cursor/hooks.json" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+config = json.loads(path.read_text())
+config["hooks"].setdefault("stop", []).append({
+    "command": ".cursor/hooks/gone-hook.py", "matcher": "*", "timeout": 10, "failClosed": False})
+path.write_text(json.dumps(config, indent=2) + "\n")
+PY
+# Logs the old hooks wrote, and the one that replaced them.
+for retired in pre-edit.log deploy.log stop.log .deploy-ok.json; do printf 'old\n' > "$UPG/.cursor/hooks/$retired"; done
+printf 'kept\n' > "$UPG/.cursor/hooks/decisions.log"
+
+checked="$("$KIT/install.sh" --check "$UPG" 2>&1)"; checked_rc=$?
+if [ "$checked_rc" -eq 1 ] && printf '%s' "$checked" | grep -q 'differs.*nudge-reply.py' \
+   && printf '%s' "$checked" | grep -q 'stale.*old-hook-v1.py'; then
+  printf '  PASS  %-46s behind, exit 1\n' "--check reports a copy that is behind"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s exit %s\n' "--check reports a copy that is behind" "$checked_rc"
+  FAIL=$((FAIL + 1))
+fi
+
+snapshot="$(md5sum "$UPG/.cursor/hooks/nudge-reply.py" | cut -d' ' -f1)"
+"$KIT/install.sh" --check "$UPG" >/dev/null 2>&1
+if [ "$(md5sum "$UPG/.cursor/hooks/nudge-reply.py" | cut -d' ' -f1)" = "$snapshot" ]; then
+  printf '  PASS  %-46s writes nothing\n' "--check is read-only"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s changed a file\n' "--check is read-only"
+  FAIL=$((FAIL + 1))
+fi
+
+upgrade="$("$KIT/install.sh" --force "$UPG" 2>&1)"
+
+if [ ! -e "$UPG/.cursor/hooks/old-hook-v1.py" ] \
+   && ! grep -q 'old-hook-v1' "$UPG/.cursor/hooks.json"; then
+  printf '  PASS  %-46s file and entries gone\n' "an upgraded copy loses a dropped hook"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still present or registered\n' "an upgraded copy loses a dropped hook"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A file already deleted still loses its row.** Measured while building 2026-11-25.40: the removal named
+# only files it found on disk, so a hook deleted by the release patch stayed registered in `hooks.json`.
+if ! grep -q 'gone-hook' "$UPG/.cursor/hooks.json"; then
+  printf '  PASS  %-46s unregistered\n' "a dropped hook already deleted loses its row"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still registered\n' "a dropped hook already deleted loses its row"
+  FAIL=$((FAIL + 1))
+fi
+if [ ! -e "$UPG/.cursor/hooks/clean-old.py" ] && [ ! -e "$UPG/.cursor/hooks/clean-old.py.pre-upgrade" ]; then
+  printf '  PASS  %-46s removed, no backup\n' "an untouched dropped hook leaves no clutter"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still there or backed up\n' "an untouched dropped hook leaves no clutter"
+  FAIL=$((FAIL + 1))
+fi
+left=""
+for retired in pre-edit.log deploy.log stop.log .deploy-ok.json; do
+  [ -e "$UPG/.cursor/hooks/$retired" ] && left="$left $retired"
+done
+if [ -z "$left" ] && grep -q 'kept' "$UPG/.cursor/hooks/decisions.log"; then
+  printf '  PASS  %-46s removed, decisions.log kept\n' "logs that held payloads are removed"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s left:%s\n' "logs that held payloads are removed" "${left:- decisions.log lost}"
+  FAIL=$((FAIL + 1))
+fi
+
+if grep -q 'MY OWN CHANGE' "$UPG/.cursor/hooks/nudge-reply.py.pre-upgrade" 2>/dev/null \
+   && ! grep -q 'MY OWN CHANGE' "$UPG/.cursor/hooks/nudge-reply.py"; then
+  printf '  PASS  %-46s kept beside it\n' "a person's edit is backed up before replacement"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s lost or not backed up\n' "a person's edit is backed up before replacement"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A file nobody touched must not be backed up.** Measured: every upgrade wrote a `.pre-upgrade` copy of
+# every file it replaced, so four projects ended up with fifteen of them and no way to tell which held a
+# person's work. The manifest carries the hash that answers that question.
+if [ ! -e "$UPG/.cursor/hooks/gate-release.py.pre-upgrade" ]; then
+  printf '  PASS  %-46s none written\n' "an untouched file is not backed up"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s clutter\n' "an untouched file is not backed up"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A backup that differs is reported, never deleted.** It may be the only copy of a person's edit, so
+# the installer names it and leaves it. Measured: a rule that cleared backups after a successful upgrade
+# would have destroyed exactly the file a backup exists to keep.
+reported="$("$KIT/install.sh" --force "$UPG" 2>&1 | grep -E 'kept    .*pre-upgrade')"
+if printf '%s' "$reported" | grep -q 'nudge-reply.py.pre-upgrade' \
+   && [ -e "$UPG/.cursor/hooks/nudge-reply.py.pre-upgrade" ]; then
+  printf '  PASS  %-46s named, left in place\n' "a backup that differs is reported"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s deleted or silent\n' "a backup that differs is reported"
+  FAIL=$((FAIL + 1))
+fi
+
+# And a second upgrade, against a clean record, writes no backup at all.
+"$KIT/install.sh" --force "$UPG" >/dev/null 2>&1
+leftovers="$(find "$UPG/.cursor" -name '*.pre-upgrade' -newer "$UPG/.cursor/hooks/.kit-manifest" 2>/dev/null | wc -l)"
+if [ "$leftovers" -eq 0 ]; then
+  printf '  PASS  %-46s no new backups\n' "a second upgrade adds no clutter"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s new\n' "a second upgrade adds no clutter" "$leftovers"
+  FAIL=$((FAIL + 1))
+fi
+
+if [ -f "$UPG/.cursor/hooks/firm-own.py" ]; then
+  printf '  PASS  %-46s untouched\n' "a hook the firm added is not removed"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s removed\n' "a hook the firm added is not removed"
+  FAIL=$((FAIL + 1))
+fi
+
+# "Current" is the copy's verdict; the exit code also carries the install-mustdo steps, asked in section 14.
+upg_after="$("$KIT/install.sh" --check "$UPG" 2>&1)"
+if grep -q 'This copy is current' <<< "$upg_after"; then
+  printf '  PASS  %-46s current\n' "--check after the upgrade"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still behind\n' "--check after the upgrade"
+  FAIL=$((FAIL + 1))
+fi
+
+if printf '%s' "$upgrade" | grep -q 'backup.*nudge-reply.py.pre-upgrade'; then
+  printf '  PASS  %-46s named in the output\n' "the upgrade says what it backed up"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s silent\n' "the upgrade says what it backed up"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A copy made by hand, with no manifest and no stamp.** A programmer may copy the folder without
+# running the installer; that copy must still upgrade, and must say it cannot list what it holds.
+BARE="$PROBE/bare"
+mkdir -p "$BARE/.cursor/hooks"
+cp "$KIT"/*.py "$BARE/.cursor/hooks/"
+bare_check="$("$KIT/install.sh" --check "$BARE" 2>&1)"
+if printf '%s' "$bare_check" | grep -q 'no .kit-manifest'; then
+  printf '  PASS  %-46s says so\n' "a copy with no manifest is recognised"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s silent\n' "a copy with no manifest is recognised"
+  FAIL=$((FAIL + 1))
+fi
+
+"$KIT/install.sh" --force "$BARE" >/dev/null 2>&1
+bare_after="$("$KIT/install.sh" --check "$BARE" 2>&1)"
+if [ -f "$BARE/.cursor/hooks/.kit-manifest" ] && grep -q 'This copy is current' <<< "$bare_after"; then
+  printf '  PASS  %-46s recorded, then current\n' "an unstamped copy upgrades and gets a manifest"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s refused or still behind\n' "an unstamped copy upgrades and gets a manifest"
+  FAIL=$((FAIL + 1))
+fi
+
+# The instruction sheet this kit ships must reach the project. Measured: `*.txt` was missing from the
+# copy list, so every other file arrived and this one never did.
+if [ -f "$UPG/.cursor/docs/install-mustdo.txt" ] && [ ! -e "$UPG/.cursor/hooks/install-mustdo.txt" ] \
+   && [ ! -e "$UPG/install-mustdo.txt" ]; then
+  printf '  PASS  %-46s in .cursor/docs/\n' "the instruction sheet reaches the project"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing, or a copy at the top or in hooks/\n' "the instruction sheet reaches the project"
+  FAIL=$((FAIL + 1))
+fi
+
+# **The first session must name the sheet where the installer put it.** Measured: `first-run.py` told every new
+# project to read `.cursor/hooks/install-mustdo.txt` after the installer had moved the sheet elsewhere — five
+# installed folders, not one copy at that path.
+SHEET="$PROBE/sheet"
+mkdir -p "$SHEET"
+"$KIT/install.sh" "$SHEET" >/dev/null 2>&1
+named="$(printf '{"workspace_roots": ["%s"]}' "$SHEET" | python3 "$SHEET/.cursor/hooks/first-run.py" 2>/dev/null \
+  | python3 -c "import json, re, sys; found = re.search(r'walkthrough is in (\S+?)\.?$', json.load(sys.stdin).get('additional_context', ''), re.M); print(found.group(1) if found else '')" 2>/dev/null)"
+if [ -n "$named" ] && [ -f "$SHEET/$named" ]; then
+  printf '  PASS  %-46s %s\n' "the first session names the sheet where it is" "$named"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the first session names the sheet where it is" "${named:-no path named} is not there"
+  FAIL=$((FAIL + 1))
+fi
+
+# **This kit's own release needs a changelog entry; a project's install does not.** You were right: the
+# changelog records *this kit's* history, and a project learns which kit it runs from `VERSION` and
+# `install.sh --check`. Shipping it is noise — a project's history is its own release pages.
+#
+# The gap it closes is real though: `CHANGELOG.md` was written with an entry for a version that did not exist
+# while `VERSION` said an earlier one, so the file claimed a release nobody could find.
+CHG="$PROBE/chg"
+mkdir -p "$CHG/kit" "$CHG/proj"
+cp "$KIT/install.sh" "$CHG/kit/" 2>/dev/null
+printf '2026-11-24.99\n' > "$CHG/kit/VERSION"
+printf '# Changelog\n\n## 2026-11-24.20\n\n- older\n' > "$CHG/CHANGELOG.md"
+if bash "$CHG/kit/install.sh" "$CHG/proj" >/dev/null 2>&1; then
+  printf '  FAIL  %-46s allowed\n' "the kit refuses a release with no changelog entry"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s exit non-zero\n' "the kit refuses a release with no changelog entry"
+  PASS=$((PASS + 1))
+fi
+# "Proceeds" is the copy happening; the exit code is 1 for the install-mustdo steps this empty folder lacks.
+printf '# Changelog\n\n## 2026-11-24.99\n\n- current\n' > "$CHG/CHANGELOG.md"
+chg_out="$(bash "$CHG/kit/install.sh" "$CHG/proj" 2>&1)"
+if grep -q 'files copied' <<< "$chg_out"; then
+  printf '  PASS  %-46s proceeds\n' "the kit proceeds when its entry exists"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s refused a documented release\n' "the kit proceeds when its entry exists"
+  FAIL=$((FAIL + 1))
+fi
+# A project's install must not be touched by a check about the kit's own history.
+rm -f "$CHG/CHANGELOG.md"
+chg_out="$(bash "$CHG/kit/install.sh" "$CHG/proj" 2>&1)"
+if grep -q 'files copied' <<< "$chg_out"; then
+  printf '  PASS  %-46s unaffected\n' "a project install is not blocked by a missing changelog"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s blocked a project\n' "a project install is not blocked by a missing changelog"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A project's own ledger, which the kit did not ship and its rule named.** Measured in this workspace:
+# `organization` kept a Release page, `bot` had a describe-the-present memory file with zero dated entries,
+# and `newbot` and `diagram` had nothing at all — so nothing answered "what changed, and why?" for them.
+# The file is created **only when absent**, because with `--force` a differing file is replaced: shipping a
+# real `CHANGELOG.md` would have erased a project's history on the next install.
+LEDGER="$PROBE/ledger"
+mkdir -p "$LEDGER/.cursor/docs"
+printf '# Workflow state\n\n## Where we are\n\nPhase: RELEASE\nApproved: yes\n' > "$LEDGER/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$LEDGER" >/dev/null 2>&1
+if [ -f "$LEDGER/.cursor/docs/CHANGELOG.md" ] && grep -q 'what changed, and why' "$LEDGER/.cursor/docs/CHANGELOG.md"; then
+  printf '  PASS  %-46s created\n' "a project gets a CHANGELOG.md from the template"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing\n' "a project gets a CHANGELOG.md from the template"
+  FAIL=$((FAIL + 1))
+fi
+# A template whose example heading carries a real stamp would satisfy the gate for a release nobody recorded.
+if grep -q '^## 20' "$LEDGER/.cursor/docs/CHANGELOG.md"; then
+  printf '  FAIL  %-46s has a dated example heading\n' "the template cannot satisfy a real release"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s placeholder heading only\n' "the template cannot satisfy a real release"
+  PASS=$((PASS + 1))
+fi
+# The dangerous case: an existing history must survive an upgrade.
+printf '# CHANGELOG.md\n\n## 2026-01-01-1\n\n**A person wrote this.**\n' > "$LEDGER/.cursor/docs/CHANGELOG.md"
+"$KIT/install.sh" --force "$LEDGER" >/dev/null 2>&1
+if grep -q 'A person wrote this' "$LEDGER/.cursor/docs/CHANGELOG.md"; then
+  printf '  PASS  %-46s preserved\n' "--force never overwrites a project's changelog"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s overwritten\n' "--force never overwrites a project's changelog"
+  FAIL=$((FAIL + 1))
+fi
+# And it must not reach the project.
+if [ ! -e "$UPG/.cursor/hooks/CHANGELOG.md" ]; then
+  printf '  PASS  %-46s not shipped\n' "the changelog is not distributed"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s leaked into a project\n' "the changelog is not distributed"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A project's documents leave its top level.** A project folder that is also a web root serves every file
+# there, so an `ARCHITECTURE.md` beside the code is a download. The install moves each top-level `.md` of an
+# enrolled project into `.cursor/docs/` — the kit's and the project's own — and never overwrites one there.
+MIG="$PROBE/migrate"
+mkdir -p "$MIG/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$MIG/WORKFLOW.md"
+printf '# backlog\n' > "$MIG/BACKLOG.md"
+printf '# same\n' > "$MIG/AGENTS.md"
+cp "$MIG/AGENTS.md" "$MIG/.cursor/docs/AGENTS.md"
+printf '# top copy\n' > "$MIG/FLOW.md"
+printf '# docs copy\n' > "$MIG/.cursor/docs/FLOW.md"
+"$KIT/install.sh" "$MIG" >/dev/null 2>&1
+if [ -f "$MIG/.cursor/docs/WORKFLOW.md" ] && [ -f "$MIG/.cursor/docs/BACKLOG.md" ] \
+   && [ ! -e "$MIG/WORKFLOW.md" ] && [ ! -e "$MIG/BACKLOG.md" ] && [ ! -e "$MIG/AGENTS.md" ]; then
+  printf '  PASS  %-46s moved\n' "a project's top-level .md moves to .cursor/docs"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still at the top\n' "a project's top-level .md moves to .cursor/docs"
+  FAIL=$((FAIL + 1))
+fi
+if grep -q 'top copy' "$MIG/FLOW.md" 2>/dev/null && grep -q 'docs copy' "$MIG/.cursor/docs/FLOW.md"; then
+  printf '  PASS  %-46s both kept\n' "a differing document is never overwritten"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s one copy lost\n' "a differing document is never overwritten"
+  FAIL=$((FAIL + 1))
+fi
+# A folder that is not a project is not the kit's to rearrange.
+PLAINMD="$PROBE/plainmd"
+mkdir -p "$PLAINMD"
+printf '# readme\n' > "$PLAINMD/README.md"
+"$KIT/install.sh" "$PLAINMD" >/dev/null 2>&1
+if [ -f "$PLAINMD/README.md" ] && [ ! -e "$PLAINMD/.cursor/docs/README.md" ]; then
+  printf '  PASS  %-46s untouched\n' "a folder that is not a project keeps its .md"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s moved\n' "a folder that is not a project keeps its .md"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A web root serves `.cursor/` too, unless nginx is told not to.** Measured on the server this kit was written
+# on: four sites under `/var/www/html` and no active `location ~ /\.` rule. The install names the rule to add.
+# `NGINX_DIR` points the installer at a fixture, so no live web root is touched.
+NG="$PROBE/nginx"
+WEB="$PROBE/www/site"
+mkdir -p "$NG/conf.d" "$WEB" "$PROBE/www/hold/p/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$PROBE/www/hold/p/.cursor/docs/WORKFLOW.md"
+printf 'server {\n    root %s;\n    #location ~ /\\. { deny all; }\n}\n' "$PROBE/www" > "$NG/conf.d/site.conf"
+# Captured first, for the reason given below — and because the install now exits 1 for this very line.
+web_out="$(NGINX_DIR="$NG" "$KIT/install.sh" "$WEB" 2>&1)"
+if grep -q '^  ERROR  nginx — .*inside the nginx root' <<< "$web_out"; then
+  printf '  PASS  %-46s warned\n' "a web root with no dot rule is warned about"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s silent\n' "a web root with no dot rule is warned about"
+  FAIL=$((FAIL + 1))
+fi
+# Captured first: `grep -q` stops at the match, the table's last line then dies of SIGPIPE, and `pipefail`
+# reports that as a failure — measured, this check read "hidden" while the warning was on screen.
+table_out="$(NGINX_DIR="$NG" "$KIT/install.sh" "$PROBE/www/hold" 2>&1)"
+if printf '%s' "$table_out" | grep -q 'inside the nginx root'; then
+  printf '  PASS  %-46s shown\n' "the warning reaches the folder-of-projects table"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s hidden\n' "the warning reaches the folder-of-projects table"
+  FAIL=$((FAIL + 1))
+fi
+printf 'server {\n    root %s;\n    location ~ /\\. { deny all; }\n}\n' "$PROBE/www" > "$NG/conf.d/site.conf"
+if NGINX_DIR="$NG" "$KIT/install.sh" "$WEB" 2>&1 | grep -q 'inside the nginx root'; then
+  printf '  FAIL  %-46s still warned\n' "a dot rule silences the warning"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s quiet\n' "a dot rule silences the warning"
+  PASS=$((PASS + 1))
+fi
+
+echo
+echo "11. A design document's claims are checked against the code"
+# **Rule 6 is prose with no guard.** Measured: `organization`'s `ARCHITECTURE.md` cited `base.html:24` while
+# the file is `templates/base.html`, and 28 file-map rows stated line counts that drift on every edit — with
+# a checker written for exactly this, that no `Docs:` line ever ran. `check-drift.py` is that check, and
+# these assertions make sure it catches drift rather than merely passing on a clean document.
+DRIFT="$PROBE/drift"
+mkdir -p "$DRIFT/routers" "$DRIFT/templates" "$DRIFT/.cursor/docs"
+printf 'a\nb\nc\n' > "$DRIFT/db.py"
+printf 'x\n' > "$DRIFT/routers/chat.py"
+printf 'y\n' > "$DRIFT/templates/base.html"
+cat > "$DRIFT/.cursor/docs/ARCHITECTURE.md" <<'EOF'
+# Arch
+
+| `db.py` | 3 | the database |
+
+Good: `db.py:2` and `templates/base.html:1`.
+EOF
+if python3 "$KIT/check-drift.py" --check "$DRIFT" >/dev/null 2>&1; then
+  printf '  PASS  %-46s exit 0\n' "a document that matches the code passes"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s reported a problem\n' "a document that matches the code passes"
+  FAIL=$((FAIL + 1))
+fi
+
+# One line past the end of a real file: the shape that made this worth building.
+printf '\nStale: `db.py:99`.\n' >> "$DRIFT/.cursor/docs/ARCHITECTURE.md"
+drift_out="$(python3 "$KIT/check-drift.py" --check "$DRIFT" 2>&1)"
+if [ $? -eq 1 ] && printf '%s' "$drift_out" | grep -q 'db.py:99'; then
+  printf '  PASS  %-46s refused, exit 1\n' "a citation past the end of a file"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not reported\n' "a citation past the end of a file"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A wrong line count in a file map.** The number is what every estimate is built on, and it goes stale
+# silently on the next edit.
+python3 - "$DRIFT/.cursor/docs/ARCHITECTURE.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace("| `db.py` | 3 |", "| `db.py` | 7 |")
+                .replace("\nStale: `db.py:99`.\n", ""))
+PY
+count_out="$(python3 "$KIT/check-drift.py" --check "$DRIFT" 2>&1)"
+if [ $? -eq 1 ] && printf '%s' "$count_out" | grep -q 'is 3 lines, the document says 7'; then
+  printf '  PASS  %-46s refused\n' "a stale line count in a file map"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not reported\n' "a stale line count in a file map"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A function cited with the file that should hold it, where that file does not define it.** Measured in
+# `organization`: its drawing said `draft_footer_has_ok()` in `.cursor/hooks/gate-release.py` refuses a deploy
+# if a draft footer ever shows "OK" again, and added *"prose did not stop it; a check does"* — a fabricated
+# guard, in the document everything is told to trust. No such function existed in the project or the kit.
+#
+# Both directions are asserted, because a checker that reports everything is as useless as one that reports
+# nothing. `paint()`, `pane()`, `load()` and `chosen()` are real functions in `static/*.js` — measured, my first
+# attempt scanned only `.py` and reported all four as invented, which is the false-positive failure this pair
+# of cases exists to prevent.
+INVENTED="$PROBE/invented"
+mkdir -p "$INVENTED/.cursor/docs"
+printf '# a\n\n`real_one()` in `code.py` works. `gone_one()` in `code.py` does not.\n' > "$INVENTED/.cursor/docs/ARCHITECTURE.md"
+printf 'def real_one():\n    pass\n' > "$INVENTED/code.py"
+printf 'def helper():\n    pass\n' > "$INVENTED/helper.py"
+printf 'function painted() {\n}\n' > "$INVENTED/ui.js"
+printf 'const fake = await fetch("/x");\n' > "$INVENTED/notafn.js"
+invented_out="$(python3 "$KIT/check-drift.py" --check "$INVENTED" 2>&1)"
+if [ $? -eq 1 ] && printf '%s' "$invented_out" | grep -q 'gone_one'; then
+  printf '  PASS  %-46s reported\n' "a function the cited file does not define"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not reported\n' "a function the cited file does not define"
+  FAIL=$((FAIL + 1))
+fi
+if printf '%s' "$invented_out" | grep -q 'real_one'; then
+  printf '  FAIL  %-46s false positive\n' "a function that really is defined is not reported"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s quiet\n' "a function that really is defined is not reported"
+  PASS=$((PASS + 1))
+fi
+# A JavaScript function counts, and a plain variable does not.
+printf '# a\n\n`painted()` in `ui.js` draws. `fake()` in `notafn.js` does not.\n' > "$INVENTED/.cursor/docs/ARCHITECTURE.md"
+js_out="$(python3 "$KIT/check-drift.py" --check "$INVENTED" 2>&1)"
+if printf '%s' "$js_out" | grep -q 'notafn\|fake' && ! printf '%s' "$js_out" | grep -q 'painted'; then
+  printf '  PASS  %-46s js function ok, variable refused\n' "a JavaScript function is found and a variable is not"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s wrong\n' "a JavaScript function is found and a variable is not"
+  FAIL=$((FAIL + 1))
+fi
+# A bare `name()` in prose is not a claim: it may describe a method. It must never be reported.
+printf '# a\n\ntheir `info()` prints nothing.\n' > "$INVENTED/.cursor/docs/ARCHITECTURE.md"
+python3 "$KIT/check-drift.py" --check "$INVENTED" >/dev/null 2>&1
+if [ $? -eq 0 ]; then
+  printf '  PASS  %-46s ignored\n' "a bare name() with no file is not judged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s reported\n' "a bare name() with no file is not judged"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A project with no design document must not be failed for having none.** That is the opt-in rule the
+# **A citation naming a file that exists nowhere is a fault; a path to another folder is not.** Measured: the
+# docstring promised this since the file was written, while the code skipped both cases with a bare `continue`
+# — so `nowhere.py:1` passed. The distinction is the folder: a bare name claims a file in *this* code, a path
+# may describe the kit (`organization` cites `.cursor/hooks/gate-release.py`, which it does not carry).
+GHOST="$PROBE/ghost"
+mkdir -p "$GHOST/.cursor/docs"
+printf '# a\n\nSee `nowhere.py:1` for the rule.\n' > "$GHOST/.cursor/docs/ARCHITECTURE.md"
+ghost_out="$(python3 "$KIT/check-drift.py" --check "$GHOST" 2>&1)"
+if [ $? -eq 1 ] && printf '%s' "$ghost_out" | grep -q 'nowhere.py'; then
+  printf '  PASS  %-46s reported\n' "a citation to a file that exists nowhere"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not reported\n' "a citation to a file that exists nowhere"
+  FAIL=$((FAIL + 1))
+fi
+printf '# a\n\nSee `.cursor/hooks/gate-release.py:5` for the rule.\n' > "$GHOST/.cursor/docs/ARCHITECTURE.md"
+if python3 "$KIT/check-drift.py" --check "$GHOST" >/dev/null 2>&1; then
+  printf '  PASS  %-46s skipped\n' "a citation into another folder is not a fault"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s reported\n' "a citation into another folder is not a fault"
+  FAIL=$((FAIL + 1))
+fi
+# **A name that matches two files cannot be checked, and is not missing either.** Measured: with a draft copy
+# of the hooks inside the kit, a correct `hookkit.py:5` was reported as naming a file that does not exist.
+mkdir -p "$GHOST/a" "$GHOST/b"
+printf 'x = 1\n' > "$GHOST/a/twice.py"
+printf 'x = 1\n' > "$GHOST/b/twice.py"
+printf '# a\n\nSee `twice.py:1` for the rule.\n' > "$GHOST/.cursor/docs/ARCHITECTURE.md"
+if python3 "$KIT/check-drift.py" --check "$GHOST" >/dev/null 2>&1; then
+  printf '  PASS  %-46s skipped\n' "a name found twice is not reported missing"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s reported\n' "a name found twice is not reported missing"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A project with no design document must not be failed for having none.** That is the opt-in rule the
+# whole kit uses, and a check that demanded a document would be removed rather than adopted.
+mkdir -p "$DRIFT/../nodocs"
+if python3 "$KIT/check-drift.py" --check "$PROBE/nodocs" >/dev/null 2>&1; then
+  printf '  PASS  %-46s exit 0\n' "a project with no design document passes"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s refused\n' "a project with no design document passes"
+  FAIL=$((FAIL + 1))
+fi
+
+# And it must be reachable from a project, which is the only way it ever runs.
+if [ -f "$UPG/.cursor/hooks/check-drift.py" ]; then
+  printf '  PASS  %-46s shipped\n' "the drift check reaches the project"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not shipped\n' "the drift check reaches the project"
+  FAIL=$((FAIL + 1))
+fi
+
+# **The declared drift check must be able to refuse.** Measured: the installer wrote the line without
+# `--check`, so the tool printed its findings, exited 0, and the gate never refused on it. A new line carries the
+# flag; the exact old line is upgraded; a line the project wrote itself is left alone.
+DL="$PROBE/driftline"
+DL_LINE='Docs: python3 .cursor/hooks/check-drift.py --check .'
+mkdir -p "$DL/.cursor/docs"
+printf '# st\n\n## Where we are\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: -\nRelease: 1\n\n## What I understood\n\n- (not written yet)\n' > "$DL/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" "$DL" >/dev/null 2>&1
+if grep -qxF "$DL_LINE" "$DL/.cursor/docs/WORKFLOW.md"; then
+  printf '  PASS  %-46s --check\n' "the installer declares the drift check to refuse"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the installer declares the drift check to refuse" "$(grep '^Docs:' "$DL/.cursor/docs/WORKFLOW.md")"
+  FAIL=$((FAIL + 1))
+fi
+sed -i 's|^Docs: python3 \.cursor/hooks/check-drift\.py --check \.$|Docs: python3 .cursor/hooks/check-drift.py .|' "$DL/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" --force "$DL" >/dev/null 2>&1
+if grep -qxF "$DL_LINE" "$DL/.cursor/docs/WORKFLOW.md" && [ "$(grep -c 'check-drift' "$DL/.cursor/docs/WORKFLOW.md")" = 1 ]; then
+  printf '  PASS  %-46s upgraded once\n' "the old drift line gains --check"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the old drift line gains --check" "$(grep '^Docs:' "$DL/.cursor/docs/WORKFLOW.md" | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
+sed -i 's|^Docs: python3 \.cursor/hooks/check-drift\.py --check \.$|Docs: python3 .cursor/hooks/check-drift.py docs|' "$DL/.cursor/docs/WORKFLOW.md"
+"$KIT/install.sh" --force "$DL" >/dev/null 2>&1
+if grep -qxF 'Docs: python3 .cursor/hooks/check-drift.py docs' "$DL/.cursor/docs/WORKFLOW.md"; then
+  printf '  PASS  %-46s untouched\n' "a project's own drift line is left alone"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s rewritten\n' "a project's own drift line is left alone"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A settled question stays settled.** Measured: 162 replies in one session ended by handing the work back
+# to the reader ("shall I…", "do you want…"), and one folder was put to them four times after the answer was
+# already known. The rule cannot judge whether a question is *good* — only whether this conversation has
+# already answered it. That is enough to catch the loop, which is the failure that actually happened.
+if grep -q 'A settled question stays settled' "$KIT/../rules/rules.mdc" 2>/dev/null \
+   || grep -q 'A settled question stays settled' "$KIT/rules.mdc" 2>/dev/null; then
+  printf '  PASS  %-46s present\n' "principle 10: a settled question stays settled"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s missing\n' "principle 10: a settled question stays settled"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "12. The kit's own documents match the kit's own code"
+# **The kit must be held to the rule it enforces.** Measured: this file's own `ARCHITECTURE.md` and `FLOW.md`
+# were written at 15:44 with every count verified, five hooks changed at 15:49, and by 15:55 both documents
+# named five wrong line counts — while every check reported success, because `projectHook` carries no
+# `WORKFLOW.md` and so no gate answers for it. A tool that cannot control itself has no standing to be
+# installed anywhere. This check runs the same reasoning `check-drift.py` uses, against this kit.
+# **The documents live at the workspace root, and where that is depends on the layout.** In an installed copy
+# this file is `<project>/.cursor/hooks/verify.sh`, so the root is two levels up; in a source folder such as
+# `kit/verify.sh` it is one. Measured three times — `$KIT` pointed at a /tmp probe, `$HERE/../..` skipped from
+# a one-level source folder, and `$HERE/..` skipped in the real install. Try both, and say which was used.
+KITSELF=""
+for candidate in "$HERE/../.." "$HERE/.."; do
+  if [ -f "$candidate/.cursor/docs/ARCHITECTURE.md" ] && [ -f "$candidate/.cursor/docs/FLOW.md" ]; then
+    KITSELF="$(cd "$candidate" && pwd)"
+    break
+  fi
+done
+if [ -n "$KITSELF" ]; then
+  drift="$( cd "$KIT" && python3 check-drift.py --check "$KITSELF" 2>&1 )"
+  drift_rc=$?
+  if [ "$drift_rc" -eq 0 ]; then
+    printf '  PASS  %-46s clean\n' "the kit's own documents match its code"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s stale claims\n' "the kit's own documents match its code"
+    printf '%s\n' "$drift" | head -5 | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+  fi
+  # **Every script the kit ships has a row in `FLOW.md`'s file map, and every row names a script that exists.**
+  # Until `2026-11-25.40` this checked line counts instead: twelve went stale in that one release, and no count
+  # was ever read to decide anything. The row is what a reader uses — and that release deleted three hooks whose
+  # rows had to be found and removed by hand.
+  # **Only in the kit's own folder.** Measured: run inside `organization`, whose `FLOW.md` maps its own code, it
+  # reported all nine kit scripts as unlisted — the suite's one failure there. The guard is the predicate the
+  # stamp check below uses: the kit's blueprint names `hookkit.py`.
+  if grep -q 'hookkit\.py' "$KITSELF/.cursor/docs/ARCHITECTURE.md" 2>/dev/null; then
+    unlisted=""
+    for py in "$KIT"/*.py; do
+      name="$(basename "$py")"
+      grep -q "^| \`$name\` |" "$KITSELF/.cursor/docs/FLOW.md" || unlisted="$unlisted $name"
+    done
+    for name in $(grep -o '^| `[^`]*\.py` |' "$KITSELF/.cursor/docs/FLOW.md" | tr -d '|` '); do
+      [ -f "$KIT/$name" ] || unlisted="$unlisted $name(gone)"
+    done
+    if [ -z "$unlisted" ]; then
+      printf '  PASS  %-46s one row each\n' "every script has a row in the file map"
+      PASS=$((PASS + 1))
+    else
+      printf '  FAIL  %-46s%s\n' "every script has a row in the file map" "$unlisted"
+      FAIL=$((FAIL + 1))
+    fi
+  fi
+
+  # **The kit enforces a stamp rule on every project and did not apply it to itself.** Measured: a project's
+  # deploy is refused when `ARCHITECTURE.md`'s "Last verified against the code" line differs from `config.yaml`'s
+  # `release:`; meanwhile this kit's own line read `release 2026-11-24.18` while `VERSION` said `2026-11-24.32`
+  # — **fourteen releases of drift with nothing checking it.** The kit has no `config.yaml` and no Release page,
+  # so `VERSION` plays the stamp's part. This is the same rule, applied where it was missing.
+  #
+  # It is the hypocrisy `AGENTS.md` warns about — *"the one rule this kit's author broke repeatedly"* — and a tool
+  # that exempts itself has no standing to demand the rule of anything else.
+  # **`$KIT` is the probe, not this source.** Measured: the first version of this check read `"$KIT/VERSION"`,
+  # which is `$PROBE/.cursor/hooks/VERSION` — the throwaway install — so it never saw the source's own version
+  # and silently compared the wrong two files. `$HERE` is where this script lives, which is always the source.
+  # **This check belongs to the kit's own source, not to an installed project — and the first version did not
+  # know that.** Measured: run inside `organization`, it failed with `says 2026-11-22-186, VERSION is
+  # 2026-11-24.33` — comparing the *project's* blueprint stamp against the *kit's* version, two unrelated
+  # things. `ARCHITECTURE.md` is not distributed: `shipped_names()` takes only the hooks, the templates,
+  # `README.md`, `VERSION`, `install-mustdo.txt` and the rules. So in a project, `$KITSELF` is the project and
+  # its stamp answers to that project's `config.yaml`, which `gate-release.py` already enforces. The guard is
+  # the same predicate the "invented names" check below uses: the documents describe the hooks only where the
+  # folder is the kit's own, recognisable by its blueprint naming `hookkit.py`.
+  if [ -f "$HERE/VERSION" ] && grep -q 'hookkit\.py' "$KITSELF/.cursor/docs/ARCHITECTURE.md" 2>/dev/null; then
+    want="$(tr -d '[:space:]' < "$HERE/VERSION")"
+    stated="$(grep -o 'release `[^`]*`' "$KITSELF/.cursor/docs/ARCHITECTURE.md" 2>/dev/null | head -1 | sed 's/release `//; s/`//')"
+    if [ -z "$stated" ]; then
+      printf '  FAIL  %-46s no stamp line\n' "the kit's own stamp matches its VERSION"
+      FAIL=$((FAIL + 1))
+    elif [ "$stated" = "$want" ]; then
+      printf '  PASS  %-46s %s\n' "the kit's own stamp matches its VERSION" "$stated"
+      PASS=$((PASS + 1))
+    else
+      printf '  FAIL  %-46s says %s, VERSION is %s\n' "the kit's own stamp matches its VERSION" "$stated" "$want"
+      FAIL=$((FAIL + 1))
+    fi
+  fi
+else
+  printf '  SKIP  %-46s no documents here\n' "the kit's own documents match its code"
+fi
+
+# **A name the blueprint invents is worse than a stale count.** Measured: `FLOW.md` said `first_run()` reads
+# `workspace_roots[0]`, and no such function exists — the real ones are `project_for()` and `main()`. A number
+# can be checked by arithmetic; an invented name reads as fact and cannot be.
+#
+# **This check belongs to the kit's own source, not to an installed project.** Measured: run in `organization`,
+# it reported 92 real functions as invented, because `_active_member_ids()` lives in `routers/chat.py` — the
+# project's code, which this script never reads. The documents in an installed project describe *that project*,
+# so the only place this check has meaning is where the documents describe the hooks: the kit's own folder,
+# recognisable because it holds no project code and its `ARCHITECTURE.md` names the hook files.
+if [ -n "$KITSELF" ] && grep -q 'hookkit.py' "$KITSELF/.cursor/docs/ARCHITECTURE.md" 2>/dev/null; then
+  invented="$( cd "$HERE" && python3 - "$KITSELF" "$HERE" <<'PY'
+import re, sys
+from pathlib import Path
+root, code_dir = Path(sys.argv[1]), Path(sys.argv[2])
+code = "\n".join(p.read_text(errors="replace") for p in code_dir.glob("*.py"))
+missing = []
+for doc in ("ARCHITECTURE.md", "FLOW.md"):
+    path = root / doc
+    if not path.is_file():
+        continue
+    # `name()` — a call, not any backticked word.
+    for name in set(re.findall(r"`([a-z_][a-z0-9_]{3,})\(\)`", path.read_text(errors="replace"))):
+        if f"def {name}" not in code:
+            missing.append(f"{doc}: `{name}()`")
+for line in sorted(set(missing)):
+    print(line)
+PY
+)"
+  if [ -z "$invented" ]; then
+    printf '  PASS  %-46s all real\n' "every name the documents use exists in the code"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s invented\n' "every name the documents use exists in the code" "$(printf '%s\n' "$invented" | wc -l | tr -d ' ')"
+    printf '%s\n' "$invented" | head -4 | sed 's/^/        /'
+    FAIL=$((FAIL + 1))
+  fi
+fi
+
+echo
+echo "13. The kit's own Python is lint-clean"
+# **Dead code accumulates silently.** Measured: `re` was imported unused in `smoke-after-restart.py` after
+# `restarting_unit` moved into `hookkit.py`, and nothing noticed — the suite reads behaviour, not imports.
+# `ruff` was already installed and unused. Only `F` and `E9` are checked: real errors and syntax, not
+# style, because a style rule in a guardrail is an argument nobody needs.
+if command -v ruff >/dev/null 2>&1; then
+  if ruff check --select F,E9 --output-format concise "$KIT"/../hooks/*.py >/dev/null 2>&1; then
+    printf '  PASS  %-46s clean\n' "ruff: no dead imports or syntax errors"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s findings\n' "ruff: no dead imports or syntax errors"
+    ruff check --select F,E9 --output-format concise "$KIT"/../hooks/*.py 2>&1 | head -5
+    FAIL=$((FAIL + 1))
+  fi
+else
+  printf '  SKIP  %-46s ruff not installed\n' "ruff: no dead imports or syntax errors"
+fi
+
+echo
+echo "14. SVN per project, and the install-mustdo errors after an install"
+# The reader: "different project from programmer will have different svn repos and password and pem", and "if
+# user dont follow install-mustdo, the error message will be out after install". Every check runs against a
+# `file://` repository inside the probe — never a real server.
+SV="$PROBE/svnproj"
+mkdir -p "$SV/.cursor/docs" "$SV/app"
+printf 'print(1)\n' > "$SV/app/main.py"
+cat > "$SV/.cursor/docs/WORKFLOW.md" <<'EOF'
+# Workflow state
+
+## Where we are
+
+Phase: VERIFY
+Task: t
+Approved: yes
+Next: -
+
+## What I understood
+
+- Asked: t
+- Reused: nothing
+- Read: ARCHITECTURE.md — invariants; FLOW.md — traces
+- Docs: ARCHITECTURE.md — invariants
+- Tested: fixture -> ok
+- Log: FLOW fixture
+EOF
+sv_out="$("$KIT/install.sh" "$SV" 2>&1)"; sv_rc=$?
+if [ "$(stat -c '%a' "$SV/.cursor/svn.conf" 2>/dev/null)" = "600" ]; then
+  printf '  PASS  %-46s mode 600\n' "install writes svn.conf, root-only"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "install writes svn.conf, root-only" "$(stat -c '%a' "$SV/.cursor/svn.conf" 2>&1)"
+  FAIL=$((FAIL + 1))
+fi
+if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 8 (SVN) — .*has no url' <<< "$sv_out" \
+   && grep -q 'files copied' <<< "$sv_out"; then
+  printf '  PASS  %-46s ERROR, exit 1, files copied\n' "an empty svn.conf is an install-mustdo error"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s exit %s\n' "an empty svn.conf is an install-mustdo error" "$sv_rc"
+  FAIL=$((FAIL + 1))
+fi
+if grep -q '^  ERROR  STEP 2 — ARCHITECTURE.md, FLOW.md not in' <<< "$sv_out" \
+   && grep -q '^  ERROR  STEP 3 — .cursor/docs/AGENTS.md is still a template' <<< "$sv_out"; then
+  printf '  PASS  %-46s both named\n' "missing and template documents are STEP 2 and 3"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not named\n' "missing and template documents are STEP 2 and 3"
+  FAIL=$((FAIL + 1))
+fi
+for doc in ARCHITECTURE FLOW AGENTS; do printf '# %s\n\nfilled from the code\n' "$doc" > "$SV/.cursor/docs/$doc.md"; done
+sed -i '/check-drift/d' "$SV/.cursor/docs/WORKFLOW.md"
+sv_check="$("$KIT/install.sh" --check "$SV" 2>&1)"; sv_rc=$?
+if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 7' <<< "$sv_check" && grep -q 'This copy is current' <<< "$sv_check"; then
+  printf '  PASS  %-46s ERROR, exit 1\n' "--check reports install-mustdo too (STEP 7)"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s exit %s\n' "--check reports install-mustdo too (STEP 7)" "$sv_rc"
+  FAIL=$((FAIL + 1))
+fi
+"$KIT/install.sh" "$SV" >/dev/null 2>&1
+
+if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
+  mkdir -p "$PROBE/repos" && svnadmin create "$PROBE/repos/svnproj"
+  SECRET="pw-$RANDOM-never-printed"
+  printf '# mine\nurl: file://%s/repos/svnproj\nusername: tester\npassword: %s\npem: /nonexistent/key.pem\n' \
+    "$PROBE" "$SECRET" > "$SV/.cursor/svn.conf"
+  sv_out="$("$KIT/install.sh" "$SV" 2>&1)"
+  if grep -q 'STEP 8 (SVN) — pem /nonexistent/key.pem does not exist' <<< "$sv_out" \
+     && grep -q '^url: file://' "$SV/.cursor/svn.conf"; then
+    printf '  PASS  %-46s named, file kept\n' "a missing pem is named; a filled svn.conf is kept"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s silent or overwritten\n' "a missing pem is named; a filled svn.conf is kept"
+    FAIL=$((FAIL + 1))
+  fi
+  printf 'key\n' > "$PROBE/open.pem"; chmod 644 "$PROBE/open.pem"
+  sed -i "s|^pem:.*|pem: $PROBE/open.pem|" "$SV/.cursor/svn.conf"
+  open_out="$(python3 "$KIT/svn.py" check "$SV" 2>&1)"
+  if grep -q 'can be read by other users' <<< "$open_out"; then
+    printf '  PASS  %-46s refused\n' "a pem other users can read is an error"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s accepted\n' "a pem other users can read is an error"
+    FAIL=$((FAIL + 1))
+  fi
+  sed -i 's|^pem:.*|pem:|' "$SV/.cursor/svn.conf"
+  # Measured: organization's svn.conf held projectHook's url, and `check` passed.
+  sed -i "s|^url:.*|url: file://$PROBE/repos/projecthook|" "$SV/.cursor/svn.conf"
+  wrong_out="$(python3 "$KIT/svn.py" check "$SV" 2>&1)"; wrong_rc=$?
+  sed -i "s|^url:.*|url: file://$PROBE/repos/svnproj|" "$SV/.cursor/svn.conf"
+  if [ "$wrong_rc" -eq 1 ] && grep -q "names the repository 'projecthook', but this project is 'svnproj'" <<< "$wrong_out"; then
+    printf '  PASS  %-46s refused\n' "another project's repository is an error"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s exit %s: %s\n' "another project's repository is an error" "$wrong_rc" "$wrong_out"
+    FAIL=$((FAIL + 1))
+  fi
+
+  checkout_out="$(python3 "$KIT/svn.py" checkout "$SV" 2>&1)"
+  ignores="$(svn propget svn:global-ignores "$SV" 2>/dev/null | tr '\n' ' ')"
+  if [ -d "$SV/.svn" ] && grep -q 'svn.conf' <<< "$ignores" && grep -q '\*\.pem' <<< "$ignores" \
+     && grep -q 'decisions.log' <<< "$ignores"; then
+    printf '  PASS  %-46s ignores set\n' "checkout keeps secrets and kit state out of SVN"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "checkout keeps secrets and kit state out of SVN" "$(head -1 <<< "$checkout_out")"
+    FAIL=$((FAIL + 1))
+  fi
+  sv_out="$("$KIT/install.sh" "$SV" 2>&1)"; sv_rc=$?
+  if [ "$sv_rc" -eq 0 ] && grep -q 'every step a file can prove is done' <<< "$sv_out"; then
+    printf '  PASS  %-46s exit 0\n' "a project that did every step installs clean"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s exit %s: %s\n' "a project that did every step installs clean" "$sv_rc" \
+      "$(grep -m1 'ERROR' <<< "$sv_out")"
+    FAIL=$((FAIL + 1))
+  fi
+
+  sv_gate() {
+    ( cd "$SV" && python3 -c "
+import importlib.util, sys
+sys.path.insert(0, '.cursor/hooks')
+spec = importlib.util.spec_from_file_location('g', '.cursor/hooks/gate-release.py')
+module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+result = module.verdict(__import__('pathlib').Path('.'))
+print(result['permission'], result.get('user_message', ''))
+" 2>&1 )
+  }
+  gate_out="$(sv_gate)"
+  if grep -q '^deny .*not committed to SVN' <<< "$gate_out"; then
+    printf '  PASS  %-46s refused\n' "a restart with uncommitted files is refused"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "a restart with uncommitted files is refused" "$gate_out"
+    FAIL=$((FAIL + 1))
+  fi
+  # Measured in organization: the first commit would have uploaded the live database and config.yaml's API key.
+  mkdir -p "$SV/data"
+  printf 'sqlite\n' > "$SV/data/app.db"
+  printf 'api_key: x\n' > "$SV/config.yaml"
+  risky_out="$(python3 "$KIT/svn.py" commit "$SV" -m "release 1" 2>&1)"; risky_rc=$?
+  if [ "$risky_rc" -eq 1 ] && grep -q '^commit refused: .*config.yaml' <<< "$risky_out" \
+     && grep -q 'data/app.db' <<< "$risky_out" && ! svn status "$SV" | grep -q '^A' \
+     && [ -z "$(svn list "file://$PROBE/repos/svnproj" 2>/dev/null)" ]; then
+    printf '  PASS  %-46s refused, nothing scheduled\n' "a commit with data or secrets is refused"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s exit %s: %s\n' "a commit with data or secrets is refused" "$risky_rc" \
+      "$(tr '\n' ' ' <<< "$risky_out" | cut -c1-200)"
+    FAIL=$((FAIL + 1))
+  fi
+  svn propset -q svn:ignore "$(printf 'data\nconfig.yaml')" "$SV"
+  commit_out="$(python3 "$KIT/svn.py" commit "$SV" -m "release 1" 2>&1)"
+  gate_out="$(sv_gate)"
+  if [ "$gate_out" = "allow " ]; then
+    printf '  PASS  %-46s allowed\n' "after svn.py commit the restart may go"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s / %s\n' "after svn.py commit the restart may go" "$gate_out" "$(tail -1 <<< "$commit_out")"
+    FAIL=$((FAIL + 1))
+  fi
+  if svn list -R "file://$PROBE/repos/svnproj" 2>/dev/null | grep -qE '(^|/)(svn\.conf|decisions\.log|reads\.log)$'; then
+    printf '  FAIL  %-46s committed\n' "svn.conf and the logs never reach the repository"
+    FAIL=$((FAIL + 1))
+  else
+    printf '  PASS  %-46s absent\n' "svn.conf and the logs never reach the repository"
+    PASS=$((PASS + 1))
+  fi
+  mime="$(svn propget svn:mime-type "file://$PROBE/repos/svnproj/.cursor/hooks.json" 2>/dev/null)"
+  if [ -z "$mime" ]; then
+    printf '  PASS  %-46s text\n' "hooks.json is committed as text, not binary"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "hooks.json is committed as text, not binary" "$mime"
+    FAIL=$((FAIL + 1))
+  fi
+  ( cd "$SV" && python3 -c "
+import importlib.util, sys
+sys.path.insert(0, '.cursor/hooks')
+import svn
+spec = importlib.util.spec_from_file_location('g', '.cursor/hooks/gate-release.py')
+module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+from pathlib import Path
+module.record_deploy(Path('.'), '', '2026-01-02 09:00', svn.revision(Path('.')))
+" >/dev/null 2>&1 )
+  if grep -q '^Release: r1$' "$SV/.cursor/docs/WORKFLOW.md"; then
+    printf '  PASS  %-46s Release: r1\n' "the release records the SVN revision"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "the release records the SVN revision" "$(grep '^Release' "$SV/.cursor/docs/WORKFLOW.md")"
+    FAIL=$((FAIL + 1))
+  fi
+  # The reader: "able to do diff, revert right?" — the history needs the server, so it goes through svn.py.
+  revert_out="$(python3 "$KIT/svn.py" revert "$SV" -r 1 2>&1)"; revert_rc=$?
+  if [ "$revert_rc" -eq 1 ] && grep -q '^revert refused: .*not committed' <<< "$revert_out"; then
+    printf '  PASS  %-46s refused\n' "revert waits while anything is uncommitted"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s exit %s: %s\n' "revert waits while anything is uncommitted" "$revert_rc" "$revert_out"
+    FAIL=$((FAIL + 1))
+  fi
+  printf 'print(2)\n' > "$SV/app/main.py"
+  commit_out="$commit_out$(python3 "$KIT/svn.py" commit "$SV" -m "release 2" 2>&1)"
+  log_out="$(python3 "$KIT/svn.py" log "$SV" 2>&1)"
+  diff_out="$(python3 "$KIT/svn.py" diff "$SV" -r 2 2>&1)"
+  if grep -q '^release 2$' <<< "$log_out" && grep -q '^release 1$' <<< "$log_out" \
+     && grep -q '^+print(2)$' <<< "$diff_out"; then
+    printf '  PASS  %-46s both commits, +print(2)\n' "log lists the commits; diff -r shows one"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "log lists the commits; diff -r shows one" "$(tr '\n' ' ' <<< "$log_out$diff_out" | cut -c1-200)"
+    FAIL=$((FAIL + 1))
+  fi
+  revert_out="$(python3 "$KIT/svn.py" revert "$SV" -r 1 2>&1)"; revert_rc=$?
+  gate_out="$(sv_gate)"
+  if [ "$revert_rc" -eq 0 ] && [ "$(cat "$SV/app/main.py")" = "print(1)" ] \
+     && grep -q '^deny .*not committed to SVN' <<< "$gate_out"; then
+    printf '  PASS  %-46s print(1), restart refused\n' "revert -r 1 brings the files back, uncommitted"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s exit %s: %s\n' "revert -r 1 brings the files back, uncommitted" "$revert_rc" \
+      "$(tr '\n' ' ' <<< "$revert_out" | cut -c1-200)"
+    FAIL=$((FAIL + 1))
+  fi
+  commit_out="$commit_out$(python3 "$KIT/svn.py" commit "$SV" -m "revert to r1" 2>&1)"
+  if [ -z "$(svn status "$SV")" ] && [ "$(svn cat "file://$PROBE/repos/svnproj/app/main.py")" = "print(1)" ] \
+     && [ "$(svn cat -r 2 "file://$PROBE/repos/svnproj/app/main.py")" = "print(2)" ]; then
+    printf '  PASS  %-46s new commit, r2 kept\n' "a committed revert keeps the history"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "a committed revert keeps the history" "$(svn status "$SV" | head -3 | tr '\n' ' ')"
+    FAIL=$((FAIL + 1))
+  fi
+  # The reader chose "report only": a project with no url is reported by the installer, never refused here.
+  printf 'changed\n' >> "$SV/app/main.py"
+  cp "$SV/.cursor/svn.conf" "$PROBE/svn.conf.saved"
+  sed -i 's|^url:.*|url:|' "$SV/.cursor/svn.conf"
+  gate_out="$(sv_gate)"
+  if [ "$gate_out" = "allow " ]; then
+    printf '  PASS  %-46s allowed\n' "a project with no url is not refused by the gate"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "a project with no url is not refused by the gate" "$gate_out"
+    FAIL=$((FAIL + 1))
+  fi
+  cp "$PROBE/svn.conf.saved" "$SV/.cursor/svn.conf"
+  if grep -qF "$SECRET" <<< "$sv_out$wrong_out$checkout_out$risky_out$commit_out$log_out$diff_out$revert_out$gate_out$(cat "$SV/.cursor/hooks/decisions.log" 2>/dev/null)"; then
+    printf '  FAIL  %-46s printed\n' "the password reaches no output and no log"
+    FAIL=$((FAIL + 1))
+  else
+    printf '  PASS  %-46s absent\n' "the password reaches no output and no log"
+    PASS=$((PASS + 1))
+  fi
+else
+  printf '  SKIP  %-46s svn not installed\n' "SVN checkout, commit and the release gate"
+fi
+
+# **How the password and the key reach ssh**, without a server: the askpass answer, and the ssh options per mode.
+login="$( cd "$KIT" && SVN_KIT_ASKPASS=1 SVN_KIT_PASSWORD=opensesame python3 svn.py; python3 -c "
+import svn
+from pathlib import Path
+by_password = svn.connection(Path('/tmp'), svn.SvnConfig('svn+ssh://h/r', 'u', 'pw', ''))[0]
+by_key = svn.connection(Path('/tmp'), svn.SvnConfig('svn+ssh://h/r', 'u', '', '/root/pem/k.pem'))[0]
+print('askpass' if by_password.get('SSH_ASKPASS') and 'BatchMode' not in by_password['SVN_SSH'] else 'no-askpass')
+print('key' if '-i /root/pem/k.pem' in by_key['SVN_SSH'] and 'BatchMode=yes' in by_key['SVN_SSH']
+      and svn.ASKPASS_FLAG not in by_key else 'no-key')
+print('argv-clean' if 'pw' not in by_password['SVN_SSH'] else 'argv-leak')
+" 2>&1 )"
+if [ "$login" = "$(printf 'opensesame\naskpass\nkey\nargv-clean')" ]; then
+  printf '  PASS  %-46s askpass, -i, never in argv\n' "the password goes through SSH_ASKPASS, the key by -i"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the password goes through SSH_ASKPASS, the key by -i" "$(tr '\n' ' ' <<< "$login")"
+  FAIL=$((FAIL + 1))
+fi
+
+# The folder-of-projects table shows each project's install-mustdo errors under its row.
+HOLD="$PROBE/svnhold"
+mkdir -p "$HOLD/one/.cursor/docs"
+printf '## What I understood\n\n- x\n' > "$HOLD/one/.cursor/docs/WORKFLOW.md"
+hold_out="$("$KIT/install.sh" "$HOLD" 2>&1)"; hold_rc=$?
+if [ "$hold_rc" -eq 1 ] && grep -q '^    ERROR  STEP 8' <<< "$hold_out" \
+   && grep -q 'have install-mustdo steps not done' <<< "$hold_out"; then
+  printf '  PASS  %-46s shown, exit 1\n' "the folder table shows install-mustdo errors"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s exit %s\n' "the folder table shows install-mustdo errors" "$hold_rc"
+  FAIL=$((FAIL + 1))
+fi
+
+echo
+echo "-------------------------------------------"
+printf '  %d passed, %d failed\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ] && echo "  The kit is working." || echo "  Something is wrong — see the FAILs above."
+exit $([ "$FAIL" -eq 0 ] && echo 0 || echo 1)

@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Record the reader's approval, and mark where a turn begins.
+
+This runs on `beforeSubmitPrompt`, the one event that sees what the reader typed. Two things depend on it:
+the word `approve` sets `.approval.json`, which lets the agent write `Approved: yes` once; and a real prompt
+empties the read journal, which is how the gates know where this turn began.
+
+**A hook's own complaint is not the reader's prompt.** Measured in a real project: the reader typed
+`approved`; the reply before it ended with a nudge; Cursor injected the nudge as if the reader had written
+it, and the approval was lost before the gate could see it. A message that starts with the hook's own
+complaint text is skipped.
+
+**It never blocks a message.** Refusing what the reader typed would be this tool overriding the
+person it is supposed to serve. It records, and allows.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+
+import hookkit
+
+# **The approval lives on its own, because the last prompt is the wrong place for it.** Measured: a reader
+# typed `approved`, then `thanks`, and the approval was gone before the agent could use it — so the gate
+# refused and sent them to the editor, which is the friction this mechanism exists to remove. The word now
+# sets a flag (`hookkit.APPROVAL`) that survives later chatter and is cleared only when it is used, or when
+# the reader refuses.
+
+# **The nudge's own opening words.** `nudge-reply.py` emits one fixed sentence, and Cursor delivers it
+# through the same channel as a typed prompt. Matching that prefix is the only signal available — the
+# payload carries no "this came from a hook" flag.
+HOOK_NUDGE = "your last reply broke the replying rules"
+
+# **Every way a person says yes, and nothing that only looks like it.** Measured: the reader typed `approve`
+# and nothing happened, because the pattern accepted only `approved` — so the tool demanded one conjugation
+# and the friction it exists to remove came straight back. `approve`, `approved`, `approves` and
+# `I approve` all count. Still excluded: `approval` (a noun in "the approval process"), `unapproved`,
+# and `yes`/`ok`/`go`, which appear in ordinary sentences.
+APPROVED_WORD = re.compile(r"(?<![\w-])approv(?:e|ed|es)(?![\w-])", re.I)
+NEGATION_BEFORE = re.compile(
+    r"(?:\b(?:not|never|no|isn't|isnt|aren't|arent|wasn't|wasnt|don't|dont)\s*)$", re.I
+)
+
+
+# **Revoking is its own phrase, not a negation test.** `approved` sets the flag; `not approved` and
+# `stop` clear it. Written as a separate pattern because `NEGATION_BEFORE` only looks at the words
+# immediately before `approved`, which is the right test for reading a single message and the wrong one
+# for asking "is this message a refusal?".
+REVOKE = re.compile(r"\b(?:not\s+approved|unapproved|stop|cancel|don't|do\s+not|hold\s+on)\b", re.I)
+
+# **A refusal is a short message.** Measured in `organization`: the reader typed `approve`, then Cursor delivered
+# its 14,364-character subagent list as a user record — it says "do NOT substitute a different model" — and the
+# approval was gone when the agent set the line, so the reader had to type it twice. Instructions written by a
+# program are long; "stop" or "not approved" from a person is not.
+REVOKE_MAX_CHARS = 300
+
+
+def is_hook_nudge(prompt: str) -> bool:
+    """Whether this "prompt" is a hook's complaint rather than something the reader typed."""
+    return prompt.strip().lower().startswith(HOOK_NUDGE)
+
+
+def reader_approved(prompt: str) -> bool:
+    """Whether the reader's message gives the word `approved`, and not `not approved`."""
+    for found in APPROVED_WORD.finditer(prompt):
+        if not NEGATION_BEFORE.search(prompt[:found.start()]):
+            return True
+    return False
+
+
+def set_approval(given: bool) -> None:
+    """Give or take back the word. The `plan` the gate stored is kept: it says what the last approval covered."""
+    state = hookkit.approval_state()
+    state["approved"] = given
+    try:
+        hookkit.APPROVAL.write_text(json.dumps(state))
+    except OSError:
+        pass
+
+
+def main() -> int:
+    raw = sys.stdin.read()
+    try:
+        payload = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return 0
+
+    # Fail open and allow: a hook that cannot read its payload must never stop the reader typing.
+    if not isinstance(payload, dict):
+        print(json.dumps({"continue": True}))
+        return 0
+
+    prompt = payload.get("prompt")
+    if isinstance(prompt, str) and prompt.strip():
+        typed = prompt.strip()
+        # **A hook's complaint must not replace the reader's words, and must not approve anything.**
+        # Measured: the nudge that followed a reply was filed as the reader's prompt, wiping the `approved`
+        # they had just typed. It is skipped entirely.
+        if not is_hook_nudge(prompt):
+            # **A real prompt starts a new turn, so the record of what the last one did is emptied.** This is
+            # the turn boundary the gates use. It lives here because this is the only event that sees the
+            # reader's own words: a nudge is skipped above, so a nudge cannot wipe the evidence a turn has
+            # already collected — which is exactly what the transcript did, measured, erasing a `Read` that
+            # had just happened.
+            hookkit.reset_journal()
+            # The flag outlives unrelated messages and is spent by the gate that uses it. Each change is logged
+            # with the word and the length only — a prompt can hold a pasted password.
+            revoke = REVOKE.search(typed)
+            if reader_approved(typed):
+                set_approval(True)
+                hookkit.record("approval", f"set: the reader's message ({len(typed)} characters) says approve")
+            elif revoke and len(typed) <= REVOKE_MAX_CHARS:
+                set_approval(False)
+                hookkit.record("approval", f"cleared: `{revoke.group(0)}` in a {len(typed)}-character message")
+            elif revoke and hookkit.approval_state().get("approved") is True:
+                hookkit.record("approval", f"kept: `{revoke.group(0)}` in a {len(typed)}-character message is "
+                                           "too long to be the reader saying stop")
+
+    # Always answered, even with nothing to record: the contract is "allow", and silence would
+    # rely on some other layer's default rather than saying what this hook means.
+    print(json.dumps({"continue": True}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

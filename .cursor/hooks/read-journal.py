@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Record what this turn actually did, so the gates can check a claim instead of trusting it.
+
+**Why this exists.** `gate-understanding.py` verifies that the documents named in `Read:` were opened, and
+`nudge-reply.py` verifies that a reply claiming a check actually ran a `Shell` command. Both read the
+session transcript. Measured on a live session: the transcript is 5,917,500 bytes and its size did not
+change across eight samples over 24 seconds — **it is written when the turn ends, not as tools run.**
+
+So during the turn that matters, the transcript holds none of that turn's tool calls:
+
+    read_paths_this_turn() on a live turn            -> 0 paths
+    opened_this_turn(WORKFLOW.md), read twice        -> False
+
+The gate therefore refused work whose reads were plainly in front of it, and the only way past was to
+restart the session — which is the friction the kit exists to remove.
+
+**A nudge made it worse, and that is the second reason.** A hook's own complaint is delivered as a `user`
+record, and both readers stop at the first `user` record to find the turn's start. One nudge after a read
+erased it:
+
+    read, no nudge        -> {'.../ARCHITECTURE.md'}
+    read, one nudge after -> set()      # the read is gone
+
+This hook records each tool call as it completes, so the evidence survives both the flush delay and the
+nudge. `postToolUse` is the event for it: it fires after every tool and is not a permission step, unlike
+`beforeReadFile`, which can only allow or deny a read and cannot observe one.
+
+**It never blocks anything.** It runs after the tool has already succeeded, and every failure is
+swallowed — a journal that cannot be written must not fail a turn that did its work.
+"""
+
+from __future__ import annotations
+
+import sys
+
+import hookkit
+
+# The journal sits beside the hooks, like `.last-prompt.json` and `.approval.json`, so each project's copy
+# records only its own work. The path itself lives in `hookkit`, which is what reads it back.
+# **The three tools whose evidence the gates ask for.** `Read`, `Grep` and `Glob` all prove a document was
+# looked at, which is what `opened_this_turn` accepts; `Shell` proves a command ran, which is what the
+# reply checker asks. Any other tool is not recorded: a journal of everything is a journal nobody reads.
+RECORDED = {"Read", "Grep", "Glob", "Shell"}
+
+
+def detail(payload: dict) -> str:
+    """The path or command a tool call worked on, for the reader to recognise later.
+
+    **A `Grep` pattern is not a path, and recording it as one was a bypass.** Measured: a `Grep` whose
+    *pattern* was `ARCHITECTURE.md` — no path at all — was recorded as `Grep\tARCHITECTURE.md`, and the gate
+    read that as "the drawing was opened". A `Glob` pattern was the same. Only the fields that name a file
+    are recorded now: `path`/`file_path` for the file tools, `command` for `Shell`.
+    """
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return ""
+    for key in ("path", "file_path", "command"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value:
+            return value.replace("\t", " ").replace("\n", " ")[:400]
+    return ""
+
+
+def main() -> int:
+    payload = hookkit.read_payload()
+    tool = hookkit.tool_name(payload)
+    if tool not in RECORDED:
+        return hookkit.allow()
+
+    # One line per call: which tool, and what it touched. Tab-separated because a path may hold spaces but
+    # not a tab, so the two fields stay readable without escaping. No timestamp: the file **is** the turn,
+    # and `remember-prompt.py` empties it when the reader prompts — a clock comparison would be a second,
+    # drifting notion of when a turn began.
+    hookkit.log_line(hookkit.JOURNAL, f"{tool}\t{detail(payload)}")
+    return hookkit.allow()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

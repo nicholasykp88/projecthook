@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Create the project's documents in `.cursor/docs/` the first time an agent opens the project.
+
+**Why a hook and not the installer.** The installer runs once, by a person, and may be run before the
+folder is a project at all. A `sessionStart` hook runs whenever an agent opens the folder, so the files
+exist by the time the first question is answered — which is the moment they are needed.
+
+**What it writes, and only when absent.**
+- `WORKFLOW.md` — arms the kit. Without it every gate allows, measured: a fresh install answered `allow`
+  to a code edit and to a restart.
+- `ARCHITECTURE.md` — the drawing. It is written as a template with `<!-- TODO: -->` markers, and
+  `gate-understanding.py` refuses a code edit while those markers remain, so the first job is to fill it.
+  A project that keeps its drawing under another name in `hookkit.DRAWINGS` already has one and gets none.
+- `FLOW.md` — where things happen, also a template with markers and checked by the same gate. Measured: a
+  fresh project got only the two above, so it had no flow document and nothing complained, because no
+  gate asked for one.
+- `AGENTS.md` — the project facts, copied from `AGENTS.md.template` rather than kept as a second copy of
+  that text. `gate-understanding.py` refuses a code edit while it holds markers, so it cannot be ignored.
+
+**Inside `.cursor/docs/`, never beside the code.** A project folder that is also a web root serves its top
+level, so a document there is a download (`hookkit.DOCS` says why).
+
+**It never overwrites.** An existing file of either name is left byte-identical. A project that deleted
+one on purpose gets it back on the next session — that is the one way it differs from the installer, and
+it is deliberate: the files are the kit's own state, not documentation a person maintains by hand.
+
+**It cannot raise.** A `sessionStart` hook that crashes must not stop a session opening; every failure is
+swallowed and logged.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import hookkit
+
+HOOKS = Path(__file__).resolve().parent
+
+WORKFLOW = """# Workflow state
+
+## Where we are
+
+Phase: PLAN
+Task: (none)
+Approved: no
+Next: (nothing planned)
+
+## What I understood  (agent: what you think was asked, what you will change, what you assume)
+
+- (not written yet)
+- Reused: <file> `<function>`, or New because: <why nothing fits>
+- Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>
+- Docs: <file> — <what this change writes there>, or Docs unchanged because: <reason>
+
+## What the programmer wants
+
+- (nothing yet)
+"""
+
+ARCHITECTURE = """# {name} — architecture and invariants
+
+<!--
+The drawing: what the program IS, and the rules that must stay true. It does not list the files — `FLOW.md`
+owns the file map and the traces, because the same list written in two places drifts apart. Keep them
+separate: this file answers "what must not break", FLOW.md answers "what happens when someone acts".
+
+**This file already had code when the kit arrived. Study it, then write down what you found.**
+
+A bounded survey, not a complete reading. In this order, and stop when you have enough to answer the
+headings below:
+  1. the entry point, in full — the file the systemd unit runs, or main.py / app.py;
+  2. the route table — every `@router` path and the function it calls;
+  3. the schema — the tables and the module that owns each;
+  4. every other file by name and line count only, plus its docstring if it has one.
+
+What you cannot answer from that, write as `unknown — <what you would need to check>`. That is an answer,
+and it is honest. A guessed rule is loaded as fact on every turn and is worse than no rule at all; a
+heading you cannot fill may be deleted outright.
+
+A code edit is refused while any `<!-- TODO:` marker remains here, so this is the first job: the markers
+go when you have either answered the heading or recorded it as unknown.
+
+When a change alters a rule, a table or a flow described here, update the matching section in the same
+change and refresh the `Last verified against the code` line.
+-->
+
+**What this is:** <!-- TODO: one sentence — what the program does, for whom. -->
+
+**Stack and entry point:** <!-- TODO: language, framework, port, the file to run, the systemd unit. -->
+
+**Last verified against the code:** release `unknown`.
+
+## Data
+
+<!-- TODO: the tables or files that hold state, and which module owns each. -->
+
+## Invariants — do not break these
+
+<!-- TODO: numbered rules the code depends on. Each one: what must stay true, and what breaks if not.
+     These are what a change is checked against, so a vague invariant is worse than none. -->
+
+## Modules — one section per feature that has rules
+
+<!-- TODO: this is where the original organization file grew from 45 lines to 3,231, and it is the one
+     section a template cannot supply. Give a module its own `###` section when it has an invariant of its
+     own or has broken twice; a module with neither needs no section.
+
+     Each module section answers the four questions that a change to it must not get wrong:
+
+         ### Tasks
+         **Owns:** routers/tasks.py, templates/tasks.html, static/tasks.js.
+         **Rules:** a doer may postpone but not reassign; a reopen clears `done_at`.
+         **Data:** `tasks`, `task_events`, `task_reads`, `task_reminders`.
+         **Traps:** the status must be written before `_record()`, or the event log disagrees.
+
+     Start with the module you are changing. An empty heading here is honest; a guessed rule is not. -->
+
+## Logging
+
+<!-- TODO: which logger is actually configured, what an important event writes, and what must never be
+     logged (anything a person typed). -->
+
+## How a change is made here
+
+<!-- TODO: only what is peculiar to THIS codebase — a migration step, a cache to clear, a file to touch.
+     The general release ritual lives in AGENTS.md ("Every change ships as a release"); repeating it here
+     is the drift this kit exists to stop, because the two copies disagree within a month. -->
+
+## Things that have bitten us
+
+<!-- TODO: each past failure, with the file that caused it. This is the section that stops a repeat. -->
+"""
+
+FLOW = """# Flow — where things happen
+<!--
+This file answers "where does a click go?" — the file map and the movement. ARCHITECTURE.md answers "what
+must not break". The file list belongs here and only here: written in both files it drifts, and then
+neither is trusted.
+
+**Study the code, then write down what you found — the same bounded survey as ARCHITECTURE.md.**
+
+The file map is cheap: one line per file from the survey, with what calls it. The traces are not — a
+3,000-line router cannot be followed end to end in one pass. For a module too large to trace now, write:
+
+    **<module>**: unknown — not traced yet; start at <the route or function you would follow>
+
+That is a real entry and it is better than a plausible chain you did not verify. A trace marked unknown is
+a known gap; a trace invented is a rule someone will rely on.
+
+A code edit is refused while any `<!-- TODO:` marker remains here, so this is answered in the same job as
+ARCHITECTURE.md and before any feature work.
+-->
+
+## Every file, and what it is for
+
+<!-- TODO: one line per file: what it owns and what calls it. Name the file, not the folder. -->
+
+## Events and processes
+
+<!-- TODO: timers, background loops, queues, systemd units, and what starts each. A project with none says
+     so in one line — that is an answer, not a gap. -->
+
+## Traces — a click, all the way to the row
+
+<!-- TODO: one numbered trace per user action that matters. Start at the button or the request, name every
+     function it passes through, and end at the row it writes:
+
+         1. "Post" pressed -> static/chat.js `send()` -> POST /chat/send
+            -> routers/chat.py `send()` -> `_insert()` -> `messages`
+            rule: `_insert` writes before the broadcast, or the other client reads nothing.
+
+     Traces are what a change is checked against. If a trace cannot be followed end to end in the code,
+     that is a finding worth recording, not a blank. -->
+"""
+
+# **The first job, sent to the agent instead of pasted by the reader.** Measured: the instruction sheet asked
+# a person to copy a long prompt into the chat by hand — work the hook can do, because `sessionStart` accepts
+# `additional_context`. Kept short on purpose: it is read once, on the session that creates the files, and the
+# full walkthrough stays in {kit}.
+#
+# The bounded survey and the `unknown` allowance are the two things that make this followable on a mature
+# codebase. Measured: installed onto 37,173 lines, an unbounded "read the code and fill every heading" left a
+# person with 19 `TODO`s and nothing to write.
+STUDY_TASK = """The guardrail kit has just created {missing} in this project's `.cursor/docs/`. **Fill them in from the code, before
+any feature work** — a code edit is refused while a template marker remains, so this is the first job.
+
+**Survey boundedly. Do not read the whole codebase.** In this order, and stop when the headings can be answered:
+
+1. the entry point, in full — the file the systemd unit runs, or main.py / app.py;
+2. the route table — every `@router` path and the function it calls: a list, not the bodies;
+3. the schema — the tables or files that hold state, and which module owns each;
+4. every other file by name, line count and docstring only. Never a whole file above ~1,000 lines.
+
+Then:
+- **ARCHITECTURE.md** — what the program is, its stack and entry point, the data, the invariants (quote
+  `file:line` for each), one section per module that has rules of its own, the logging, and the traps the
+  code proves. It does **not** hold the file map.
+- **FLOW.md** — the file map (one line per file and what calls it), the events and background processes, and
+  one numbered trace per action that matters: button or request → every function → the row it writes.
+- **AGENTS.md** — where the truth lives, how a release ships, how to test without real data, and the rules
+  that keep repeating.
+
+**Where the survey did not reach, write `unknown — <what you would need to check>`.** That is a correct
+entry, not a failure: a guessed rule is loaded as fact on every turn. Delete a heading you cannot answer.
+
+Then fill `## What I understood` in WORKFLOW.md with `Asked:`, `Reused:` or `New because:`, `Read:` naming a
+section of each document, and `Docs:` saying what you wrote. Show the reader what you wrote, in plain words,
+and do not write code until then. The full walkthrough is in {kit}."""
+
+
+def project_for(payload: dict) -> Path:
+    """The folder this session was opened on.
+
+    `workspace_roots` is what a payload carries; the folder above the hooks is the fallback, and it is the
+    right answer for a kit installed inside a single project.
+    """
+    roots = payload.get("workspace_roots")
+    if isinstance(roots, list) and roots and isinstance(roots[0], str):
+        candidate = Path(roots[0])
+        if candidate.is_dir():
+            return candidate
+    return hookkit.ROOT
+
+
+def main() -> int:
+    payload = hookkit.read_payload()
+    project = project_for(payload)
+
+    # Only a project that carries a state file is governed. Writing `WORKFLOW.md` here is what makes a
+    # fresh install a governed project instead of a folder of files that do nothing.
+    state = hookkit.state_path(project)
+    created: list[str] = []
+    try:
+        state.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if not state.is_file():
+        try:
+            state.write_text(WORKFLOW)
+            created.append(hookkit.STATE_FILE)
+        except OSError:
+            pass
+
+    # **A drawing under its other name is still the drawing.** A second, empty `ARCHITECTURE.md` beside
+    # `AGENT_MEMORY.md` would be chosen first by the gate and refuse every code edit until the project held
+    # two blueprints — the drift this kit exists to prevent.
+    drawing = hookkit.doc(project, "ARCHITECTURE.md")
+    if not any(hookkit.doc(project, name).is_file() for name in hookkit.DRAWINGS):
+        try:
+            drawing.write_text(ARCHITECTURE.format(name=project.name))
+            created.append("ARCHITECTURE.md")
+        except OSError:
+            pass
+
+    # **The flow file was missing and nothing said so.** Measured: a fresh project got `WORKFLOW.md` and
+    # `ARCHITECTURE.md` only, so it had no record of where a click goes — and no gate asked, which is the
+    # silent-gap failure this kit exists to remove. Same rule as the drawing: written once, as a template,
+    # never overwritten.
+    flow = hookkit.doc(project, "FLOW.md")
+    if not flow.is_file():
+        try:
+            flow.write_text(FLOW)
+            created.append("FLOW.md")
+        except OSError:
+            pass
+
+    # **The facts file travels with the hook, not as a second copy of its text.** `AGENTS.md.template`
+    # beside this file is the one source; copying it keeps this hook and the installer in step when the
+    # template changes. Absent template means an older install, and a missing facts file is better than a
+    # skeleton invented here that answers the template check with a shape it does not expect.
+    facts = hookkit.doc(project, "AGENTS.md")
+    template = HOOKS / "AGENTS.md.template"
+    if not facts.is_file() and template.is_file():
+        try:
+            facts.write_text(template.read_text(errors="replace"))
+            created.append("AGENTS.md")
+        except OSError:
+            pass
+
+    # **The ledger is created the same way, from its own template.** Measured: the kit's rule names
+    # `CHANGELOG.md` as the record of what changed and why, `install.sh` did not ship one, and every project
+    # in this workspace was missing it — `newbot` and `diagram` had no history of any kind. Written only when
+    # absent, so a project that already keeps one (or records on a Release page) is never overwritten.
+    changelog = hookkit.doc(project, "CHANGELOG.md")
+    changelog_template = HOOKS / "CHANGELOG.md.template"
+    if not changelog.is_file() and changelog_template.is_file():
+        try:
+            changelog.write_text(changelog_template.read_text(errors="replace"))
+            created.append("CHANGELOG.md")
+        except OSError:
+            pass
+
+    if created:
+        hookkit.record("first run", f"{project.name}: wrote {', '.join(created)}")
+
+    # **The study task is sent to the agent, not pasted by the reader.** Measured: `install-mustdo.txt` asked
+    # a person to copy a long prompt out of a text file and into the chat, which is work the hook can do —
+    # Cursor's `sessionStart` contract accepts `additional_context`, injected into the conversation's initial
+    # context. So the first session arrives already knowing what to fill in and what is forbidden until then.
+    #
+    # Only on the session that created the files: once the documents exist, the gate speaks for itself and a
+    # repeated instruction would be noise on every future session.
+    if created:
+        print(json.dumps({"additional_context": STUDY_TASK.format(
+            name=project.name,
+            missing=", ".join(created),
+            kit=f"{hookkit.DOCS}/install-mustdo.txt",
+        )}))
+        return 0
+    return hookkit.allow()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

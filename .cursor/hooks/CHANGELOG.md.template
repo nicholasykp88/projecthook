@@ -1,0 +1,53 @@
+# CHANGELOG.md — what changed, and why
+
+<!--
+One entry per released change, **newest first**. Appended, never rewritten: this is the ledger, so
+nothing here is cleared when the next task starts.
+
+`WORKFLOW.md` is not this file. It holds the *current* task and is wiped after every release; that is
+what makes it a state file. Ask what wipes a file — wiped per task is state, appended is a ledger.
+
+The release gate requires an entry whose heading matches the `release:` stamp in `config.yaml`, so a
+deploy cannot ship without one. Delete this comment block once the first real entry exists.
+-->
+
+## What a good entry looks like
+
+**The measurement, not the intention.** An entry that says "fixed the nudge" is worth nothing in a year.
+The one below says what was counted and what replaced it, which is what stops the next person adding the
+feature back:
+
+<!-- TODO: replace the example below with your project's first real entry, then delete this heading. -->
+
+## <stamp> — what changed, and why
+
+**A heading of the form `## 2026-01-01.1` is what the release gate looks for: it must match the `release:`
+stamp in `config.yaml` exactly.** The example below shows the shape; its heading is a placeholder on purpose,
+so it can never satisfy the gate for a real release.
+
+**The reminder nudge fired on 89 of 169 real prompts, so it was deleted rather than sharpened.**
+
+- **Measured:** every one of those 89 was wrong — the rule counted words, and a short question is not an
+  unclear one. 24 of the nudges were the agent describing its own work back to the reader.
+- **Changed:** the word-count rule is gone. A bare prompt answered at length is still nudged, because that
+  is a real fault with a real cost.
+- **Why not narrowed:** a guard that reads words to infer intent will be wrong, and every wrong guess costs
+  the reader a turn. Deleting it cost nothing measurable.
+- **Verified:** `pytest tests/test_nudge.py` → 14 passed. The three cases that used to nudge now stay quiet.
+
+---
+
+## How to write one
+
+- **Say what was measured.** A number, a command, an error, a count — something the next reader can check.
+- **Say what replaced it**, or say plainly that nothing did and why that is right.
+- **Say how it was proven.** The command and its result, not "tested".
+- **Keep the reason.** If a decision looks odd later, this paragraph is the only thing that will explain it.
+
+If a change has no measurable effect — a typo, a comment — one line is enough:
+
+```
+## <stamp>
+
+Fixed a wrong file name in the README. No code change, no test.
+```

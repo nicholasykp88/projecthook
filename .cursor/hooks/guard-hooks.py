@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Refuse edits to the guardrails themselves.
+
+**Why this exists.** Every hook in this folder can be edited by the agent it governs. That is a
+guardrail with a door in it: the cheapest way past an inconvenient rule is to change the rule. The
+Cursor hooks documentation recommends exactly this guard, and it is the one nobody adds until it
+matters.
+
+**What is protected.** The hook scripts, `hooks.json`, and this file — so a deny cannot be undone by
+weakening the thing that denies. The **whole `hooks/` folder** is protected rather than a list of
+filenames, because a new guard would otherwise be unprotected on the day it was added.
+
+**The rules folder is protected too, and it was measured open.** A `StrReplace` of `.cursor/rules/
+rules.mdc` was allowed while the hooks were refused, because the suffix check named only `.py` — so an
+agent could rewrite the instructions it is told to follow. `.mdc` is protected now, on the tool path and
+the shell path alike.
+
+**What is not.** A project's `WORKFLOW.md`, its `AGENTS.md`, and its own `.md` files: those are the
+reader's notes, and the state file is where an approval is recorded. The gate that fills them must never
+be able to jail the writer.
+
+**This hook fails closed.** If it crashes, the edit is refused: a guard whose failure opens the door
+is not a guard. That is the one place in this kit where that trade is right.
+
+**It also runs on shell commands.** A tool-call guard alone was measured to be open: `Write` to
+`gate-release.py` was refused, while the same file written by a shell redirection was allowed, because
+this hook was registered on `preToolUse` only and a `Shell` call is not one of those tools. So it is
+registered on `beforeShellExecution` too. **There it asks rather than refuses:** a command that appears to write
+into `.cursor/` is put to the reader with the command shown, because the reader asked to approve kit changes
+instead of pasting them. A command that writes a file the gates trust is still refused outright.
+
+**It also asks before a command runs `sudo` or `svnadmin`.** Those act beyond the project — root on this
+machine, or the repositories every project shares. Measured in `organization` on 2026-11-26: after "you do",
+the agent ran `sudo` with a colleague's password on the company SVN server, then created a repository there
+with `svnadmin`, and no hook saw either — the decision log has no line for them. Asked, not refused: the reader
+may well want it done, but they must see the command first.
+
+**What that cannot do.** A command's effect cannot be read reliably from its text. Measured, all
+allowed: `patch -p1 < file` and `git apply` (the target paths are inside the patch file, not the
+command), `python3 -c` writing whatever it likes, a path built from a variable. A `patch` or `git apply`
+that also mentions `.cursor` is now asked; one run from a folder the command never names is not. This closes the
+ordinary routes — a redirection, `cp`, `mv`, `rm`, `install`, `tee`, `sed -i` naming a `.cursor` path —
+and states the gap rather than pretending it is shut.
+
+**The gap that remains is a permissions problem, not a regex problem.** If an agent must not write
+`.cursor/`, the file mode is what enforces it: `chattr +i` on the hooks folder, or ownership by a
+user the agent does not run as. A guard that reads command text catches the careless case, which is
+the one that actually happens; it cannot stop a determined one, and saying so is the point.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import hookkit
+
+HOOKS = Path(__file__).resolve().parent
+
+# Only writes are gated. Reading the guardrails is not a risk.
+EDITING = {"Write", "StrReplace", "Edit", "Delete", "EditNotebook", "NotebookEdit"}
+
+# **The state a gate reads, which an agent therefore must not write.** Each of these decides something the
+# reader was asked for — the approval word, the record of what this turn did — or records what the gates
+# decided. Measured: without this list an agent wrote `.approval.json`
+# itself, set `Approved: yes`, and edited code — a complete bypass of the approval gate, demonstrated end to end.
+PROTECTED_STATE = {
+    ".approval.json",
+    "reads.log",
+    "decisions.log",
+}
+
+# A shell command that writes into `.cursor/`.
+#
+# **The destination decides, not the mention.** `cp .cursor/hooks/x.py /tmp/backup/` is a backup and
+# must pass; `cp /tmp/x.py .cursor/hooks/x.py` is a write and must not. So the two families are
+# matched differently: `rm`, `sed -i`, `truncate` and `chmod` act on their own argument, while `cp`,
+# `mv` and `install` are judged by their **last** argument. Measured before this split: backing a hook
+# up to `/tmp` was refused, which would have taught the next reader to stop taking backups.
+# `[^|&;\n]` and not `[^|&;]`: a character class that matches newline let the verb on one line pair
+# with a `.cursor` path three lines later, inside a heredoc of Python. Measured: a script whose *text*
+# mentioned a hooks path was refused because an earlier line held `cp`. One line per segment, or the
+# guard argues with prose. `>` followed by `=` is a comparison, not a redirect — measured: a read-only
+# `awk '$1 >= "2026-11-28"' decisions.log` was refused as a write to the record.
+SHELL_WRITE_ANYWHERE = re.compile(
+    r"(?:>>?(?!=)|\btee\b|\brm\b|\bsed\s+-i|\bperl\s+-pi|\btruncate\b|\bdd\b|\bchmod\b|\bchown\b)"
+    r"[^|&;\n]*\.cursor",
+    re.I,
+)
+# The last word of a `cp`/`mv`/`install` command, which is its destination.
+LAST_ARG = re.compile(r"\b(?:cp|mv|install|ln)\b([^|&;]*)$", re.I)
+
+# A shell write that names a file the gates trust. Never put to the reader: an `allow` clicked in passing would
+# forge their approval or this turn's record of reads. Matched by name, without `.cursor`, because
+# `cd .cursor/hooks && echo x > reads.log` names the folder before the verb.
+SHELL_WRITE_STATE = re.compile(
+    r"(?:>>?(?!=)|\btee\b|\brm\b|\bsed\s+-i|\bperl\s+-pi|\btruncate\b|\bdd\b)[^|&;\n]*"
+    r"(?:\.approval\.json|reads\.log|decisions\.log)",
+    re.I,
+)
+
+# `patch` or `git apply` as a command. The files it writes are inside the patch, not on the command line, so a
+# command that also mentions `.cursor` is put to the reader. Measured: `cd .cursor && patch -p1 < x.patch` was
+# allowed with no question.
+APPLIES_PATCH = re.compile(r"(?:^|[\s;&|(])(?:patch|git\s+apply)\s")
+
+# `sudo` or `svnadmin` as a word of the command, also inside quotes — `ssh host 'sudo …'` and a Python list
+# `["ssh", host, "sudo", "-S", …]` both run it, and inside `python3 -c "…"` that list's quotes are `\"`.
+ADMIN_COMMAND = re.compile(r"(?:^|[\s;&|(`'\"])(?:sudo|svnadmin)(?=[\s'\",)\\]|$)")
+
+
+def writes_into_hooks(command: str) -> bool:
+    """Whether a shell command appears to write into `.cursor/`.
+
+    Judged from the text, which is all a `beforeShellExecution` hook is given. A path assembled from
+    a variable, or written by an interpreter one-liner, is out of reach — see the docstring. The point
+    is to remove the ordinary route, so that "I only edited it from a tool call" stops being a
+    distinction the guard cannot see.
+    """
+    if not command:
+        return False
+    if SHELL_WRITE_ANYWHERE.search(command):
+        return True
+    # `cp a b`, `mv a b`, `install -m 755 a b`: only the destination can be a write.
+    for segment in command.split("&&"):
+        for line in segment.splitlines():
+            found = LAST_ARG.search(line)
+            if not found:
+                continue
+            words = found.group(1).split()
+            if words and ".cursor" in words[-1]:
+                return True
+    return False
+
+
+def writes_state(command: str) -> bool:
+    """Whether a shell command appears to write `.approval.json`, `reads.log` or `decisions.log`.
+
+    `cp` and `mv` are judged by their destination, as in `writes_into_hooks`: copying the log out is a backup.
+    """
+    if SHELL_WRITE_STATE.search(command):
+        return True
+    for segment in command.split("&&"):
+        for line in segment.splitlines():
+            found = LAST_ARG.search(line)
+            if found and found.group(1).split() and Path(found.group(1).split()[-1]).name in PROTECTED_STATE:
+                return True
+    return False
+
+
+def main() -> int:
+    payload = hookkit.read_payload()
+
+    # **Refuse a payload it cannot judge, and this hook listens on two events.** Measured: an empty
+    # payload returned `allow`, so one changed shape would switch this guard off silently. But it is
+    # registered on `preToolUse` *and* `beforeShellExecution`, so requiring one field would refuse the
+    # other event's perfectly good payload. It needs either a tool name or a command, and nothing else.
+    if not (payload.get("tool_name") or payload.get("command")):
+        return hookkit.deny(
+            "The hook guard received no payload, so it could not check what was about to happen. The "
+            "action was refused rather than allowed unchecked. Restart the agent.",
+            "Action refused: empty payload, with neither a `tool_name` nor a `command`. This guard is "
+            "registered on `preToolUse` and `beforeShellExecution`, both of which always carry one of "
+            "them, so the invocation is broken. Refusing is deliberate — a guard that cannot judge must "
+            "not allow.",
+        )
+
+    command = payload.get("command")
+    if isinstance(command, str) and writes_state(command):
+        return hookkit.deny(
+            "A shell command may not write the files that record your approval, this turn's reads, or the "
+            "gates' decisions.",
+            "Command refused: it writes `.approval.json`, `reads.log` or `decisions.log`. The gates trust "
+            "those files, so they are never put to the reader — the hook that owns each one writes it.",
+        )
+    # **A write into `.cursor/` is put to the reader, not refused.** Measured: refusing it meant every kit release
+    # ended with the agent asking the reader to paste a command it could have run — the reader asked for the
+    # question instead. Cursor shows the exact command and runs it only if they allow it, as `gate-release.py`
+    # does for a restart. Self-approval through a shell write is refused by `gate-understanding.py`, which is
+    # registered on this event too.
+    if isinstance(command, str) and (
+        writes_into_hooks(command) or (APPLIES_PATCH.search(command) and ".cursor" in command)
+    ):
+        return hookkit.ask(
+            f"This command writes into `.cursor/` — the hooks, rules or documents that govern this session:\n"
+            f"    {command.strip()[:300]}\nAllow it?",
+            "Command put to the reader: it writes into `.cursor/`. Say beforehand what it changes and why; it "
+            "runs only if they allow it.",
+        )
+    if isinstance(command, str) and ADMIN_COMMAND.search(command):
+        return hookkit.ask(
+            f"This command runs `sudo` or `svnadmin` — it acts as root, or on the SVN repositories every project "
+            f"shares:\n    {command.strip()[:300]}\nAllow it?",
+            "Command put to the reader: it runs `sudo` or `svnadmin`. Say beforehand which machine it acts on and "
+            "why; it runs only if they allow it.",
+        )
+
+    if hookkit.tool_name(payload) not in EDITING:
+        return hookkit.allow()
+
+    target = hookkit.edited_path(payload)
+    if not target:
+        return hookkit.allow()
+
+    try:
+        path = Path(target).resolve()
+    except (OSError, ValueError):
+        return hookkit.allow()
+
+    # **The rules folder is guarded as well as the hooks folder.** Measured: a `StrReplace` of
+    # `rules.mdc` was allowed, because only `.py` and `hooks.json` were protected — so an agent could
+    # rewrite the instructions it is told to follow. The rules are not a note from the reader; they are
+    # the directive. `AGENTS.md`, `WORKFLOW.md` and a project's own `.md` files stay writable, because
+    # those are the reader's notes and where an approval is recorded.
+    rules_dir = HOOKS.parent / "rules"
+    in_hooks = HOOKS == path or HOOKS in path.parents
+    in_rules = rules_dir == path or rules_dir in path.parents
+    is_config = path.name == "hooks.json" and path.parent == HOOKS.parent
+    if not (in_hooks or in_rules or is_config):
+        return hookkit.allow()
+
+    # Documentation and logs are not guardrails: a note cannot enforce anything, and refusing it
+    # stops the kit explaining itself. Code a hook runs, the config, and any rule file are protected.
+    protected_suffixes = {".py", ".mdc"}
+    if path.suffix.lower() not in protected_suffixes and not is_config:
+        # **The files the gates trust are guardrails too, and this was measured open.** With the
+        # suffix test alone, `Write` to `.approval.json` was **allowed** — so an agent wrote
+        # `{"approved": true}` itself, set `Approved: yes`, and edited code: **the reader's approval was
+        # never needed.** Demonstrated end to end in a throwaway project before this line existed.
+        # `reads.log` is the same class of file: `gate-understanding.py` now trusts it for "was this
+        # document opened", so an agent that can write it can claim reads it never made.
+        #
+        # Named, not by suffix, because the distinction is what the file *decides*, not what it ends in:
+        # `.approval.json` shares `.json` with nothing that matters, and
+        # `README.md` shares `.md` with `rules.mdc`. A suffix cannot tell evidence from a note.
+        if path.name in PROTECTED_STATE:
+            return hookkit.deny(
+                "That file records what the reader decided, and an agent may not write it. Ask the "
+                "reader to approve, or let the hook that owns it record the decision.",
+                "Edit refused: this file is state the gates read — an approval, the reader's prompt, the "
+                "record of this turn's reads, or the log of what the gates decided. An agent writing it "
+                "would be granting itself the very thing the reader is asked for, or rewriting the evidence "
+                "against it. Only the hooks that own these files write them.",
+            )
+        return hookkit.allow()
+
+    return hookkit.deny(
+        "The hooks in `.cursor/hooks/` are the guardrails, and an agent may not edit its own. "
+        "Ask the reader to change them, or make the change outside a tool call.",
+        "Edit refused: `.cursor/hooks/` holds the hooks that govern this workspace, including this "
+        "one. Changing them from a tool call would let the agent weaken the rules that apply to it. "
+        "Explain what you think should change and let the reader make the edit.",
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,798 @@
+#!/usr/bin/env python3
+"""Check a service restart's paperwork **for that project**, then put the restart to the reader.
+
+**Why this exists.** A rule file is read once and fades; a hook runs on the command itself. On
+2026-11-14 twenty-two deploys went out with the documentation written late or not at all, which is
+what a rule with no enforcement buys.
+
+**Two decisions, two owners.** Whether the release is documented is checked here, from the project's own
+files. Whether to ship is the reader's: a restart that passes is answered `ask`, so Cursor shows it to them
+and runs it only if they allow it. A typed word did this job before, and the agent could still run the
+restart without it.
+
+**Recorded after it ran.** `ask` means this hook never learns the answer, so the same file is registered on
+`afterShellExecution`, which carries no exit code: a restart that ran is recorded, whether or not the service
+came up. That run writes the release into `WORKFLOW.md`, hashes the design documents and resets the task.
+
+**A restart is found by its words, not parsed.** Any command in the line (split at `; && || &` and newlines,
+pipelines kept whole) that says restart, start or reload is a restart, and each word in it is tried as a
+project name. Loose on purpose: `bash -c`, `eval`, `xargs` and `systemd-run` each slipped past a parser
+once, and a loose match costs one question to the reader.
+
+**A project is governed only if it carries a `WORKFLOW.md`**, the same opt-in the other hooks use. In a
+workspace that governs nothing, every restart is allowed straight through, so dropping this kit into a
+workspace cannot stop anybody's deploy.
+
+The order of the checks is deliberate: **approval first**, then the restatement, then the paperwork.
+Without the first, the state file is a note to self — written when convenient, ignored when busy.
+
+**What ships is in SVN, where the project names a repository.** A restart runs whatever is on disk, so a
+working copy with uncommitted paths is refused, and the revision is written into `Release:` after the restart
+ran. Both come from `svn.py` and are local commands; a project with no `url` in `svn.conf` is reported by
+`install.sh`, not refused here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shlex
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import hookkit
+import svn
+
+HOOKS = Path(__file__).resolve().parent
+
+# The commands in a command line, the verb that makes one a restart, and the words tried as project names.
+# A pipeline is one command: `echo unit | xargs systemctl restart` names its unit before the pipe.
+COMMAND_SEPARATOR = re.compile(r"&&|\|\||[;&\n]")
+RESTART_VERB = re.compile(r"\b(?:restart|start|reload)\b", re.I)
+WORD = re.compile(r"[A-Za-z][\w@.-]*")
+
+# A declared doc check is given this long before it is reported as failed rather than waited on. The
+# gate itself is registered with `timeout: 10`, so a slower check would be killed by the caller first
+# and the reader would see a timeout instead of the reason.
+DOC_CHECK_TIMEOUT = 5
+
+
+def read_config_release(project: Path) -> str:
+    """The release stamp in the project's config.yaml, or empty when it cannot be read."""
+    try:
+        text = (project / "config.yaml").read_text(errors="replace")
+    except OSError:
+        return ""
+    found = re.search(r"^release:\s*(\S+)\s*$", text, re.M)
+    return found.group(1) if found else ""
+
+
+def read_architecture_stamp(project: Path) -> str:
+    """The release named on the project's "Last verified against the code" line."""
+    try:
+        text = hookkit.doc(project, "ARCHITECTURE.md").read_text(errors="replace")
+    except OSError:
+        return ""
+    found = re.search(r"Last verified against the code:\*\*[^,]*,\s*release\s*`([^`]+)`", text)
+    return found.group(1) if found else ""
+
+
+def docs_commands(project: Path) -> list[str]:
+    """The doc checks a project declared, one per `Docs:` line of its state file.
+
+    **Why a declaration and not a guess.** No script can tell whether prose matches the code, but a
+    project usually already has a tool that can answer a *narrow* part of it — `route_index.py --check`
+    for the endpoint table, a line-count check for the file map. This hook cannot know that tool's
+    name, and hard-coding one project's tool would deny every project that does not have it. So the
+    project names its own checks, and a project that names none is checked by none.
+
+    One command per line, and the line may repeat: splitting a single line on `;` was tried and broke
+    every command that legitimately contains one.
+    """
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return []
+    # **`Docs:` means two things in one file, and they must not collide.** In the header it is a command the
+    # gate runs (`Docs: python3 doclines.py --check`); inside `## What I understood` it is the claim that a
+    # change updated a document (`Docs: ARCHITECTURE.md — invariant 1`). Measured: the claim was read as a
+    # command and the deploy was refused for "could not run `ARCHITECTURE.md — invariant 1`".
+    #
+    # Only the restatement section is excluded, not "everything after it". Measured: a fixture with its
+    # `Docs:` declaration at the end of the file lost the check entirely, and a real project laid out the
+    # same way would have deployed with no doc check and no warning.
+    #
+    # The parse itself is `hookkit.field_pairs` — the one place a field is read — so the bullet and the
+    # `Field:` shape are handled there and not a second time here.
+    body = hookkit.section(text, "## What I understood")
+    return [
+        command
+        for line in text.splitlines()
+        if not (body and line.strip() and line.strip() in body)
+        for field, command in hookkit.field_pairs(line)
+        if field == "docs" and command
+    ]
+
+def run_doc_check(project: Path, command: str) -> str:
+    """Empty when the check passed, otherwise a line saying what it reported."""
+    try:
+        result = subprocess.run(
+            shlex.split(command), cwd=project, capture_output=True, text=True, timeout=DOC_CHECK_TIMEOUT
+        )
+    except (OSError, ValueError, subprocess.SubprocessError) as failure:
+        # A check that cannot run is reported, never silently treated as passing: the reader declared
+        # it, so they believe it is protecting them.
+        return f"could not run `{command}`: {failure}"
+    if result.returncode == 0:
+        return ""
+    lines = (result.stdout + result.stderr).strip().splitlines()
+    first = next((line.strip() for line in lines if line.strip()), "") or "no output"
+    return f"`{command}` reported: {first}"
+
+
+def stamp_date(stamp: str) -> str:
+    """The long date a stamp's day corresponds to: "2026-11-14" -> "14 November 2026"."""
+    found = re.match(r"(\d{4})-(\d{2})-(\d{2})", stamp)
+    if not found:
+        return ""
+    year, month, day = (int(part) for part in found.groups())
+    months = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ]
+    if not 1 <= month <= 12:
+        return ""
+    return f"{day} {months[month - 1]} {year}"
+
+
+def release_page_has_entry(project: Path, stamp: str) -> bool:
+    """Whether the project's Release page carries an entry for this deploy.
+
+    A release entry is not required for a change a user cannot see — a refactor, a doc edit — but
+    this hook cannot tell those apart. It therefore accepts **any** entry whose day heading matches
+    the stamp's date, which is what "documented today" looks like in practice, and leaves the
+    judgement of *what* to record to the agent and the person.
+
+    **A project without the page is not asked for one** — the opt-in rule `changelog_has_entry` follows.
+    Measured: only `organization` keeps `templates/bugfix.html`, so `bot`, `newbot` and `diagram` were refused
+    every restart for a file they had never chosen to keep.
+    """
+    page = project / "templates" / "bugfix.html"
+    if not page.exists():
+        return True
+    try:
+        text = page.read_text(errors="replace")
+    except OSError:
+        return False
+    day = stamp_date(stamp)
+    if not day:
+        # An unreadable stamp cannot be matched against a heading; do not block on it here, the
+        # stamp checks above already report a missing or malformed release.
+        return True
+    return day.lower() in text.lower()
+
+
+def changelog_has_entry(project: Path, stamp: str) -> bool:
+    """Whether the project's `CHANGELOG.md` carries an entry for this release.
+
+    **Why this exists.** The kit's own rule names `CHANGELOG.md` as the ledger — *"what changed, and why?"*,
+    appended and never rewritten — but `install.sh` did not ship one, so every project was missing the file
+    the rule named. Measured in this workspace: `organization` kept a Release page, `bot` had a
+    describe-the-present memory file with **zero dated entries**, and `newbot` and `diagram` had nothing at
+    all. A Release page says what shipped to a user; it does not say what was measured or what replaced it,
+    which is the part that stops a fix being undone by the next agent.
+
+    **A project without the file is not asked for it.** That is the opt-in rule every gate here uses, and it
+    keeps a project whose history is a Release page from being forced to rewrite real entries into a second
+    place. `install.sh` creates the file from a template for any project that will take one, so the check
+    applies from the moment the file exists.
+
+    The heading carries the stamp: `## 2026-01-01.1`. Matching the whole stamp rather than its date is
+    deliberate — two releases in one day are two entries, and a same-day reuse would pass while saying
+    nothing about the second.
+    """
+    path = hookkit.doc(project, "CHANGELOG.md")
+    if not path.is_file():
+        return True
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        # Unreadable is not absent: the file is there and this hook cannot see it. Falling through would
+        # refuse a deploy for a permission the agent cannot fix, and the doc checks above already report it.
+        return True
+    # **A file still holding the installer's `<!-- TODO:` marker is a template, not a ledger.** Measured:
+    # once the installer created the file everywhere, requiring an entry refused every deploy in every
+    # project until someone filled in a document they had not chosen to keep. The marker is the same one
+    # that governs the drawing and `AGENTS.md`: adoption is deleting it.
+    if hookkit.is_template(text):
+        return True
+    return re.search(r"(?m)^#{2,3}\s+" + re.escape(stamp) + r"\b", text) is not None
+
+
+def _set_line(text: str, label: str, value: str) -> str:
+    """Set a `Label: value` line, adding it after the `Next:` line when the file has none.
+
+    **`re.sub` alone wrote nothing.** Measured: a project whose state file has never been through a
+    deploy is written from the template, which holds `Phase`, `Task`, `Approved` and `Next` and no
+    release lines — so both substitutions matched nothing, the file was rewritten unchanged, and the
+    gate reported a deploy it never recorded. One project looked fine only because its file already
+    carried the lines from an earlier release.
+    """
+    line = f"{label}: {value}"
+    if re.search(rf"^{re.escape(label)}:", text, re.M):
+        return re.sub(rf"^{re.escape(label)}:.*$", line, text, flags=re.M)
+    # No line yet: put it with the other facts, right after `Next:`, so the header stays readable.
+    if re.search(r"^Next:.*$", text, re.M):
+        return re.sub(r"^Next:.*$", lambda found: found.group(0) + "\n" + line, text, count=1, flags=re.M)
+    return text
+
+
+# **The documents a change is supposed to keep in step.** The restatement claims what a change wrote
+# into the design documents (`Docs:`); nothing checked the claim, which is the reader's objection: a claim
+# nobody checks is a sentence. A hash per file, written after each deploy, is the cheapest thing that can
+# prove the document moved — and it needs no git, which none of the projects here has.
+DOC_STATE = ".cursor/hooks/.doc-hashes"
+
+# What counts as product code, for "did anything that the drawing describes actually change".
+CODE_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css", ".sh"}
+SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", ".cursor", "tests"}
+
+
+# **The stamp line is the one line a release is required to change.** `gate-release.py` refuses a deploy
+# whose `ARCHITECTURE.md` stamp does not match the release, so every deploy touches that line — and that
+# alone changed the hash, which cleared the staleness check. Measured: a drawing whose stamp said 187 while
+# its body still described 186 passed, because the bytes differed. The hash therefore ignores the stamp:
+# only content counts.
+STAMP_LINE = re.compile(r"^.*Last verified against the code.*$", re.M)
+
+
+def digest(path: Path) -> str:
+    """A hash of a document's content, with the release stamp removed.
+
+    A stamp is a claim about *when* the file was read, not about what it says. Hashing it let a release
+    satisfy the staleness check by bumping one line — the exact opposite of the check's purpose.
+    """
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return ""
+    return hashlib.md5(STAMP_LINE.sub("", text).encode()).hexdigest()
+
+
+def snapshot(project: Path) -> dict[str, str]:
+    """The hash of every design document the project keeps."""
+    return {name: digest(hookkit.doc(project, name)) for name in hookkit.DESIGN_DOCS
+            if hookkit.doc(project, name).is_file()}
+
+
+def saved_snapshot(project: Path) -> dict[str, str]:
+    """The hashes written at the last allowed deploy, or {} when there has never been one."""
+    try:
+        text = (project / DOC_STATE).read_text(errors="replace")
+    except OSError:
+        return {}
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            found[parts[1].strip()] = parts[0]
+    return found
+
+
+def code_changed_since_deploy(project: Path) -> bool:
+    """Whether any product code is newer than the last deploy recorded in the state file.
+
+    Uses file times rather than a second hash store: `Last deploy` is already written by the gate, so this
+    adds no state. A project with no recorded deploy is not judged — there is nothing to compare to.
+    """
+    found = re.search(r"^Last deploy:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", hookkit.state_path(project).read_text(errors="replace"), re.M)
+    if not found:
+        return False
+    try:
+        when = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").timestamp()
+    except ValueError:
+        return False
+    for path in project.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in CODE_SUFFIXES:
+            continue
+        if any(part in SKIP_DIRS for part in path.parts):
+            continue
+        try:
+            if path.stat().st_mtime > when:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def stale_documents(project: Path) -> list[str]:
+    """The design documents that changed under the code and were never brought back in step.
+
+    **This is the check the reader asked for.** Measured in a simulation: a change rounded `cart.py`'s
+    total, `ARCHITECTURE.md` still said "adds prices as given", the restatement carried a `Docs:` line
+    claiming an update, and every gate allowed it — the claim was never compared with the file. The
+    drawing then described behaviour the code no longer had.
+
+    A document is stale when code has changed since the last deploy and that document is byte-identical
+    to what it was then. A document with no recorded hash yet is not judged, so an existing project is
+    told once rather than blocked forever.
+    """
+    before = saved_snapshot(project)
+    if not before:
+        return []
+    if not code_changed_since_deploy(project):
+        return []
+    now = snapshot(project)
+    return [name for name, was in before.items() if now.get(name) == was]
+
+
+def record_documents(project: Path) -> None:
+    """Write the hash of each design document, after a deploy was allowed.
+
+    Called beside `record_deploy`, because both answer the same question later: what did the project look
+    like when this release went out.
+
+    **A failed write is logged, never swallowed.** Measured: the path is `<project>/.cursor/hooks/.doc-hashes`,
+    and when the hooks live somewhere else the parent directory does not exist, so the write raised
+    `FileNotFoundError` — which the old `except OSError: pass` hid. The next deploy then found no baseline and
+    allowed a stale drawing with no message at all. The only place in this kit where silence is worse than
+    noise: a missing baseline disables the check that the whole design rests on.
+    """
+    path = project / DOC_STATE
+    lines = [f"{value} {name}" for name, value in sorted(snapshot(project).items())]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + ("\n" if lines else ""))
+    except OSError as failure:
+        hookkit.record("failed", f"document hashes not written to {path}: {failure}")
+
+
+def record_deploy(project: Path, stamp: str, moment: str, revision: str) -> None:
+    """Rewrite the two fact lines after a deploy is allowed.
+
+    The gate is the only thing that knows a release really went out, so it is the only thing that
+    should write this down. A hand-maintained "last deploy" is wrong the first time somebody
+    forgets, and then every reading of that file is suspect.
+
+    `Release:` names the stamp and the SVN revision, each where the project has one: `2026-11-25-189 r412`.
+    The stamp stays first, because the "Last release" heading takes the first word.
+    """
+    path = hookkit.state_path(project)
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return
+    text = _set_line(text, "Last deploy", moment)
+    # A project with neither has no release to name; an empty `Release:` line would read as one that was lost.
+    release = " ".join(part for part in (stamp, f"r{revision}" if revision else "") if part)
+    if release:
+        text = _set_line(text, "Release", release)
+    try:
+        path.write_text(text)
+    except OSError:
+        pass
+
+
+def reset_for_next_task(project: Path) -> None:
+    """Put the state file back to PLAN after a successful deploy.
+
+    **The restatement is wiped on purpose.** It described the release that just went out; left in
+    place it would be read as an answer about the *next* task, which is worse than an empty one.
+    """
+    path = hookkit.state_path(project)
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return
+    text = re.sub(r"^Phase:.*$", "Phase: PLAN", text, flags=re.M)
+    text = re.sub(r"^Task:.*$", "Task: (none)", text, flags=re.M)
+    text = re.sub(r"^Approved:.*$", "Approved: no", text, flags=re.M)
+    text = re.sub(r"^Next:.*$", "Next: (nothing planned)", text, flags=re.M)
+    # **A field's value can run past one line, and the rest was left behind.** Measured in `organization`: the
+    # previous task's report began with `Next:` and continued for eleven lines, but only the first line was
+    # replaced — so `Next: (nothing planned)` sat directly above a paragraph beginning *"is already
+    # 2026-11-24-187 but the restart has not been run"*. That reads as an instruction for the next task, and
+    # nothing marks it as old. A stale sentence under a fresh header is worse than no sentence.
+    #
+    # **The header is a list of fields, so anything else in it is stranded prose.** `## Where we are` is read
+    # by `read_state()`, which only understands `Field: value`; free text in that section is never read and
+    # only misleads a person. Removing it here is the root cause, not a tidy-up: the reset's job is to leave a
+    # header the next task can be written into.
+    head = re.search(r"(?m)^## Where we are\s*$\n(.*?)(?=^## |\Z)", text, re.S)
+    if head:
+        # **Evidence lines are dropped here, not kept.** `Tested:` and `Log:` describe the release that just
+        # went out, and the body wipe below already carries them into `### Last release`. Keeping them here as
+        # well prints the same two lines twice — measured in this change's own test, and that is the kind of
+        # duplication this kit exists to prevent. They are history, not the next task's state.
+        kept_lines: list[str] = []
+        for line in head.group(1).splitlines():
+            stripped = line.strip()
+            if not stripped or re.match(r"^[A-Za-z][A-Za-z ]*:", stripped):
+                if re.match(r"^(Tested|Log):", stripped):
+                    continue
+                kept_lines.append(line)
+        text = text[:head.start(1)] + "\n".join(kept_lines).rstrip("\n") + "\n\n" + text[head.end(1):]
+    # Measured in a real project: `(.*?)(?=^## )` requires a following `## ` heading, and `WORKFLOW.md` ends
+    # with `## What I understood` — so the substitution matched nothing, every release left the previous
+    # task's answer in place, and the next session read "Asked: round the total" as its own task. The second
+    # failure the same test found: `Tested:` and `Log:` live *inside* that section, so wiping it destroys the
+    # only record of what was run — the release page records what a user saw, not what was tested.
+    #
+    # So: the answer is replaced, but the two evidence lines are carried forward into a short "last release"
+    # block above the placeholder. A released task's test and log line are history, not the next task's answer.
+    body = re.search(r"(^## What I understood.*?$\n)(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if body:
+        previous = body.group(2)
+        kept = [line.strip().lstrip("-*+ ").strip() for line in previous.splitlines()
+                if re.match(r"^\s*[-*+]?\s*(Tested|Log):", line)]
+        evidence = ""
+        if kept:
+            stamp = re.search(r"^Release:\s*(\S+)", text, re.M)
+            title = stamp.group(1) if stamp else "previous"
+            evidence = "\n### Last release (" + title + ")\n" + "\n".join("- " + k for k in kept) + "\n\n"
+        text = text[:body.start(2)] + evidence + hookkit.PLACEHOLDER + "\n\n" + text[body.end(2):]
+    try:
+        path.write_text(text)
+    except OSError:
+        pass
+
+
+def tested_result(project: Path) -> str:
+    """The recorded test line, or "" when the project has not opted in.
+
+    **A claim needs a result.** The line must read `<command or name> -> <result>`; measured, a release
+    went out with no browser test at all, and a bare word like "done" would have satisfied any looser
+    check. The result half is what the reader can argue with.
+
+    The line is found by `hookkit.state_fields`, which is the one place the bullet and the field name are
+    parsed. This function keeps only what is about the *content*: a present-but-empty `Tested:` is refused,
+    because opting out means having no line at all.
+    """
+    for claim in hookkit.state_fields(project, "tested"):
+        if not claim:
+            # The scanner never returns an empty value, so this can only be reached if that changes.
+            return "no result: (empty)"
+        # `->` is the separator between what was run and what it returned.
+        if "->" not in claim:
+            return f"no result: {claim}"
+        ran, _, result = claim.partition("->")
+        if not ran.strip() or not result.strip():
+            return f"no result: {claim}"
+        return claim
+    return ""
+
+
+def log_pattern(project: Path) -> str:
+    """The recorded log pattern, or "" when the project declared none.
+
+    `<pattern>` is what the line should contain — a FLOW verb and its subject. A bare word would match
+    anything in the journal, so the check refuses a pattern shorter than two words.
+    """
+    for pattern in hookkit.state_fields(project, "log"):
+        if len(pattern.split()) < 2:
+            return f"no pattern: {pattern}"
+        return pattern
+    return ""
+
+
+def verdict(project: Path) -> dict[str, str]:
+    """Allow or deny, with a sentence saying what is missing."""
+    where = project.name + "/" + hookkit.STATE_FILE
+    phase = hookkit.read_state(project)
+
+    current = phase.get("phase", "").upper()
+    # **The approval field is a word, and a comment after it must not change the verdict.** Measured:
+    # `Approved: yes  # agreed` gave `"yes  # agreed"`, so a deploy the reader had approved was refused. The
+    # first token is the value; anything after it is the reader's note.
+    words = phase.get("approved", "no").lower().split()
+    approved = words[0] if words else "no"
+    if current not in ("VERIFY", "RELEASE"):
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{where}: workflow phase is {current or 'unset'} — a deploy happens in VERIFY or "
+                "RELEASE. Update it once the work has been checked."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {where} says phase {current!r}. The order is PLAN → APPROVED → "
+                "IMPLEMENT → VERIFY → RELEASE; set Phase to VERIFY once the change is tested."
+            ),
+        }
+    if approved != "yes":
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{where}: this work is not marked approved. Set `Approved: yes` only after the plan "
+                "was agreed, or say what changed."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {where} says `Approved: no`. Rule 4 requires the user to confirm "
+                "the plan before code is written; do not set this yourself."
+            ),
+        }
+
+    # **Check that the interpretation was written down.** This cannot verify the agent understood the
+    # request — no script can — but it guarantees the reader was shown a plain-words restatement
+    # before anything shipped, which is the part that catches a misreading in time.
+    if not hookkit.understood(project):
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"`## What I understood` in {where} is still empty. Restate in plain words what was "
+                "asked and what changed, so the reader can catch a misreading before it ships."
+            ),
+            "agent_message": (
+                f"Deploy blocked: the 'What I understood' section of {where} is missing, empty, or "
+                "still the placeholder. Write two or three bullets: what you think was asked, what "
+                "you changed, what you assumed."
+            ),
+        }
+
+    # **A project with no `release:` line has no stamp, so nothing is compared with one** — the drawing's stamp,
+    # the Release page's day and the changelog heading are skipped; the checks after them need no stamp and still
+    # apply. Measured: `bot` has no `config.yaml`, and `newbot` and `diagram` have one with no `release:`, so every
+    # restart of the three was refused here for a line that only `organization` keeps.
+    stamp = read_config_release(project)
+
+    architecture = read_architecture_stamp(project)
+    # Only checked where the project keeps an architecture file: a project without one has nothing
+    # that can go stale, and demanding one would turn a documentation habit into a barrier.
+    if stamp and architecture and architecture != stamp:
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{project.name}/{hookkit.DOCS}/ARCHITECTURE.md is stamped {architecture} but the release is "
+                f"{stamp}. Update its \"Last verified against the code\" line."
+            ),
+            "agent_message": (
+                f"Deploy blocked: ARCHITECTURE.md's stamp is {architecture!r}, config.yaml's is "
+                f"{stamp!r}. They must match in the same change."
+            ),
+        }
+
+    if stamp and not release_page_has_entry(project, stamp):
+        day = stamp_date(stamp)
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"Nothing on {project.name}'s Release page for {day or stamp}. Add an entry before "
+                "deploying, or say why this release has nothing a user would notice."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {project.name}/templates/bugfix.html has no entry dated {day!r}."
+            ),
+        }
+
+    # **The ledger, when the project keeps one.** A Release page answers "what did a user get?"; this
+    # answers "what changed, and why?", which is the question the next agent asks and the one a release
+    # page cannot answer. The heading carries the whole stamp, so two releases in a day are two entries.
+    if stamp and not changelog_has_entry(project, stamp):
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{project.name}/{hookkit.DOCS}/CHANGELOG.md has no `## {stamp}` entry. Add one saying what changed and "
+                "how it was proven — the next reader needs the reason, not just the fact."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {project.name}/{hookkit.DOCS}/CHANGELOG.md has no `## {stamp}` heading. This project "
+                "keeps a changelog, so each release adds one entry. Say what was measured, what replaced "
+                "it, and the command that proved it — an entry that says only 'fixed it' is worth nothing "
+                "in a year. Newest first."
+            ),
+        }
+
+    # **The documents a project told us to check.** Last, because it is the slowest and the least
+    # specific: a deploy whose stamp and release page are already right is one where a stale doc map is
+    # the only thing left to blame. A project that declares no check passes here, which is what keeps
+    # the kit usable in a project with no doc tooling at all.
+    for command in docs_commands(project):
+        problem = run_doc_check(project, command)
+        if problem:
+            return {
+                "permission": "deny",
+                "user_message": (
+                    f"{where} declares a doc check and it failed — {problem}. Fix the document or the "
+                    "check before deploying."
+                ),
+                "agent_message": (
+                    f"Deploy blocked: {where} has `Docs: {command}`, and it failed — {problem}. "
+                    "Update the document it checks, or remove the line if the check is wrong."
+                ),
+            }
+
+    # **A document nobody touched while the code changed is a document that now lies.** This is the check
+    # the reader asked for, and it does not need a `Docs:` declaration or any tooling: it compares each
+    # design document with the hash recorded at the last deploy, and refuses when code has moved and the
+    # document has not. Measured in a simulation: `cart.py`'s total was rounded, `ARCHITECTURE.md` still
+    # said "adds prices as given", the restatement claimed it had been updated, and every gate allowed the
+    # deploy — the claim was never compared with the file.
+    stale = stale_documents(project)
+    if stale:
+        listed = ", ".join(f"`{name}`" for name in stale)
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{listed} has not changed since the last deploy, but the code has. Bring it in step, or "
+                "say why nothing in it is now wrong. A drawing that describes the old behaviour is worse "
+                "than none — the next reader trusts it."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {listed} is byte-identical to the last deploy while product code has "
+                "changed since then. Update the section this change made inaccurate (and the "
+                "`Last verified against the code` line), or, if nothing in it is now wrong, say so in "
+                f"`{hookkit.STATE_FILE}` under `## What I understood`."
+            ),
+        }
+
+    # **Was it tested?** A restart ships whatever is on disk. The order puts this after the paperwork
+    # because a stamp and a release page are cheap, and a test is the thing that costs time — so a
+    # release that has both but no test is exactly the case worth refusing.
+    # **A phase that claims the work is checked must show what was run.** `VERIFY` and `RELEASE` say the
+    # change has been tested, so a project standing in either one has to record the test. Measured:
+    # release 176 shipped with no browser test while the file said `Phase: VERIFY`; with only a `Tested:`
+    # check, that release was still allowed, because there was no line to fail.
+    tested = tested_result(project)
+    if tested.startswith("no result:"):
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{where} has a `Tested:` line with no result in it. Write what you ran and what it "
+                "returned, as `Tested: <command> -> <result>`."
+            ),
+            "agent_message": (
+                f"Deploy blocked: `Tested: {tested[len('no result: '):]}` names no result. Write the "
+                "command and its outcome, e.g. `Tested: browser_test.py -> PASS`. A claim the reader "
+                "cannot contradict is not evidence."
+            ),
+        }
+    if not tested:
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{where} says {current}, which claims the work has been checked, but records no test. "
+                "Add `Tested: <what you ran> -> <what it returned>`."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {where} is at {current} and has no `Tested:` line. That phase means "
+                "the change was verified, so name the check you ran and its outcome — a browser test, a "
+                "test file, a curl of the pages — as `Tested: <command> -> <result>`. Write the line only "
+                "after running it."
+            ),
+        }
+
+    # **Was the event instrumented?** This is a claim, not proof — see the module docstring. It is
+    # refused only when the line exists and says nothing usable, or when a phase that claims the work is
+    # checked has no line at all.
+    logged = log_pattern(project)
+    if logged.startswith("no pattern:"):
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{where} has a `Log:` line with no usable pattern. Write what the journal should show, "
+                "as `Log: <FLOW verb and subject>`."
+            ),
+            "agent_message": (
+                f"Deploy blocked: `Log: {logged[len('no pattern: '):]}` does not name what to look for. "
+                "Write something the journal would contain, e.g. `Log: FLOW signal people`. One word "
+                "would match anything and prove nothing."
+            ),
+        }
+    if not logged:
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{where} says {current} but records no `Log:` line. Name the event this release "
+                "instrumented, so the journal can explain it later."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {where} is at {current} and has no `Log:` line. A change that cannot "
+                "be read in the journal cannot be debugged from it. Add the FLOW line where the event "
+                "happens, then record what it will print as `Log: <pattern>`."
+            ),
+        }
+
+    # **Last, because it is the one a commit fixes:** every line above changes files, and each change would
+    # need committing again. A restart runs what is on disk, so what is on disk must be what SVN holds.
+    uncommitted = svn.release_problem(project)
+    if uncommitted:
+        return {
+            "permission": "deny",
+            "user_message": f"{project.name}: {uncommitted}.",
+            "agent_message": (
+                f"Deploy blocked: {uncommitted}. This project keeps its releases in SVN "
+                f"({svn.CONFIG}), so the restart waits until `svn status` is empty."
+            ),
+        }
+
+    return {"permission": "allow"}
+
+def restart_segments(command: str) -> list[str]:
+    """The commands in `command` that say restart, start or reload."""
+    return [part for part in COMMAND_SEPARATOR.split(command) if RESTART_VERB.search(part)]
+
+
+def named_project(segments: list[str]) -> Path | None:
+    """The first governed project named by a word in a restart segment, or None."""
+    for segment in segments:
+        for word in WORD.findall(segment):
+            project = hookkit.project_of_unit(word)
+            if hookkit.governed(project):
+                return project
+    return None
+
+
+def main() -> int:
+    payload = hookkit.read_payload()
+
+    # **Refuse a payload it cannot judge.** Measured: an empty payload returned `allow`, so one changed
+    # shape would switch the deploy gate off silently. Both shell events always carry the command.
+    refusal = hookkit.missing_payload(payload, "command")
+    if refusal is not None:
+        return refusal
+
+    segments = restart_segments(str(payload.get("command")))
+    if not segments:
+        return hookkit.allow()
+    project = named_project(segments)
+
+    if payload.get("hook_event_name") == "afterShellExecution":
+        # The command ran, so the reader allowed it. The checks run again so that nothing they refused
+        # can be written down as released.
+        if project is None:
+            return hookkit.allow()
+        result = verdict(project)
+        if result["permission"] != "allow":
+            hookkit.record("not recorded", f"{project.name}: {result['user_message']}")
+            return hookkit.allow()
+        stamp = read_config_release(project)
+        revision = svn.revision(project)
+        record_deploy(project, stamp, datetime.now().strftime("%Y-%m-%d %H:%M"), revision)
+        # The document hashes describe the project as it is *at this release*, which is what the next
+        # deploy compares against. Written here and nowhere else, so they cannot be set by hand.
+        record_documents(project)
+        reset_for_next_task(project)
+        committed = f" svn r{revision}" if revision else ""
+        hookkit.record("released", f"{project.name} {stamp or '(no stamp)'}{committed} recorded; the task in {hookkit.STATE_FILE} is reset")
+        return hookkit.allow()
+
+    if project is None:
+        folders = [hookkit.ROOT, *(child for child in hookkit.ROOT.iterdir() if child.is_dir())]
+        if not any(hookkit.governed(folder) for folder in folders):
+            return hookkit.allow()
+        # **A unit built at runtime names no project, so its paperwork could never be checked.**
+        # Measured allowed before: `$(echo systemctl) restart x` and `S=systemctl; $S restart x`.
+        if any("$" in segment or "`" in segment for segment in segments):
+            return hookkit.deny(
+                "A restart whose unit is built at runtime cannot be matched to a project, so its release "
+                "record cannot be checked. Name the unit directly.",
+                "Command refused: write the unit out, e.g. `systemctl restart <unit>`, so the release gate "
+                "can check that project's paperwork.",
+            )
+        return hookkit.ask(
+            "This restarts something no enrolled project owns, so there is no release record to check. "
+            "Allow it?",
+            "Restart put to the reader: it names no enrolled project.",
+        )
+
+    result = verdict(project)
+    if result["permission"] != "allow":
+        return hookkit.deny(
+            result["user_message"],
+            result["agent_message"] + " This gate reads words, not intent: a command that only mentions "
+            "restarting this project (a search, a note) is judged the same — use the Grep or Write tool.",
+        )
+    stamp = read_config_release(project)
+    release = f" as release {stamp}" if stamp else ""
+    committed = " Everything on disk is committed to SVN." if svn.configured(project) else ""
+    return hookkit.ask(
+        f"Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test and log "
+        f"line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",
+        "The release checks passed; the restart is now the reader's decision. It is recorded only if they "
+        "allow it and it runs.",
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

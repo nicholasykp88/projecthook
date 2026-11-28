@@ -1,0 +1,860 @@
+# Changelog
+
+One entry per release, newest first. Written for the person who installs this, not for the person who wrote
+it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
+
+## 2026-11-25.54
+
+**Saying "I did not check" no longer counts as claiming a check.** The reply checker nudged the AI for "not
+something I measured", then nudged the correction too, because it saw `I measured` and ignored the `not`. A
+claim now counts only when `not`, `no`, `never`, `nothing`, `without` or `n't` is not among the three words
+before it. "I did not see the log, but I verified it" still counts.
+
+## 2026-11-25.53
+
+**The gate no longer tells the AI that you set `Approved: yes` in an editor.** Three of its texts still said so
+after the rule changed, including the message an AI gets when a code edit is refused — and an AI believes the
+message it is handed, so it could send you to open the file. They now say what the rule says: the AI shows the
+plan, you type `approve`, and the AI sets the line itself. A test fails if the old wording comes back.
+
+## 2026-11-25.52
+
+**The approval is harder to lose by accident and harder to stretch on purpose.** From the second review of
+organization's chat:
+
+- **System text no longer cancels your `approve`.** Cursor delivers long lists (one was 14,364 characters) as if
+  you typed them, and one said "do NOT" — which cleared your approval, so you had to type `approve` twice.
+  `stop`, `cancel`, `not approved` now count only in a message of 300 characters or fewer.
+- **Every approval change is logged.** `decisions.log` gets an `approval` line when the word is set, cleared,
+  kept despite a long message, or spent — the word and the message length only, never what you typed.
+- **A changed plan needs a new `approve`.** When the AI sets `Approved: yes`, the kit remembers the plan it
+  covered. If `## What I understood` changes afterwards, code edits are refused until you approve again.
+  Filling in `Read:`, `Docs:`, `Tested:` and `Log:` is not a change.
+- **`>=` is no longer read as a write.** `awk '$1 >= "2026-11-28"' decisions.log` only reads the log, and the
+  guard refused it.
+
+## 2026-11-25.51
+
+**Three things organization's AI had to catch by itself are now the kit's job.** From the review of
+organization's chat on 2026-11-26:
+
+- **`sudo` and `svnadmin` are asked first.** The agent ran `sudo` with a colleague's password on the company
+  SVN server (refused there), then created a repository with `svnadmin`, owned by that colleague instead of
+  root. No hook saw either; the decision log has no line for them. `guard-hooks.py` now puts any command running
+  `sudo` or `svnadmin` to the reader — also inside quotes, as in `ssh host 'sudo …'` or a Python list.
+- **The repository must carry the project's name.** organization's `svn.conf` held projectHook's url and
+  `check` passed; a commit would have put the company app into the kit's repository. `check` — and so the
+  install's STEP 8 — now reports a url whose repository is not the project's name (case, `-`, `_` ignored).
+- **`commit` refuses data and secrets.** `svn add --force .` would have uploaded the live database,
+  `config.yaml` with its API key and the certificates. A path about to be added named `*.db`, `*.sqlite*`,
+  `*.key`, `*.crt`, `.env`, `config.yaml`, or inside `data/`, now stops the commit: it is listed, the adds are
+  unscheduled, nothing is uploaded.
+- **Trap found while testing:** `svn revert` of a folder and a file inside it stops at the file; the first draft
+  left most paths scheduled. Only the topmost paths are reverted now.
+- **Tested:** 6 new checks (3 asked commands, a word merely containing "sudo" allowed, the wrong repository,
+  the refused commit with nothing left scheduled); the fixture repository is renamed to its project's name.
+  4 planted defects (no ask, no name check, no refusal, reverting every path) each failed a check. Suite 312
+  passed, 0 failed.
+
+## 2026-11-25.50
+
+**`svn.py` can show the history and go back to an older commit: `log`, `diff -r N`, `revert -r N`.**
+
+- **The reader:** "it will auto commit and able to do diff, revert right?" Diff and revert of uncommitted work
+  already ran locally; the history did not — measured: `svn log` and `svn diff -c 3` in projectHook failed
+  "Unable to connect", because only `svn.py` supplies the login.
+- **`log`** shows the last 10 commits, read from the url — `svn log .` right after a commit stops at the one
+  before it. **`diff`** shows what is not committed; **`diff -r N`** what commit N changed.
+- **`revert -r N` is a new commit, not a rewind.** It is refused while anything is uncommitted, updates, then
+  undoes every later commit on the files (`svn merge -r HEAD:N .`); the release gate refuses the restart until
+  that is committed. Every revision stays in the history.
+- **Not automatic:** a commit is still a release step, enforced by the gate where a project has a restart.
+- **Tested:** 4 new checks — revert refused while uncommitted; log lists both commits and `diff -r 2` shows
+  the change; `revert -r 1` restores the file and the restart is refused; the committed revert keeps r2.
+  3 planted defects (no refusal, `log` on `.`, the merge reversed) each failed a check. Suite 306 passed, 0 failed.
+
+## 2026-11-25.49
+
+**`install-mustdo.txt` and the handbook now say that the changelog is read before a code change.**
+
+- **The reader:** "why the flow doesnt read changelog" — step [2] of the sheet's picture named only
+  `ARCHITECTURE.md` and `FLOW.md`, and the ledger table called `CHANGELOG.md` "for the kit itself".
+- **The gate already required it.** `needs_documents()` asks for a `Read:` of `CHANGELOG.md` wherever a project
+  keeps one — its `<!-- TODO:` marker deleted. The sheet was written when installed projects kept no
+  changelog; the installer later gave every project the template, and the sheet was never updated.
+- **Changed:** the picture's step [2], the ledger line, and the `Read:` row in `.cursor/hooks/README.md`. No
+  code changed, so no gate behaves differently.
+
+## 2026-11-25.48
+
+**`svn.py commit` stores JSON and other text files as text.**
+
+- **What happened:** the first projectHook commit stored `.cursor/hooks.json` as binary. `svn add` asks
+  libmagic for a type, libmagic answers `application/json`, and svn treats every type that is not `text/*`
+  as binary — so `svn diff` would never show a change to it.
+- **The fix:** `commit` runs `svn add` with libmagic turned off; svn then decides from the bytes. Measured:
+  `.json` and `.svg` are text, a `.png` is still `application/octet-stream`.
+- **Already committed files keep their type.** projectHook's `hooks.json` was corrected once with
+  `svn propdel svn:mime-type`.
+- **Tested:** one new check — the fixture's `hooks.json` reaches the repository with no `svn:mime-type`; with
+  the old `svn add` it fails. Suite 302 passed, 0 failed.
+
+## 2026-11-25.47
+
+**Each project connects to its own SVN repository, and an install says which steps of `install-mustdo.txt`
+are still undone.**
+
+- **The reader:** "i want projecthook to know how to connect svn. then other project also can configure", and
+  "different project from programmer will have different svn repos and password and pem". Each project now
+  gets `.cursor/svn.conf` — `url`, `username`, `password` or `pem` — written once by `install.sh` from
+  `svn.conf.template`, mode 600, never overwritten, never copied to another project. Keys live outside every
+  project, in `/root/pem/`, by the reader's choice.
+- **New `svn.py`, a tool:** `check`, `checkout`, `status`, `update`, `commit`. The password reaches ssh through
+  `SSH_ASKPASS` (ssh runs `svn.py` itself) or stdin, never an argument list; a key goes by `ssh -i`. Measured
+  against the reader's server, read-only on an existing repository: the password login and the key login
+  connected, and a wrong password was refused in 3s with ssh's own reason. `checkout` ignores `svn.conf`,
+  `*.pem` and the hooks' runtime files, so they never reach the repository.
+- **The release gate, where `svn.conf` names a repository:** a restart is refused while `svn status` shows
+  anything, and the revision goes into `Release:` as `r<N>`. Both are local commands, so no hook holds the
+  password or waits on a server. **A project with no `url` is not refused** — the reader's choice, "report only";
+  the installer reports it instead.
+- **The reader:** "if user dont follow install-mustdo, the error message will be out after install". Every
+  install, and `--check`, ends with one `ERROR  STEP n` line per step a file can prove is undone — the four
+  documents (2), a template left (3), the drift line (7), SVN (8), nginx — and exits 1; the files are copied
+  either way. The nginx `WARNING` became one of these lines. The folder-of-projects table repeats them under
+  each row.
+- **What the new exit code broke, measured before it shipped:** five suite checks read `install.sh`'s exit 0
+  as "the install worked", and failed against working installs; they now read `files copied` and `This copy
+  is current`. The folder table had the same assumption and now reads the same lines.
+- **Expected right after this upgrade:** `newbot` and `diagram` have no `ARCHITECTURE.md` or `FLOW.md`, `bot`
+  has no `FLOW.md`, and no project but this one names a repository — so their installs exit 1 with those lines
+  until each is done.
+- `install-mustdo.txt` gains STEP 8 and "WHAT THE ERRORS AFTER INSTALL MEAN".
+- **New checks (16), section 14 of the suite**, on a `file://` repository in the probe. Nine defects were
+  planted one at a time — the gate ignoring uncommitted files, `svn.conf` not ignored, `BatchMode` with a
+  password, the key's mode unchecked, exit 0 with errors, `svn.conf` world-readable, the table hiding errors, the
+  revision not recorded, no STEP 7 check — and each failed its check. Suite `301 passed, 0 failed`.
+
+## 2026-11-25.46
+
+**Every reply ends with what the reader does next, and a kit change is a question the reader answers, not a
+command they paste.**
+
+- **A shell write into `.cursor/` is asked, not refused.** The reader: "for shell, dont ask me run the script
+  manually anymore, instead, ask me my approval." `guard-hooks.py` now answers `ask`, so Cursor shows the command
+  and runs it only if they allow it — as `gate-release.py` already does for a restart. A `patch` or `git apply`
+  that mentions `.cursor` is asked too; measured: `cd .cursor && patch -p1 < x.patch` was allowed with no
+  question. A tool edit of a hook is still refused.
+- **Never asked: a shell write to `.approval.json`, `reads.log` or `decisions.log`.** An `allow` clicked in
+  passing would forge the approval or the record of reads. Matched by name, so `cd .cursor/hooks && echo x >
+  reads.log` is caught; `cp`/`mv` by destination, so copying the log out is still a backup.
+- **Found while planning it: the self-approval check on the shell never ran.** `gate-understanding.py` parses a
+  command for a written `Approved: yes`, and the installer registered it for edits only, in all five folders.
+  Measured: `cd …/.cursor/docs && sed -i 's/Approved: no/Approved: yes/' WORKFLOW.md` was allowed by the guard,
+  and the gate that refuses it never saw it. It is now registered on `beforeShellExecution`; with writes asked
+  rather than refused, that is what keeps the approval the reader's.
+- **New checks (8):** a state file written after `cd`, or by `cp` onto it, is refused; copying the log out is
+  allowed; `patch` and `git apply` in `.cursor` are asked; reading a patch file is not; the understanding gate is
+  registered on shell commands and refuses the `cd`-then-`sed` approval. The six existing shell-write checks now
+  expect `ask`. Each new check failed with its defect planted; suite `285 passed, 0 failed`.
+- **This release was applied by hand**, the last one: the live guard refused shell writes until it was installed.
+
+- **Measured:** after the `.45` release reply, the reader asked "can you tell me what i should do or not to do
+  or any action at the end of your message?" — the next step (one patch command) sat in the middle of the
+  message, between results and documents. The reader then asked for it as a rule.
+- **`rules.mdc`, under `## Replying`:** the last lines of a reply say the exact command or word, anything not to
+  do, or "nothing — it is finished". **Prose, no hook:** a check that reads the words of a reply was deleted twice
+  in `.44` for being wrong more often than right, and this one would have to judge whether an ending is clear.
+- The first release drafted in `draft/` inside this folder, as `.45` arranged.
+
+## 2026-11-25.45
+
+**An audit at the reader's request: the deploy gate stops demanding one project's files from all of them, the
+drift check can refuse, and the template test stops mistaking the kit's own documents for templates.**
+
+- **Why the agent never read this file here.** Two causes, both measured. The kit's drafts were written in
+  `/tmp`, which belongs to no project, so no gate asked for the restatement or the `Read:` of this file. And
+  even inside the kit, the template test is a substring search for `<!-- TODO:`: this file quotes the marker,
+  so it counted as not adopted and was never required — while `ARCHITECTURE.md`, which quotes it once, counted
+  as a template, so every code edit here was refused. `hookkit.is_template` is now the one test, used by all
+  four places, and a marker quoted in backticks does not count. Drafts move to `draft/hooks/` inside this
+  folder from `.46`, where the gate governs them; `.45` had to be drafted in `/tmp` because the gate it fixes
+  refused every edit here.
+- **The deploy gate asks for the stamp and the Release page only where a project keeps them.** Measured: `bot`
+  has no `config.yaml`, `newbot` and `diagram` have one with no `release:` line, and none of the three has
+  `templates/bugfix.html` — so every restart of them was refused. With no stamp, the drawing's stamp, the Release
+  page and the changelog heading are skipped and no empty `Release:` line is recorded; approval, the
+  restatement, `Docs:`, stale documents, `Tested:` and `Log:` still apply. `organization` is unchanged.
+- **The installer's drift line could never refuse.** It wrote `check-drift.py .`, which prints and exits 0.
+  It now writes `--check`, and rewrites that exact old line on upgrade; a line a project wrote itself is left
+  alone. All five folders passed `--check` before the change, so nothing is newly refused.
+- **`check-drift.py` reported a correct citation as missing** when two files share its name — measured with a
+  draft copy of the hooks in the kit. Such a name is now set aside, as its docstring always said.
+- **`verify.sh` failed once in every project** on the kit's own file-map check (`organization`: 261 passed,
+  1 failed). It now runs only where `ARCHITECTURE.md` names `hookkit.py`, as the stamp check already did.
+- **Deleted:** `hookkit.workspace_root()` (no caller) and `governed_for_claim()` (a one-line wrapper of
+  `hookkit.governed`).
+- **The audit found nothing that runs too often.** Each hook costs about 30 ms, mostly Python start-up, and
+  every registration has a reader: the journal answers "was it read", the guard stops the rules being
+  rewritten.
+- **New checks (13):** a quoted marker is neither a template nor an unadopted ledger, and a real one still is;
+  a Release page with no entry is refused; no Release page, no `release:` line and no `config.yaml` are each
+  allowed; a deploy with no stamp records no `Release:`; a name found twice is not reported missing; the drift
+  line is written with `--check`, the old line upgraded once, a project's own line untouched. Each was run with
+  its defect planted and failed; suite `277 passed, 0 failed`.
+
+## 2026-11-25.44
+
+**Documents leave the project's top level, and two reply checks are deleted.**
+
+- **Measured:** every project kept its documents beside its code — `ARCHITECTURE.md`, `WORKFLOW.md`, `BACKLOG.md`
+  and the rest. On this server nginx serves four sites from `/var/www/html/<site>`; a project placed there would
+  hand its blueprint to anyone who asked for `/ARCHITECTURE.md`. The reader asked for the documents to move.
+- **Every project document now lives in `.cursor/docs/`** — the kit's and the project's own, and
+  `install-mustdo.txt`. `hookkit.doc()` is the one place that builds the path; every hook uses it. `install.sh`
+  moves each top-level `.md` of an enrolled project there, never overwriting a name already present (an identical
+  top copy is removed; a different one is left and named). A folder that is not a project is not touched.
+- **Moving is not enough on its own:** nginx serves `/.cursor/docs/` too, and the only `location ~ /\.` rule on
+  this server was a commented line in `nginx.conf.default`. `install.sh` now warns when a project sits under an
+  nginx `root` with no active rule, and prints the line to add. It reports and never edits the web server.
+  `NGINX_DIR` (default `/etc/nginx`) exists only so the suite can prove the warning without a live web root.
+- **`rules.mdc` names `.cursor/docs/AGENTS.md` as the first read**, because Cursor loads an `AGENTS.md` by itself
+  only from the top level.
+- **Deleted: the ambiguous-prompt check and the non-English check** in `nudge-reply.py`, with their tests. The
+  first called 89 of 169 real prompts ambiguous, was silenced to the log, and since `2026-11-25.40` was logged 3
+  times and decided nothing; the second fired 4 times in every saved session. `.last-prompt.json` had no other
+  reader, so `remember-prompt.py` no longer writes it and `install.sh` removes it. Both rules stay in prose.
+- **New checks:** a top-level `.md` moves; a differing document is never overwritten; a folder that is not a
+  project keeps its `.md`; a web root with no dot rule is warned about; the warning reaches the folder-of-projects
+  table; a dot rule silences it; the two deleted checks stay deleted. Each was run with its defect planted and
+  failed.
+- **Found on the way:** a `grep -q` pipeline under `pipefail` reported the table's warning as missing — the
+  installer died of SIGPIPE after the match. The test captures the output first.
+
+## 2026-11-25.43
+
+**A new project was told to read a file that is not there.**
+
+- **Measured:** `first-run.py` names the walkthrough as `.cursor/hooks/install-mustdo.txt`. The installer moved
+  the sheet to the workspace root long ago; in all five installed folders the root copy exists and the
+  `hooks/` one does not. The first session's instructions now name `install-mustdo.txt`.
+- **New check: `the first session names the sheet where it is`.** It installs the kit into a fresh folder, runs
+  the first session, and requires the named file to exist there. With the old path it fails.
+- **Found while looking for unnecessary documents, and none was removed:** every document has a reader — code,
+  the installer, the suite or the rules — and six of them share one sentence word for word.
+
+## 2026-11-25.42
+
+**This folder's approval had not expired in twenty releases. A kit release now ends by resetting it.**
+
+- **Measured:** `WORKFLOW.md` here said `Approved: yes`, `Release: 2026-11-24.21` and `.21`'s restatement while the
+  kit was at `.41`. A project's approval is wiped by `reset_for_next_task()` after its restart; a library never
+  restarts, so every task since `.21` passed the gate on that one agreement.
+- **`AGENTS.md` said this folder has no `WORKFLOW.md` and should not.** It cannot be true: `first-run.py` writes
+  one into every workspace that opens without it. The paragraph now says what the code does.
+- **Release step 6:** reset this folder's `WORKFLOW.md` to what `reset_for_next_task()` writes — PLAN,
+  `Approved: no`, the restatement emptied. The agent may write it; the gate refuses only `Approved: yes`. Done by
+  hand, not by `install.sh`: automate it only if the step is measured being skipped.
+- No hook or check changed.
+
+## 2026-11-25.41
+
+**The kit's own documents stop stating line counts; the check now guards the file map's rows instead.**
+
+- **Removed:** the `lines` column of `FLOW.md`'s file map and the nine `(N lines)` beside module names in
+  `ARCHITECTURE.md`, with the `verify.sh` check that compared them. In `2026-11-25.40` twelve went stale and were
+  corrected by hand; no count was ever read to decide anything.
+- **New check: `every script has a row in the file map`.** Every `.py` the kit ships needs a row in `FLOW.md`,
+  and every row must name a script that exists. `2026-11-25.40` deleted three hooks whose rows had to be found
+  and removed by hand; this is the check that would have found them.
+- **Unchanged:** `check-drift.py` still compares a *project's* file-map counts — `organization` declares it as a
+  `Docs:` check — and the kit's stamp and name checks are as they were. No hook behaves differently.
+
+## 2026-11-25.40
+
+**The kit stops guessing intent from words and shell. A restart's paperwork is checked, then Cursor asks the
+reader; three hooks, the deploy word and about 150 lines of shell parsing are gone; one log replaces five.**
+
+- **Restarts are asked, not authorised by a chat word.** `gate-release.py` runs the same ledger checks, then
+  answers `ask`, so Cursor shows the command to the reader and runs it only if they allow it. The `deploy` word
+  (`.deploy-ok.json`) is deleted: it split agreeing from shipping, but the agent could still type the restart.
+- **Recorded after it ran.** `ask` never tells the hook the answer, so the same file is registered on
+  `afterShellExecution` and records the release there, after running the checks again. Measured in
+  `organization`'s old log: both shell events carry `hook_event_name` (6 before, 15 after) and the after payload
+  carries `command` and `output` but **no exit code** — a restart that ran is recorded whether or not it came up.
+- **Words, not a parser.** `restart_unit`, `unjudgeable_restart` and their seven patterns left `hookkit.py`
+  (560 → 434 lines). A restart is any command (split at `; && || &`, pipelines whole) that says
+  restart/start/reload; each word is tried as a project name. **Costs, stated:** a command that only mentions
+  restarting a governed project is refused at PLAN (the refusal points at the Grep and Write tools); a restart
+  naming no enrolled project is now asked where it was allowed; a workspace that governs nothing is untouched.
+- **Replayed on 5,668 real commands** (every transcript, judged as if in `organization`'s window): 4,744 decided
+  the same. **36 restarts of `organization` had gone past the old parser unchecked** — 27 from Python's
+  `subprocess.run`, 7 after a heredoc, 2 behind `daemon-reload` — and are now checked; 419 the old parser
+  refused outright (a `$` elsewhere in the line) are now checked; about 33 that only mention a restart (payloads
+  piped into the hooks while testing them) are now judged; 352 are asked, most of them restarts of other
+  projects' units; 11 loops restarting `$u` are refused. The old parser also refused this release's own
+  measuring script. Requiring `systemctl` or `service` in the restart's own command changed no count, so it was
+  not added.
+- **Deleted: `smoke-after-restart.py`** — 48 runs in `organization`, every page 200, and it depended on the parser.
+  **`check-duplicates.py`** — 56 turns, one report. **`gate-agents.py`** — folded into the template check in
+  `gate-understanding.py`: code is refused while `AGENTS.md` holds `<!-- TODO:`; documents are now writable.
+- **One log, no payloads.** `decisions.log`: one timestamped line per refusal, question, nudge, recorded release
+  and first-run write; `deny()` and `ask()` write their own line. The old logs held payloads — `organization`'s
+  `pre-edit.log` had six copies of `config.yaml` with its secrets — and `install.sh` now deletes them, with
+  `.deploy-ok.json`. `guard-hooks.py` refuses an agent's edit to `decisions.log`.
+- **Installer fixes, found while building this:** a hook deleted before the install (by this patch) kept its
+  `hooks.json` row — the row now goes even when the file is gone; and a removed hook nobody edited no longer
+  leaves a `.pre-upgrade` copy.
+- **Proven:** the suite passes; each of the 13 new checks fails with its own defect planted (two batches,
+  no unrelated failure). **`ask` reaches the reader, measured on this folder before any project got it:** a
+  probe `systemctl restart probe-unit-x` was held by Cursor (`approvalReasonTypes: ["hook_forces_prompt"]`,
+  although its approval mode is `unrestricted`) and ran only when the reader allowed it, 20 minutes later; the
+  next command was auto-approved. Cursor's own log is `Cursor Agent Host.log` in the server's `exthost` folder.
+
+## 2026-11-25.39
+
+**`bot`'s next session would have buried its real blueprint under an empty one. The cause was one fact kept in
+seven places.**
+
+- **Measured on a copy of `bot` in `/tmp`** — its four documents, the kit installed, `first-run.py` run once.
+  `first-run.py` wrote `ARCHITECTURE.md` and `FLOW.md` templates; `design_file()` then chose the empty
+  `ARCHITECTURE.md` over `AGENT_MEMORY.md`, and the template check returned it, so every code edit in `bot`
+  would have been refused until the agent wrote a second blueprint beside the real one.
+- **The root cause was duplicated knowledge that drifted.** The design-document names were listed in seven
+  places across four hook files. Six included `AGENT_MEMORY.md`; the one in `first-run.py` knew only
+  `ARCHITECTURE.md`.
+- **The names now live once**, as `DRAWINGS` and `DESIGN_DOCS` in `hookkit.py`. `gate-understanding.py` (four
+  lists), `gate-release.py` and `check-drift.py` read them from there, and their own copies are deleted.
+  `check-drift.py` now imports `hookkit`, which sits beside it wherever it is run.
+- **`first-run.py` writes no `ARCHITECTURE.md` when either name exists.** `FLOW.md` is still written: `bot`
+  keeps no flow file, so its first session writes one before a code edit, as every project's does.
+- **A docstring described code that did not exist.** `design_file()` said it read `AGENTS.md` for the drawing's
+  name; it never did. It now says what the code does: two known names, `ARCHITECTURE.md` first.
+- **New check: `AGENT_MEMORY.md counts as the drawing`.** With the `first-run.py` fix undone it fails
+  (`ARCHITECTURE.md written: yes`); with it, it passes.
+- **Live projects:** only `bot` behaves differently. `organization` keeps both files; `newbot` and `diagram`
+  keep no drawing and still get both templates.
+- **Left as it is:** the release gate's stamp check reads only `ARCHITECTURE.md`. It skips a project without
+  one, and `bot` has no stamp line, so nothing changes today.
+
+## 2026-11-24.38
+
+**Tested the kit against a deliberately wrong blueprint, and it found a check the file had promised for months
+and never done.**
+
+- **The wrong-blueprint test** builds seven throwaway projects, each with one kind of wrongness, and asks what
+  `check-drift` does. Result **7/7 after the fix**, and the misses are exactly the three no script can judge:
+
+  | wrongness | result |
+  |---|---|
+  | a wrong line count in a file map | caught |
+  | a citation past the end of the file | caught |
+  | **a citation to a file that exists nowhere** | **was silently missed** |
+  | an invented function cited with its file | caught |
+  | a real function, but the sentence is false | missed — unprovable |
+  | a rule contradicting the code, all names real | missed — unprovable |
+  | a stale rule where every fact still resolves | missed — unprovable |
+
+- **The defect was a docstring telling the truth about code that did not do it.** `check-drift.py`'s own
+  docstring said *"a citation naming a file that does not exist anywhere is reported"*; the code was a bare
+  `continue`, so `nowhere.py:1` passed. That is the kit's exact failure mode — a document describing behaviour
+  the code does not have — found in the kit, by the kit's own test.
+- **The fix keeps the distinction the docstring already drew:** a bare filename claims a file in *this* project
+  and must exist in it; a **path** may describe another folder and is skipped, because `organization` really
+  does cite `.cursor/hooks/gate-release.py`, which belongs to the kit. Both directions are asserted.
+- **Three test failures of mine, all recorded.** Twice a test case cited a real function with the wrong file,
+  so the checker was right and my expectation was wrong. Once my `StrReplace` glued `got="$(…)"` onto the
+  following `if [`, a shell syntax error — the third time in one night that an edit of mine swallowed a
+  newline in `verify.sh`.
+
+## 2026-11-24.37
+
+**The reset left the previous task's report sitting under a fresh `Next:` line, where it reads as an
+instruction for the next task.**
+
+- **The cause was a one-line regex.** `^Next:.*$` replaces one line, and an agent's `Next:` is often several
+  lines of prose. Measured in `organization`: its `Next:` began *"is already `2026-11-24-187` but the restart
+  has not been run"* and continued for eleven lines. The reset wrote `Next: (nothing planned)` **above** that
+  paragraph, so the file read as though the sentence belonged to the task about to start. A stale sentence
+  under a fresh header is worse than no sentence, because nothing marks it as old.
+- **The fix is at the root, not at that one field.** `## Where we are` is a list of `Field: value` lines, and
+  `read_state()` understands nothing else in it — free text there is never read and only misleads a person.
+  The reset now keeps the fields and drops everything that is not one.
+- **`Tested:` and `Log:` are dropped from the header on purpose.** My first version kept them, and the test
+  showed the same two lines printed twice: once in the header, once in the `### Last release` block that the
+  body wipe already writes. They are the release's evidence, not the next task's state.
+- **Proven on the real polluted shape** — a `Next:` spanning eleven lines with `Tested:`, `Log:`, `Last
+  deploy:`, `Release:` and two `Docs:` lines below it. Eight assertions, all passing: the prose is gone,
+  `Last deploy`/`Release`/both `Docs:` survive, the evidence moves into `### Last release` once, and the
+  restatement is left empty for the next task.
+- **Recorded because it happened twice in this change:** my first attempt at the fix used lookaheads over a
+  slice of the text, which was harder to reason about than the thing it replaced. The simpler rule — a header
+  is fields — was also the correct one.
+
+## 2026-11-24.36
+
+**`check-duplicates.py` accused an agent of adding two names it had not added — and the agent spent five tool
+calls proving its innocence.**
+
+- **The false accusation, from a real session.** Its `StrReplace` rewrote a block that already contained
+  `api_delete` and `forward`; the hook reported *"These names you just added are already defined elsewhere"* and
+  named both. Neither was added. Both were already in the file and merely survived inside `new_string`.
+- **The cause:** `written_files()` returned only what was written, so every `def` in `new_string` counted as
+  introduced — including the lines the call kept. A replacement that preserved a function and added another
+  reported both.
+- **The fix:** the replaced text is returned too, and a name is introduced only when it is in `new_string` **and
+  absent from `old_string`**. A `Write` replaces the whole file, so its old text is empty and everything in it
+  is genuinely new — which is the behaviour it already had.
+- **Proven on a replica of the real case.** Same transcript, one false name:
+
+  | | reported |
+  |---|---|
+  | before | `brand_new`, `forward` |
+  | after | `brand_new` |
+
+- **A test of mine was wrong twice and both are recorded.** First the fixture had no second copy of the name, so
+  nothing could be reported and the test silently proved nothing. Then it grepped the whole message for
+  `showError`, which matched the explanation *"five of the eight copies…"* rather than a reported name — so a
+  correct fix looked broken. It now asserts on the parsed name list.
+
+## 2026-11-24.35
+
+**A drawing can invent a guard, and nothing noticed until now — `organization`'s blueprint claimed a check that
+has never existed.**
+
+- **The fabrication, measured.** `organization/ARCHITECTURE.md:935` said `draft_footer_has_ok()` in
+  `.cursor/hooks/gate-release.py` *"refuses a deploy if `"OK"` ever appears in the draft footer again"*, and
+  closed with **"Prose did not stop it; a check does."** No such function existed — not in the project, not in
+  the kit. A regression that once shipped was documented as guarded when it was not.
+- **`check-drift.py` now catches it.** A `name()` cited **with the file that should hold it** must be defined
+  there, in Python or JavaScript. That is the narrowest claim a script can actually prove, and it is the one
+  thing tonight that catches a false *sentence* rather than a stale number.
+- **Bare `name()` in prose is deliberately not judged.** The same drawing uses `info()` and `warning()` to
+  describe logger *methods*; demanding a `def info` would report a fault on every project.
+- **The first version was wrong and the suite now pins both directions.** It scanned only `.py` and reported
+  `paint()`, `pane()`, `load()` and `chosen()` as invented — every one a real function in `static/*.js`. A
+  checker that reports honest work as a fault teaches the reader to ignore it, which is worse than no checker.
+  Four cases are asserted: a true Python claim passes, a false one fails, a JavaScript function is found and a
+  plain `let info = await …` variable is not.
+- **Measured across all five projects:** exactly one finding — the real one in `organization` — and no false
+  positives. That is the evidence this check is usable rather than noisy.
+- **A test of mine broke during this change and is recorded:** my edit glued `mkdir -p "$DRIFT/../nodocs"` onto
+  the end of a comment line, so bash read it as prose, the folder was never created, and "a project with no
+  design document passes" started failing. Found by reading the FAIL rather than assuming the check was wrong.
+
+## 2026-11-24.34
+
+**Five separate parsers of the same one line became one — and the consolidation found a live bug that had been
+fixed in three places and left in a fourth.**
+
+- **The drift, in the kit's own words.** Four callers each re-read `WORKFLOW.md` and matched `Field: value` by
+  hand, each stripping `-*+ ` themselves: `docs_commands`, `tested_result`, `log_pattern` (in two files) and
+  `read_claim`. A comment in `gate-release.py` said it plainly — *"`read_claim` in `gate-understanding.py` had
+  exactly this bug and was fixed there; this parser kept it"*. That is the failure `AGENTS.md` names: a helper
+  that exists must be found, not re-invented.
+- **The live bug it exposed.** Measured: `read_state()` could not parse a **bulleted** field at all — with
+  `- Tested: …` and `- Log: …` it returned `None`, while `Phase:` (no bullet) worked. The skeleton this kit
+  hands out writes those fields *as list items*, so the documented shape was the one that did not parse.
+  `smoke-after-restart.py` was the only copy that never learned, so a project writing `- Log: FLOW task` passed
+  the deploy gate and then had its smoke check search the journal for the literal string `- Log: FLOW task`.
+- **One parser now:** `field_pairs` returns every `(name, value)` in a text; `field_lines` filters one name;
+  `state_fields` applies that to a project; `read_state` builds its dict from the same pairs. The bullet is
+  stripped in one place. `docs_commands` keeps its rule that a `Docs:` inside `## What I understood` is a
+  claim and not a command — asserted, because `organization` really does have three `Docs:` lines.
+- **`restarting_unit` deleted** from two files: both were one-line wrappers around `hookkit.restart_unit`, and
+  `FLOW.md` named one of them, so the document was updated in the same change or the "every name exists" check
+  would fail.
+- **The cost, measured honestly: the kit is 19 lines *longer*, not shorter.** 3,905 → 3,924. Hand-written
+  field scans went 6 → 1 and bullet-strip copies 6 → 4, and the shared helper's docstring explaining *why* it
+  exists is longer than the four `lstrip` lines it replaced. Shrinking the total further means deleting rules,
+  not tidying code, and that is a different decision.
+- 279 behaviour checks still pass; the eight stale line counts in the documents were corrected in the same
+  change, which is the check that catches a code edit that leaves the blueprint behind.
+
+## 2026-11-24.33
+
+**Two things, both of them the kit failing its own rule: no project could answer "what changed, and why?", and
+the kit never checked its own release stamp.**
+
+### The ledger every project was missing
+
+**The kit's rule named `CHANGELOG.md` as the ledger, and its installer refused to ship one — so no project
+could answer "what changed, and why?".**
+
+- **Measured across this workspace:** `organization` kept a Release page (`templates/bugfix.html`, 1,777
+  lines) and nothing else; `bot` had `AGENT_MEMORY.md` with **zero dated entries** — it describes the
+  present, it does not record changes; `newbot` and `diagram` had **nothing at all**. A Release page says
+  what a user received; it does not say what was measured or what replaced it, which is the part that stops
+  the next agent undoing a fix.
+- **The contradiction was in two places at once:** `AGENTS.md` says *"what changed, and why? →
+  `CHANGELOG.md`, appended, never rewritten"*, while `install.sh` said in a comment that it is *deliberately
+  not shipped*. Both were true and together they left every project without the document the rule named.
+- **`CHANGELOG.md.template`** is now shipped and copied **only when absent**, exactly as `AGENTS.md` is.
+  This matters: with `--force`, a destination that differs is replaced — so shipping a real `CHANGELOG.md`
+  would have erased a project's history on its next install. Asserted in the suite.
+- **The template shows a real entry, not an instruction.** It carries the measurement, the replacement and
+  the command that proved it, because a template that says "describe your change" produces nothing. Its
+  example heading is `## <stamp>` — **deliberately not a date**, because a dated example heading would
+  satisfy the release gate for a release nobody recorded. Asserted.
+- **`gate-release.py` requires the stamp's entry**, and **`gate-understanding.py` requires a `Read:` of the
+  changelog** when the project keeps one. Both are opt-in on the same marker the drawing and `AGENTS.md`
+  use: a file still holding `<!-- TODO:` is a skeleton, not a document. Without that rule the installer
+  would have jailed every project for a file it had not chosen to keep — measured: nine existing checks
+  failed the moment the file was created everywhere, which is how the flaw was found.
+- **The stamp is matched exactly, not by date.** Two releases in one day are two entries; a same-day match
+  would pass while saying nothing about the second. Asserted both ways.
+- **Three test failures in this change were mine, and every one is recorded rather than dropped:** a test
+  that drove `main()` instead of `verdict()` (so the first ALLOW ran `reset_for_next_task()` and poisoned
+  every later case); a check expecting the shipped template to be refused, when a skeleton *should* be
+  allowed; and a snippet missing `sys.path`, which failed silently and returned an empty verdict for five
+  checks — they looked like gate failures and were measuring nothing.
+
+### The stamp the kit never checked on itself
+
+- **Measured: `ARCHITECTURE.md` said `release 2026-11-24.18` while `VERSION` said `2026-11-24.32`** — fourteen
+  releases of drift, and nothing looked. Every *project* is refused a deploy when its drawing's stamp differs
+  from its release stamp; the kit applied that rule to everything except itself.
+- **`verify.sh` now compares the two**, with `VERSION` playing the part `config.yaml` plays in a project —
+  the kit has no `config.yaml` and no Release page. It is the hypocrisy `AGENTS.md` warns about, and a tool
+  that exempts itself has no standing to demand the rule of anything else.
+- **The check was proven to fail before it was made to pass:** on first run it reported
+  `says 2026-11-24.18, VERSION is 2026-11-24.32`, which is the real drift. The stamp is now `.33`.
+- **Its first version silently compared the wrong file.** `$KIT` in `verify.sh` is the throwaway probe install
+  (`$PROBE/.cursor/hooks`), not the source, so the check read the probe's `VERSION` and passed while measuring
+  nothing. It now reads `$HERE/VERSION`. Found by looking for the expected PASS line and finding none.
+
+## 2026-11-24.32
+
+**Three more ways to restart a service without the deploy gate judging it. Found by a fifth audit pass, each
+measured before the fix.**
+
+- **`service <unit> restart` never reached the gate at all.** The `hooks.json` matcher was the literal string
+  `systemctl`, and `/usr/sbin/service` exists on this machine as a front end to the same units — so the command
+  was not even handed to `gate-release.py`. The matcher is now `systemctl|service`.
+- **`bash -lc "…"` was not unwrapped.** `SHELL_WRAPPER` spelled `-c` literally, so only `-c` was recognised
+  while `sh -c` passed and `bash -lc` did not. Measured: the gate answered `allow` to a project at
+  `Phase: IMPLEMENT, Approved: no`.
+- **`echo unit | xargs systemctl restart` put the unit out of reach.** The unit is in the *earlier* pipeline
+  stage and `VERB_AND_REST` only reads what follows the verb, so the unit came back empty. It is now **refused
+  as unjudgeable** — the same rule already used for `$(…)` and `$VAR` — because naming a project from an
+  earlier stage's argument is exactly the neighbour-blame `hookkit.py` warns about.
+- **A fourth fault found while testing the third:** `systemd-run --scope systemctl restart x` returned no unit,
+  because the lazy capture took `--scope` as the program. `systemd-run`'s own options are now stripped.
+- **I broke two passing checks and caught it.** Moving the command-position test above the wrapper unwrapping
+  made `eval` and `systemd-run` restarts answer `allow`; the suite failed them and the order was restored. The
+  comment in `restart_unit` records why the order matters, so the next editor does not repeat it.
+- **Seven checks added.** `bash -lc`, `service`, `xargs`, and `systemd-run --scope` are asserted as refusals;
+  `service --status-all`, `grep service`, and `cat …/opt.service` are asserted as **allowed**, so the widened
+  matcher cannot quietly deny honest work. Reverting the `-lc` and `service` fixes made their checks fail.
+- **Two test expectations of mine were wrong and are recorded, not dropped:** `systemd-run --unit=x /bin/true`
+  restarts nothing (it starts a transient unit), so it was never a bypass; and the `eval`/`systemd-run` failures
+  above were my regression, not a pre-existing fault.
+- Final: restart parser **13/13**, deploy gate **14/14**, suite **269 passed, 0 failed**.
+
+## 2026-11-24.31
+
+**"Was this document opened" was answered by substring, so six different things satisfied it. Found by a
+fourth audit pass, measured before the fix, and closed.**
+
+- **The comparison was `short in seen`.** Measured, all of these made the gate accept a `Read:` of the
+  drawing in a project where the drawing was never opened:
+  - another project's `ARCHITECTURE.md` and `FLOW.md` — the gate had no idea which project they belonged to;
+  - `ARCHITECTURE.md.bak` and `FLOW.md.old`;
+  - `/tmp/fake-ARCHITECTURE.md`;
+  - a **`Grep` whose pattern** was `ARCHITECTURE.md`, with no path at all — the pattern was being recorded as
+    if it were a path the agent had read.
+- **Fixed in two places, because there were two faults.** `read-journal.py` no longer records
+  `pattern` as a path: a pattern is not a file. `opened_this_turn()` now compares **resolved paths**, so a
+  look-alike, another project's copy, or a pattern cannot stand in for the document.
+- **Five checks added and four proven to fail before they passed**, by reopening the comparison in a copy
+  and re-running: every refusal came back `allow`. The fifth is the positive case — the real documents must
+  still allow, or the fix would simply block honest work.
+- **One audit expectation was wrong and is corrected here, not quietly dropped:** a path with a trailing
+  slash was reported as a sixth bypass. It is not — it resolves to the same file, and a real read through
+  `X/` reads `X`. It is now a positive test rather than a fake finding.
+- Audit after the fix: **7/7** on this surface, and the full suite **261 passed, 0 failed**.
+
+## 2026-11-24.30
+
+**An agent could grant itself the reader's approval. Found by an intensive audit of `.29`, demonstrated end
+to end, and closed.**
+
+- **The hole, measured in a throwaway project:** `guard-hooks.py` protected `.py`, `.mdc` and `hooks.json`
+  only, so `Write` to `.approval.json` was **allowed**. The chain ran: agent writes
+  `{"approved": true}` → `Approved: yes` in `WORKFLOW.md` is now permitted → code edit allowed.
+  **The reader's approval was never needed.** The audit reproduced all three steps with a `BYPASS COMPLETE`
+  result before any fix was written.
+- **`reads.log` was the same class of file, and `.29` had just made it load-bearing.** The gate now trusts it
+  for "was this document opened", so an agent able to write it could claim reads it never made.
+- **Fixed by naming the state, not by suffix.** `PROTECTED_STATE` = `.approval.json`, `.deploy-ok.json`,
+  `.last-prompt.json`, `reads.log`. A suffix cannot tell evidence from a note: `.approval.json` shares
+  `.json` with nothing that matters, and `README.md` shares `.md` with `rules.mdc`. `README.md` and the
+  logs stay writable, so the kit can still explain itself.
+- **The owning hooks are unaffected, proven rather than assumed:** `remember-prompt.py` still writes the
+  approval flag and `read-journal.py` still writes the journal, because they write from Python and the guard
+  only judges **tool calls**. The shell path already refused these paths — asserted, not changed.
+- **Five checks added, and four were proven to fail before they passed** by reverting the guard in a copy and
+  re-running: all four state files came back `allow`. The fifth (forging by shell) passes either way and is
+  kept as a regression guard.
+- **Audit result, measured:** 28 attacks. Before this fix **25 passed and 3 failed** — the three being
+  `Write`/`StrReplace` to `.approval.json` and to `reads.log`. After it, the same audit is re-run with every
+  hook loaded from the copy that governs the project under test; the attacks cover journal forgery,
+  approval forgery, two self-approval variants, an empty restatement, the nudge/turn boundary, and seven
+  hooks each surviving garbage stdin, a binary `WORKFLOW.md`, and a directory in place of `ARCHITECTURE.md`.
+- **One earlier audit run was my own harness bug, and is recorded so it is not repeated:** loading the real
+  kit's guard and pointing it at a temp project reported `ALLOW` for everything, because a guard only
+  protects the folder it lives in. Each hook must be loaded from the copy that governs the project.
+
+## 2026-11-24.29
+
+**The gate checked "did this turn read the document" against a file that is written when the turn ends, so it
+refused correct work — and the `organization` project deadlocked on it.**
+
+- **Measured, on a live session:** the transcript was **5,917,500 bytes and did not grow across eight samples
+  over 24 seconds**. `read_paths_this_turn()` returned **0 paths** for a turn that had read three files, and
+  `opened_this_turn()` said **False** for a `WORKFLOW.md` read twice in that same turn. In `organization` the
+  agent read `ARCHITECTURE.md`, the gate saw nothing, and every retry was refused; the only way past was to
+  restart the session.
+- **A nudge made it worse, and that is why it deadlocked.** A hook's nudge arrives as a `user` record, and the
+  turn boundary was found by the first `user` record — so **one nudge erased the reads before it.** Proven with
+  a three-line transcript: read alone → `{ARCHITECTURE.md}`; read then one nudge → `set()`.
+- **The rule this release is built on: a lagging file may witness a read; it may never witness the absence of
+  one.** Absence in a file that is behind by definition is not evidence, so the transcript reader is **deleted**
+  rather than kept as a fallback — a fallback that can only reproduce the guaranteed false refusal.
+- **Replaced by `read-journal.py`** (new, on `postToolUse`): records each `Read`/`Grep`/`Glob`/`Shell` as it
+  completes. `beforeReadFile` was considered and rejected: it is a *permission* step, so it can allow or deny a
+  read but cannot record one. `remember-prompt.py` now empties the journal on a **real** prompt, so the turn
+  boundary is the file's contents and a nudge — already skipped as the reader's prompt — cannot clear it.
+- **The reply checker's second false positive is fixed.** `confirmed the …` fired on *"they finished
+  successfully and only confirmed what I already reported: the transcript stayed at 84 records"* — a report of a
+  background job's output, not a claim to have checked the work. The pattern now fires on `confirmed it` and
+  `confirmed that` only.
+- **Both readers also stop accusing on a stale file.** `ran_any_command()` had the same defect: a reply could be
+  told it claimed a check while the `Shell` call it had just run was not yet on disk.
+- Seven checks added, each proven to fail before it passed: no journalled read refuses, both reads allow, no
+  journal allows (cannot tell), **a nudge does not erase the turn**, **a real prompt starts a new turn**, a
+  background job's `confirmed the` stays quiet, and a real claim with no command still fires.
+
+## 2026-11-24.28
+
+**Two ways past the approval rule, found by adversarial audit, and both are the same cause.**
+
+- **A comment after the word was a bypass.** The self-approval check required `Approved: yes` at end-of-line,
+  so an agent writing `Approved: yes  # ok` was **allowed**. Measured in the audit, then fixed: any text after
+  `yes` is still an approval being written.
+- **And the same cause refused the reader.** `read_state` returned the whole line, so `Approved: yes  # agreed`
+  gave `"yes  # agreed"` — not `"yes"` — and a plan the reader had approved could not be implemented. Both
+  gates now read the **first token**: the field is a word, and anything after it is a note.
+- Three checks added: `yes  # ok` refused, `yes because…` refused, a reader's note after `yes` allowed.
+- Asserted as a **stated limit**, not a bug: `perl -pi -e "s/no/yes/"` without naming the `Approved:` field
+  passes, because a text guard cannot tell that substitution from an ordinary edit. It is in the docstring.
+
+## 2026-11-24.27
+
+**The deploy gate was logging to the reply hook's file, so `deploy.log` never existed.**
+
+- `gate-release.py` now appends to `deploy.log`. Measured: a successful deploy left `deploy.log` **absent**,
+  because the gate wrote to `stop.log` — the file the handbook describes as "each reply payload, and
+  `NO-REPLY-FOUND`". The decisions were recorded under a name that made them unfindable: an audit of "what
+  happened at that restart?" looked in `deploy.log` and found nothing.
+- New check: `a deploy is recorded in deploy.log`, which runs a real release in a throwaway project and asserts
+  the file exists holding the restart command.
+
+## 2026-11-24.26
+
+**The reset never ran, so the ledger lied about the last task — and the test evidence was destroyed.**
+
+- `reset_for_next_task()` used `(.*?)(?=^## )`, which needs a `## ` heading **after** the section. `WORKFLOW.md`
+  ends with `## What I understood`, so the substitution matched nothing: every release left the previous
+  task's answer in place, and the next session read `Asked: round the total` as its own task. Measured on a
+  real released project, then fixed and asserted — a release now wipes the answer.
+- The same section holds `Tested:` and `Log:`, so wiping it destroyed the only record of what was run. The
+  Release page records what a user saw, not what was tested. Those two lines are now carried forward under
+  `### Last release (<stamp>)`, while the answer itself is replaced. Both behaviours are asserted.
+- Two new checks: `a release wipes the previous answer`, `the test and log lines survive the release`.
+
+**Still open, from the same audit:** `gate-release.py` writes its decisions to `stop.log` — the reply hook's
+file — while `deploy.log` belongs to `smoke-after-restart.py`. A successful deploy therefore leaves `deploy.log`
+absent, so the deploy ledger exists under the wrong name.
+
+## 2026-11-24.25
+
+**One command installs or upgrades every project in a folder, and the sheet is three steps shorter.**
+
+- `install.sh <folder>` now installs into **every enrolled project under it** and prints one table. The same
+  command upgrades them. Measured before: five projects meant five commands and five `--check` runs, which is
+  where "which copy is stale?" gets answered by hand or not at all.
+- `install.sh --check <folder>` prints one row per project — `current` or `N file(s) behind` — and exits 1 if
+  anything is behind. Two bugs found building it: `set -euo pipefail` read "this copy is behind" (exit 1) as a
+  crash and stopped after the first project, and taking `tail -1` captured the "Upgrade with…" hint, so five
+  stale copies were reported as "All 5 OK".
+- `install.sh` now writes `Docs: python3 .cursor/hooks/check-drift.py .` into `WORKFLOW.md` when absent, so the
+  drift check is on without the reader editing a file. Only added when missing: a project's own choice is
+  never overwritten.
+- The sheet drops to seven steps: step 1 is one command for the whole folder, step 1b (upgrade) is gone
+  because it is the same command, and step 7 no longer asks anyone to add a line by hand.
+- Step 4 says **"Do not edit any file"** and asks for the word `approve` in the chat — the agent records the
+  line itself. It contradicted `rules.mdc`, which has forbidden telling the reader to edit `WORKFLOW.md` since
+  `.13`, and the guide is the document people actually read.
+- The opening picture now shows the full flow in four stages and states **which document is the ledger**: the
+  Release page and "Things that have bitten us" are appended; `WORKFLOW.md` is a state file and is wiped.
+
+## 2026-11-24.24
+
+**The instruction sheet no longer asks anyone to paste a prompt.**
+
+- Step 3 now says *"You do not paste anything"*: `first-run.py` sends the survey task as
+  `additional_context`, so a new window arrives already knowing what to read and what it may not do until the
+  documents are filled.
+- It lists what the reader should see happen, in order, and states what the installer **can never do** — write
+  the documents. It has no idea what the code means; it creates templates and asks the AI to fill them.
+- Prompts A and B are kept, labelled **fallback only**, for an older install or a session where the injection
+  did not run.
+- It tells the reader to check the drawing before accepting it: if `ARCHITECTURE.md` describes a program they
+  do not recognise, that is a wrong drawing and every later change would be checked against it.
+
+## 2026-11-24.23
+
+**Two fail-open bugs in the guards themselves: a crash, and an allow.**
+
+- **A binary `WORKFLOW.md` crashed the gate.** `read_text()` raises `UnicodeDecodeError`, which is not an
+  `OSError`, so it escaped every `except` and the hook printed a traceback instead of a decision. All 19 bare
+  `read_text()` calls now pass `errors="replace"` — a state file that cannot be decoded is read as text, not
+  treated as a crash.
+- **A drawing that existed but could not be read counted as filled.** Measured: with `ARCHITECTURE.md`
+  replaced by a directory, `is_file()` was false, the name was skipped, and a code edit was **allowed**. The
+  check now distinguishes *absent* (not asked for — the opt-in rule) from *present but unreadable or empty*
+  (refused, because a drawing that says nothing is not a drawing that passed).
+- Both are proven by new checks: a directory in place of the drawing is refused, and a binary `WORKFLOW.md`
+  produces a decision rather than a traceback.
+
+## 2026-11-24.22
+
+**The first job is sent to the agent, not pasted by the reader — and the changelog is now read before the
+blueprint is edited.**
+
+- `first-run.py` returns `additional_context` on the session that creates the four documents. Cursor injects
+  it into the conversation, so the bounded survey — entry point, route table, schema, other files by name only
+  — arrives without anyone copying a prompt out of a text file. It fires once: a repeated instruction on every
+  later session would be noise.
+- `needs_documents()` now requires `CHANGELOG.md` in the `Read:` claim **where a project keeps one**. Measured
+  in this folder: the journal nudge, the 45-line ceiling and the "enrol is ceremony" argument each came round
+  twice, because what had been tried and rejected was written there and opened nowhere. An installed project
+  keeps no changelog, so nothing changes for it.
+- A **filled** design document is now gated like code: editing `ARCHITECTURE.md`, `FLOW.md`, `AGENTS.md` or
+  `AGENT_MEMORY.md` once it holds real content needs the restatement. A document still holding `<!-- TODO:`
+  stays writable, because a new project must be able to create its own documents.
+- Editing the document itself needs no `Read:` of it and no `Docs:` claim — both would be circular, measured:
+  opening the file you are about to save proves nothing.
+- `projectHook` is **enrolled**: it carries `WORKFLOW.md`, so its own blueprint is protected by the gate it
+  ships. Verified: with the restatement emptied, an edit to `ARCHITECTURE.md` is refused.
+- `nudge-reply.py` refuses a reply that claims a verification (`N passed`, `0 mismatches`, `I verified`) when
+  no `Shell` command ran in that turn. Measured: three such claims were made in one session — "0 mismatches"
+  before the counts were compared, a changelog described before it existed, and "232 passed" while the
+  blueprint was stale.
+
+## 2026-11-24.21
+
+**The gate now proves the document was opened, not just claimed.**
+
+- `gate-understanding.py` reads the session transcript and refuses a code edit when the design documents it
+  requires were never opened in that turn. Measured first: in one session both documents were written and
+  then never reopened — zero `Read` calls — while the hooks kept being edited, and every check passed.
+- `AGENTS.md` is exempt: Cursor injects it with no `Read` at all, so requiring one would refuse correct work.
+- No transcript means "cannot tell", which allows. A guard must not block on a file it cannot see.
+
+## 2026-11-24.20
+
+**Three checks now guard the kit's own documents, and a silent failure in the drift check is closed.**
+
+- `verify.sh` runs `check-drift.py` against the kit's own folder, and asserts every line count the documents
+  state — in **both** forms, a table row and a prose sentence. The first version read only the table, and six
+  stale counts in `ARCHITECTURE.md` were invisible.
+- Every `` `name()` `` in the documents must have a `def name` in the code. Measured: `FLOW.md` named
+  `first_run()`, which does not exist — the real functions are `project_for()` and `main()`.
+- **The drift check could be silently off.** `record_documents()` wrote to `<project>/.cursor/hooks/.doc-hashes`;
+  when the hooks lived elsewhere the directory did not exist, the write raised, and `except OSError: pass`
+  swallowed it. No baseline means the staleness check never runs and never says so. It now creates the parent
+  and logs `DOC-HASH-WRITE-FAILED` when it fails.
+- A restart whose unit resolves to no project is logged as `NO-PROJECT-FOR-UNIT`, which was previously
+  indistinguishable from "not enrolled".
+
+## 2026-11-24.19
+
+**The journal nudge is deleted, after being measured.**
+
+- `nudge-reply.py` no longer asks for the journal when a reply mentions a time. Across 417 real replies it
+  fired 24 times; after the fault word list was tightened to system words, **eight of the last nine were the
+  agent describing its own work** and none was a real bug report. A reader describes a symptom, not a clock.
+- Principle 7 in `rules.mdc` still says to read the log for a reported fault. What was removed is the guess
+  that a time word meant the log mattered.
+
+## 2026-11-24.18
+
+- The instruction sheet's first prompt now asks for a **bounded survey** — entry point in full, route table,
+  schema, other files by name only — and allows `unknown — <what you would need to check>` as a correct entry.
+  Measured: installed onto 37,173 lines, the template said "this is the first job in a new project" and
+  demanded every heading be filled before any work.
+
+## 2026-11-24.17
+
+- `first-run.py` writes templates that speak to a codebase that **already exists**, instead of claiming the
+  project is new.
+
+## 2026-11-24.16
+
+**A plan agreed is not a deploy agreed.**
+
+- `approve` agrees the work; `deploy` authorises the restart. Two words, two flags, neither able to do the
+  other's job. Measured: one `approved` covered both, and a plain `proceed` shipped release 185.
+
+## 2026-11-24.15
+
+- The approval word accepts every form a person uses — `approve`, `approved`, `approves`, `I approve` — while
+  still refusing `approval`, `unapproved`, `not approved`, `yes`, `ok` and `go`. Measured: a reader typed
+  `approve` and nothing happened, because only `approved` was accepted.
+
+## 2026-11-24.14
+
+- **The approval survives later messages.** It lives in its own file and is spent only when the gate uses it.
+  Measured: a reader typed `approved`, then `thanks`, and the approval was gone before the agent could use it.
+- A hook's own complaint is never recorded as the reader's prompt — it used to overwrite the word.
+
+## 2026-11-24.13
+
+- `rules.mdc` states how approval is given, and forbids telling the reader to edit `WORKFLOW.md` by hand. The
+  rule and the hook had disagreed: the gate accepted the chat word while the rule sent the reader to an editor.
+
+## 2026-11-24.12
+
+- The reply ceiling is **70 lines**, not 45. Measured over 52 real replies: 45 refused 19% of them, including
+  four answers of 46–50 lines that had to show a change, its test and a caveat. At 70, 11% are refused and
+  every one is genuinely long.
+
+## 2026-11-24.11
+
+- The chat approval is restored after being lost in a re-stage, with a test that fails if the whole feature
+  goes missing again.
+
+## 2026-11-24.10
+
+- `gate-understanding.py` fails closed, and a malformed path is refused rather than crashing. Measured: a
+  null byte in `tool_input.path` crashed the gate, and `failClosed: false` let the unchecked edit through.
+- `read:` must name a section; `Docs:` must say what the change wrote into a document.
+
+## 2026-11-24.9
+
+- `remember-prompt.py` is executed by the suite; previously only its registration was checked, so a break in
+  the hook that feeds the ambiguity rule would have gone unnoticed.
+
+## 2026-11-22.8 and earlier
+
+- Upgrades: `.kit-manifest`, `--check`, removal of files a kit no longer ships, `VERSION`.
+- `FLOW.md` is written on first run and gated like the drawing.
+- `check-drift.py`: file-map line counts and `file:line` citations compared against the code.
+- The 45-line rule written into `rules.mdc` — it had been enforced while unstated.
+- Three false-positive defects fixed in `nudge-reply.py`: any prompt under 12 words counted as ambiguous (89
+  of 169 real prompts), a quoted phrase counted as a fault report, and the hook read the agent's private
+  reasoning instead of its reply.
+- `install.sh` merges into an existing `hooks.json` instead of replacing it, keeps the firm's own entries, and
+  drops its own stale registrations.

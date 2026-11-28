@@ -1,0 +1,47 @@
+# AGENTS.md — project facts
+
+<!--
+Read by every AI tool that opens this repo. Fill each heading from evidence in the code.
+
+DELETE any heading you cannot answer from evidence rather than leaving a guess: a wrong heading is
+loaded as fact on every turn and is worse than no heading at all. Two of these are judgement, not
+discovery — "where the truth lives" and "rules that keep repeating". Draft them, then have a person
+correct them.
+
+When this file no longer contains a `TODO` marker, the gate on edits in this project lets go.
+-->
+
+## Read the design before changing anything
+
+<!-- TODO: which document is the source of truth, and what must be updated in the same change.
+
+     **State the order here, because a project with two orders has none.** This file is read first —
+     before planning, before any task. Then `WORKFLOW.md`, for what is being worked on now and whether it
+     was approved. Then the design documents this heading names. A README table that numbers the files
+     differently from this sentence is how an agent learns to skip one. -->
+
+## Every change ships as a release
+
+<!-- TODO: the release ritual — what gets written down, where, and how a deploy is proven.
+
+     **Name the doc check here if you adopt one.** `Docs: python3 .cursor/hooks/check-drift.py --check .` in
+     `WORKFLOW.md` makes the release gate refuse a design document whose file-map line counts or
+     `file.py:123` citations no longer match the code. It proves nothing about whether a sentence is
+     still true — only that the numbers and line numbers moved, which is the part a script can settle. -->
+
+## Testing
+
+<!-- TODO: how to run this without touching real data — the instance, the port, the exact command.
+     If there is no safe way to test, say so. That is the most important line in this file. -->
+
+## Layout
+
+<!-- TODO: one line per file or folder that owns something. Only the ones a change will touch.
+
+     **This heading is what stops design drift.** An agent that has read it knows where a helper
+     belongs before writing a second one. Name the file that owns each job, not the folder: "the
+     presence rule lives in routers/chat.py `_presence`" prevents a copy; "routers/" does not. -->
+
+## Rules that keep repeating
+
+<!-- TODO: things that have already gone wrong twice here, each stated as a rule. -->

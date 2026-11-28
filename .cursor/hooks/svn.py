@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Connect one project to its own SVN repository, as `<project>/.cursor/svn.conf` describes it.
+
+    python3 .cursor/hooks/svn.py check    [project]   # is svn.conf complete, and does the server answer?
+    python3 .cursor/hooks/svn.py checkout [project]   # make the project folder a working copy
+    python3 .cursor/hooks/svn.py status   [project]   # what is not committed yet
+    python3 .cursor/hooks/svn.py update   [project]   # bring the working copy up to the repository
+    python3 .cursor/hooks/svn.py commit   [project] -m "<release>"   # add what is new, commit everything
+    python3 .cursor/hooks/svn.py log      [project]   # the last 10 commits
+    python3 .cursor/hooks/svn.py diff     [project] [-r N]   # what is not committed; with -r, what commit N changed
+    python3 .cursor/hooks/svn.py revert   [project] -r N     # put the files back as they were in commit N
+
+`project` defaults to the folder this copy of the kit governs.
+
+**Each project carries its own file.** The reader: "different project from programmer will have different svn
+repos and password and pem". One shared login would commit every project as one person to one server, so the
+URL, the username and the secret live beside each project's hooks, and `install.sh` never copies one project's
+file into another.
+
+**A tool, not a hook.** `gate-release.py` uses only `release_problem()` and `revision()`, which run `svn status`
+and `svnversion` — local commands that need no password and no network. A hook therefore never holds a secret
+and never waits on a server.
+
+**The password never reaches a command line or a log.** `ps` shows every argument of every process. For
+`svn+ssh://` the password is handed to ssh through `SSH_ASKPASS`: ssh runs this same file, which prints the
+password from its environment. For `svn://` and `https://` it goes in on stdin (`--password-from-stdin`). A
+`pem` key is passed with `ssh -i`, and the key file itself stays wherever the config points — `/root/pem/` on the
+server this was written on, outside every project, so it cannot be committed or served by a web root.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import hookkit
+
+HERE = Path(__file__).resolve()
+CONFIG = ".cursor/svn.conf"
+COMMANDS = ("check", "checkout", "status", "update", "commit", "log", "diff", "revert")
+LOG_LIMIT = 10
+SCHEMES = ("svn+ssh://", "svn://", "http://", "https://", "file://")
+
+# **What svn must never commit:** the secrets, and the kit's runtime state, which changes on every turn — a
+# release gate that refuses uncommitted files would otherwise refuse every restart for its own log. Set as
+# `svn:global-ignores` on the working copy's root, which svn applies to every folder below it.
+KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.json", ".doc-hashes",
+               "__pycache__", ".ruff_cache", "*.pre-upgrade")
+
+# A local command answers at once; the release gate itself is killed by Cursor after 10 seconds, so its own
+# `svn status` must give up first. A command that talks to the server is given longer, and ssh gives up on a host
+# that does not answer at all after CONNECT_TIMEOUT.
+# **What a commit refuses to upload until it is ignored:** a database, a key, a certificate, a settings file
+# with secrets, or a data folder. Measured in `organization`: `svn add --force .` would have sent the live
+# database, `config.yaml` with its API key and the TLS certificates to the server; only the agent's own scan
+# stopped it. Matched by name, because the content cannot be judged.
+RISKY_NAMES = ("*.db", "*.sqlite", "*.sqlite3", "*.key", "*.crt", ".env", "config.yaml")
+RISKY_FOLDERS = ("data",)
+
+LOCAL_TIMEOUT = 5
+SERVER_TIMEOUT = 120
+CONNECT_TIMEOUT = 10
+
+# ssh runs this file as its password helper; these two variables tell it to answer, and with what.
+ASKPASS_FLAG = "SVN_KIT_ASKPASS"
+PASSWORD_VARIABLE = "SVN_KIT_PASSWORD"
+
+
+@dataclass(frozen=True)
+class SvnConfig:
+    """One project's `svn.conf`. `pem` is kept as written; `pem_path()` resolves it."""
+
+    url: str
+    username: str
+    password: str
+    pem: str
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What a command returned: its exit code, and its stdout and stderr together."""
+
+    code: int
+    output: str
+
+
+def config_path(project: Path) -> Path:
+    return project / CONFIG
+
+
+def read_config(project: Path) -> SvnConfig | None:
+    """The project's SVN settings, or None when it has no `svn.conf`.
+
+    The lines are `name: value`, parsed by `hookkit.field_pairs` — the one place the kit reads a field. A line
+    starting with `#` is a comment, because the parse wants a letter first.
+    """
+    try:
+        text = config_path(project).read_text(errors="replace")
+    except OSError:
+        return None
+    values = dict(hookkit.field_pairs(text))
+    return SvnConfig(
+        url=values.get("url", ""),
+        username=values.get("username", ""),
+        password=values.get("password", ""),
+        pem=values.get("pem", ""),
+    )
+
+
+def configured(project: Path) -> bool:
+    """Whether the project names a repository. A project that does not is reported by `install.sh`, not refused."""
+    config = read_config(project)
+    return config is not None and bool(config.url)
+
+
+def pem_path(project: Path, config: SvnConfig) -> Path | None:
+    """The key file, or None when the config names none. A path without `/` at the start is the project's."""
+    if not config.pem:
+        return None
+    key = Path(config.pem)
+    return key if key.is_absolute() else project / key
+
+
+def same_name(name: str) -> str:
+    """A name with case, `-` and `_` ignored: `projectHook` is the repository `projecthook`."""
+    return re.sub(r"[-_]", "", name).lower()
+
+
+def problems(project: Path) -> list[str]:
+    """What is wrong with the project's `svn.conf`, checked without touching the server. Empty when complete."""
+    config = read_config(project)
+    if config is None:
+        return [f"{CONFIG} is missing — run install.sh to create it, then fill in url, username, and password or pem"]
+    if not config.url:
+        return [f"{CONFIG} has no url — SVN is required: fill in url, username, and password or pem "
+                "(install-mustdo.txt STEP 8)"]
+    found: list[str] = []
+    if not config.url.startswith(SCHEMES):
+        found.append(f"{CONFIG}: url {config.url!r} is not an SVN address — it starts with svn+ssh://, svn://, "
+                     "https:// or file://")
+    # **One project, one repository, of the same name.** Measured: `organization`'s svn.conf held projectHook's
+    # url, and `check` passed — a checkout and commit would have mixed the company app into the kit's repository.
+    repository = config.url.rstrip("/").rsplit("/", 1)[-1]
+    if same_name(repository) != same_name(project.name):
+        found.append(f"{CONFIG}: url names the repository {repository!r}, but this project is {project.name!r} — "
+                     "each project has its own repository of the same name (was another project's file copied?)")
+    if not config.username:
+        found.append(f"{CONFIG} has no username")
+    if not config.password and not config.pem:
+        found.append(f"{CONFIG} has neither a password nor a pem — fill in one of them")
+    key = pem_path(project, config)
+    if key is not None:
+        if not key.is_file():
+            found.append(f"pem {key} does not exist — keep keys in /root/pem/ and write the full path")
+        elif key.stat().st_mode & 0o077:
+            found.append(f"pem {key} can be read by other users — chmod 400 {key} (ssh refuses such a key)")
+    if config.password and config_path(project).stat().st_mode & 0o077:
+        found.append(f"{CONFIG} holds a password and can be read by other users — chmod 600 {config_path(project)}")
+    if shutil.which("svn") is None:
+        found.append("svn is not installed on this machine — dnf install subversion")
+    return found
+
+
+def connection(project: Path, config: SvnConfig) -> tuple[dict[str, str], list[str], str | None]:
+    """The environment, the extra svn options and the stdin that log a command into the server.
+
+    **`BatchMode=yes` only with a key.** It forbids every password prompt, the askpass helper included, so a
+    password login with it fails before the password is asked for.
+    """
+    env = dict(os.environ)
+    options = ["--non-interactive"]
+    stdin: str | None = None
+    if config.url.startswith("svn+ssh://"):
+        ssh = ["ssh", "-o", f"ConnectTimeout={CONNECT_TIMEOUT}", "-o", "StrictHostKeyChecking=accept-new"]
+        if config.username:
+            ssh += ["-l", config.username]
+        key = pem_path(project, config)
+        if key is not None:
+            ssh += ["-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"]
+        elif config.password:
+            ssh += ["-o", "NumberOfPasswordPrompts=1"]
+            env.update({
+                "SSH_ASKPASS": str(HERE),
+                "SSH_ASKPASS_REQUIRE": "force",
+                ASKPASS_FLAG: "1",
+                PASSWORD_VARIABLE: config.password,
+            })
+        env["SVN_SSH"] = shlex.join(ssh)
+    elif not config.url.startswith("file://"):
+        options += ["--username", config.username, "--no-auth-cache"]
+        if config.password:
+            options.append("--password-from-stdin")
+            stdin = config.password + "\n"
+    return env, options, stdin
+
+
+def run(project: Path, config: SvnConfig | None, command: list[str], server: bool, timeout: int) -> Outcome:
+    """Run `svn <subcommand> …` (or `svnversion`) in the project, logged in when `server` is set.
+
+    Never raises: a missing binary or a silent server is an `Outcome` with a sentence, so the caller reports it.
+    """
+    env: dict[str, str] | None = None
+    stdin: str | None = None
+    if server and config is not None:
+        env, options, stdin = connection(project, config)
+        command = [command[0], command[1], *options, *command[2:]]
+    try:
+        result = subprocess.run(command, cwd=project, env=env, input=stdin, capture_output=True, text=True,
+                                timeout=timeout)
+    except FileNotFoundError:
+        return Outcome(127, f"{command[0]} is not installed on this machine — dnf install subversion")
+    except subprocess.TimeoutExpired:
+        return Outcome(124, f"`{command[0]} {command[1] if len(command) > 1 else ''}` gave no answer in {timeout}s")
+    except OSError as failure:
+        return Outcome(1, str(failure))
+    output = (result.stdout + result.stderr).strip()
+    # Neither svn nor ssh prints the password; this keeps it that way if one of them ever does.
+    if config is not None and config.password:
+        output = output.replace(config.password, "********")
+    return Outcome(result.returncode, output)
+
+
+def summary(output: str) -> str:
+    """The lines of a failure worth reading, joined — svn's advice about its own `-q` option is not one."""
+    lines = [line.strip() for line in output.splitlines()
+             if line.strip() and "To better debug SSH connection problems" not in line]
+    return " / ".join(lines)[:400] or "no output"
+
+
+def is_working_copy(project: Path) -> bool:
+    return (project / ".svn").is_dir()
+
+
+def release_problem(project: Path) -> str:
+    """Why a restart must wait for SVN, or "" when it need not. For `gate-release.py`; local commands only.
+
+    A project with no `url` is not refused here — the reader chose "report only", and `install.sh` reports it.
+    """
+    config = read_config(project)
+    if config is None or not config.url:
+        return ""
+    if not is_working_copy(project):
+        return (f"{CONFIG} names {config.url} but the project is not checked out — run "
+                "`python3 .cursor/hooks/svn.py checkout`")
+    outcome = run(project, config, ["svn", "status"], server=False, timeout=LOCAL_TIMEOUT)
+    if outcome.code != 0:
+        return f"`svn status` failed: {summary(outcome.output)}"
+    # `M       app.py` is printed in fixed columns; one space reads better inside a sentence.
+    paths = [" ".join(line.split()) for line in outcome.output.splitlines()
+             if line.strip() and not line.startswith(("Performing status", "X "))]
+    if not paths:
+        return ""
+    more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
+    return (f"{len(paths)} path(s) are not committed to SVN ({'; '.join(paths[:3])}{more}) — run "
+            "`python3 .cursor/hooks/svn.py commit -m \"<release>\"` first")
+
+
+def revision(project: Path) -> str:
+    """The newest committed revision in the working copy, or "" when there is none. Local: `svnversion -c`."""
+    if not configured(project) or not is_working_copy(project):
+        return ""
+    outcome = run(project, None, ["svnversion", "-c", "."], server=False, timeout=LOCAL_TIMEOUT)
+    found = re.search(r"(\d+)\D*$", outcome.output) if outcome.code == 0 else None
+    return found.group(1) if found else ""
+
+
+def set_ignores(project: Path) -> str:
+    """Add the kit's names to `svn:global-ignores` on the root, keeping any the project set itself."""
+    current = run(project, None, ["svn", "propget", "svn:global-ignores", "."], server=False,
+                  timeout=LOCAL_TIMEOUT)
+    existing = current.output.split() if current.code == 0 else []
+    missing = [name for name in KIT_IGNORES if name not in existing]
+    if not missing:
+        return ""
+    outcome = run(project, None, ["svn", "propset", "svn:global-ignores", "\n".join([*existing, *missing]), "."],
+                  server=False, timeout=LOCAL_TIMEOUT)
+    return "" if outcome.code == 0 else f"could not set svn:global-ignores: {summary(outcome.output)}"
+
+
+def check(project: Path) -> int:
+    """Print one line per problem, then try the server. Exit 1 when anything is wrong. `install.sh` reads this."""
+    found = problems(project)
+    config = read_config(project)
+    if not found and config is not None:
+        outcome = run(project, config, ["svn", "info", config.url], server=True, timeout=SERVER_TIMEOUT)
+        if outcome.code != 0:
+            found.append(f"the server refused {config.url}: {summary(outcome.output)}")
+        elif not is_working_copy(project):
+            found.append("the project is not checked out yet — run: python3 .cursor/hooks/svn.py checkout")
+    for line in found:
+        print(line)
+    return 1 if found else 0
+
+
+def checkout(project: Path, config: SvnConfig) -> int:
+    if not is_working_copy(project):
+        # `--force` lets the checkout land in a folder that already holds the project's files: they stay, and
+        # show as unversioned until the first commit adds them.
+        outcome = run(project, config, ["svn", "checkout", "--force", config.url, "."], server=True,
+                      timeout=SERVER_TIMEOUT)
+        if outcome.code != 0:
+            print(f"checkout failed: {summary(outcome.output)}")
+            return 1
+        print(f"checked out {config.url} into {project}")
+    else:
+        print(f"{project} is already a working copy")
+    failure = set_ignores(project)
+    if failure:
+        print(failure)
+        return 1
+    print("never committed here: " + " ".join(KIT_IGNORES))
+    print("next: python3 .cursor/hooks/svn.py status — read the list, then commit")
+    return 0
+
+
+def risky_additions(status_output: str) -> list[str]:
+    """The paths `svn status` shows as about to be added that look like data or secrets."""
+    found: list[str] = []
+    for line in status_output.splitlines():
+        if not line.startswith("A"):
+            continue
+        path = Path(line[8:].strip())
+        named = any(fnmatch.fnmatch(path.name, pattern) for pattern in RISKY_NAMES)
+        in_folder = any(part in RISKY_FOLDERS for part in path.parts)
+        if named or in_folder:
+            found.append(str(path))
+    return found
+
+
+def commit(project: Path, config: SvnConfig, message: str) -> int:
+    if not message:
+        print('commit needs a message: svn.py commit -m "<release>"')
+        return 2
+    if not is_working_copy(project):
+        print("the project is not checked out yet — run: python3 .cursor/hooks/svn.py checkout")
+        return 1
+    # **A release is the whole folder.** New files are added and deleted ones removed, so what the gate checks
+    # (`svn status` empty) is what a commit leaves. The ignores keep secrets and kit state out.
+    # Without libmagic svn decides text or binary from the bytes; libmagic calls JSON `application/json`, which
+    # svn stores as binary, so `svn diff` stops showing it.
+    added = run(project, None, ["svn", "add", "--force", "--quiet",
+                                "--config-option", "config:miscellany:enable-magic-file=no", "."],
+                server=False, timeout=SERVER_TIMEOUT)
+    if added.code != 0:
+        print(f"svn add failed: {summary(added.output)}")
+        return 1
+    status = run(project, None, ["svn", "status"], server=False, timeout=SERVER_TIMEOUT)
+    risky = risky_additions(status.output)
+    if risky:
+        # Unscheduled again, so nothing waits to go up with the next commit; the files stay on disk. Only the
+        # topmost paths: svn stops at a path whose folder it has just reverted, leaving the rest scheduled.
+        scheduled = {line[8:].strip() for line in status.output.splitlines() if line.startswith("A")}
+        topmost = [path for path in scheduled if str(Path(path).parent) not in scheduled]
+        run(project, None, ["svn", "revert", "--quiet", "--depth", "infinity", *topmost], server=False,
+            timeout=SERVER_TIMEOUT)
+        more = f" and {len(risky) - 10} more" if len(risky) > 10 else ""
+        print(f"commit refused: these look like data or secrets and would be uploaded: {'; '.join(risky[:10])}{more}")
+        print("ignore them first (install-mustdo.txt STEP 8), e.g. in their folder: svn propset svn:ignore "
+              "\"<name>\" <folder> — then commit again")
+        return 1
+    for line in status.output.splitlines():
+        if line.startswith("!"):
+            run(project, None, ["svn", "delete", "--quiet", line[8:].strip()], server=False, timeout=LOCAL_TIMEOUT)
+    outcome = run(project, config, ["svn", "commit", "-m", message], server=True, timeout=SERVER_TIMEOUT)
+    print(outcome.output or "nothing to commit")
+    return outcome.code
+
+
+def log(project: Path, config: SvnConfig) -> int:
+    # On the url, not on `.`: a commit does not move the folder's own revision, so `svn log .` right after a
+    # commit stops at the one before it.
+    outcome = run(project, config, ["svn", "log", "-l", str(LOG_LIMIT), config.url], server=True,
+                  timeout=SERVER_TIMEOUT)
+    print(outcome.output or "no commits yet")
+    return outcome.code
+
+
+def diff(project: Path, config: SvnConfig, target: str) -> int:
+    """Without a revision, what is not committed (local). With one, what that commit changed (the server)."""
+    if not target:
+        outcome = run(project, None, ["svn", "diff"], server=False, timeout=SERVER_TIMEOUT)
+        print(outcome.output or "nothing to commit")
+        return outcome.code
+    if not target.isdigit():
+        print("diff -r needs a revision number, as `svn.py log` shows it: svn.py diff -r 3")
+        return 2
+    outcome = run(project, config, ["svn", "diff", "-c", target, config.url], server=True, timeout=SERVER_TIMEOUT)
+    print(outcome.output or f"commit {target} changed no file content")
+    return outcome.code
+
+
+def revert(project: Path, config: SvnConfig, target: str) -> int:
+    """Put the files back as they were in commit `target`, as changes on disk that the next commit records.
+
+    **Going back is a new commit, not a rewind.** `svn update -r N` would also bring the old files back, but
+    the working copy would then be out of date and the next commit refused; undoing the later commits keeps
+    every revision in the history, so the revert itself can be undone the same way.
+    """
+    if not target.isdigit():
+        print("revert needs a revision number, as `svn.py log` shows it: svn.py revert -r 3")
+        return 2
+    if not is_working_copy(project):
+        print("the project is not checked out yet — run: python3 .cursor/hooks/svn.py checkout")
+        return 1
+    # The undo is written over the files on disk, so work not yet committed would be mixed into it.
+    waiting = release_problem(project)
+    if waiting:
+        print(f"revert refused: {waiting}")
+        return 1
+    updated = run(project, config, ["svn", "update", "--quiet"], server=True, timeout=SERVER_TIMEOUT)
+    if updated.code != 0:
+        print(f"svn update failed: {summary(updated.output)}")
+        return 1
+    merged = run(project, config, ["svn", "merge", "-r", f"HEAD:{target}", "."], server=True,
+                 timeout=SERVER_TIMEOUT)
+    if merged.code != 0:
+        print(f"revert failed: {summary(merged.output)}")
+        return 1
+    print(merged.output or f"nothing changed since commit {target}")
+    print(f'next: python3 .cursor/hooks/svn.py diff — read it, then commit -m "revert to r{target}"')
+    return 0
+
+
+def take_option(args: list[str], flag: str) -> str:
+    """Remove `flag value` from `args` and return the value, or "" when the flag is not there."""
+    if flag not in args:
+        return ""
+    at = args.index(flag)
+    value = args[at + 1] if at + 1 < len(args) else ""
+    del args[at:at + 2]
+    return value
+
+
+def main(argv: list[str]) -> int:
+    # ssh runs this file to ask for the password; answer it and nothing else.
+    if os.environ.get(ASKPASS_FLAG) == "1":
+        print(os.environ.get(PASSWORD_VARIABLE, ""))
+        return 0
+    args = list(argv[1:])
+    message = take_option(args, "-m")
+    target = take_option(args, "-r")
+    if not args or args[0] not in COMMANDS:
+        print(__doc__.split("\n\n")[1])
+        return 2
+    project = Path(args[1]).resolve() if len(args) > 1 else hookkit.ROOT
+    if args[0] == "check":
+        return check(project)
+    if args[0] == "status":
+        outcome = run(project, None, ["svn", "status"], server=False, timeout=SERVER_TIMEOUT)
+        print(outcome.output or "nothing to commit")
+        return outcome.code
+    found = problems(project)
+    config = read_config(project)
+    if found or config is None:
+        for line in found:
+            print(line)
+        return 1
+    if args[0] == "checkout":
+        return checkout(project, config)
+    if args[0] == "update":
+        outcome = run(project, config, ["svn", "update"], server=True, timeout=SERVER_TIMEOUT)
+        print(outcome.output)
+        return outcome.code
+    if args[0] == "log":
+        return log(project, config)
+    if args[0] == "diff":
+        return diff(project, config, target)
+    if args[0] == "revert":
+        return revert(project, config, target)
+    return commit(project, config, message)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

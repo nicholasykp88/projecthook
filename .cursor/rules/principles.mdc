@@ -1,0 +1,74 @@
+---
+description: The evidence behind each principle, and the mistakes that produced it. Read when a rule needs justifying or when deciding whether a rule applies.
+alwaysApply: false
+---
+
+# Why the rules say what they say
+
+The always-on file `@.cursor/rules/rules.mdc` states the principles. This one holds the reasoning and
+the measurements, so the short file stays short and this one is read when it matters.
+
+## 3. Evidence, not theory
+
+**A reported bug is a window in time. Read the journal for that window before theorising.** "It
+happened an hour ago" means `journalctl -u <unit> --since "-70 min"` — the requests that were and were
+not made, the pushes that went out, the errors. On this project a bubble that would not clear was found
+by noticing what the page *never requested*, which no amount of reading the code would have shown. Ask
+for the time, then read the log.
+
+**Measure, never simulate a device.** A viewport resized in a desktop browser is not a phone keyboard.
+Three "fixes" for the same keyboard problem were reported as verified this way; all three failed on the
+actual phone, and the third broke a page that had worked. If the fault is device-specific, say what you
+measured and ask the reader to confirm — do not call it fixed.
+
+## 4. Ask, then act
+
+**When the reader's English is unclear, restate what you understood and let them confirm.** A wrong
+guess costs a whole turn, and the reader may not have the words to correct you cheaply.
+
+**A short reply to a short question is a guess unless the meaning is unambiguous.** "yes" after a
+message containing no question is not an answer; ask which reading was meant.
+
+## 7. Instrument, then debug from the log
+
+**A 500 with no traceback is a bug nobody can find.** Measured on 2026-11-21: every ticket carrying a
+new message kind answered 500, and `grep -c Traceback` over 24 hours of journal returned **0** — there
+was no exception handler at all, and Starlette prints a traceback only when a logger is configured for
+it. The bug was found by opening the API by hand. An unhandled error must log `UNHANDLED <method>
+<path> user=<actor>` with the traceback, and tell the caller only that something broke.
+
+**A bare `except: pass` is a decision to forget.** If a failure is genuinely harmless, log it at debug
+level and say why. If it is not, let it surface.
+
+## 8. Search before you write
+
+**Drift is measurable, not a matter of taste.** In this workspace: `el` is defined in **9** files,
+`localTime` in **5**, `showError` in **8**, `paintList` in **5**. When `showError` was fixed for a crash
+on pages without an error line, **five of the eight copies were missed** — four pages stayed able to die
+while reporting an error. The five `localTime` copies print the same value today only because nobody has
+changed one yet.
+
+**A fix applied to one copy is a new bug in the others.** That is the actual cost, and it is why the rule
+says to change every copy together.
+
+## 9. Follow the existing design, or change it openly
+
+**An AI writes what fits the file it is given, not the project.** That is not carelessness — it is local
+reasoning with no global view — and it produces a plausible second design beside the real one: code that
+compiles, passes its own check, and is wrong for the project.
+
+The documents exist for exactly this: `ARCHITECTURE.md` says what the rules are, `FLOW.md` says where
+each thing already happens and which file owns it, `WORKFLOW.md` says whether you may write yet. Read
+them so you find the existing design before inventing one.
+
+## Why some rules are enforced by hooks and some are not
+
+A rule file is read once, at the start of a session, and fades as the conversation grows; a hook runs on
+the action itself, every time, and can refuse. So anything mechanical is a hook: documentation before a
+deploy, restatement before a code edit, the guardrails themselves, a page that must answer after a
+restart.
+
+**Judgement cannot be hooked.** Whether a change is the smallest correct one, whether a duplicate is
+justified, whether new code follows the pattern — no script can answer those, and a hook that tried
+would block legitimate work and teach people to route around it. Those stay prose, in the short file,
+and they are what a reviewer is for.

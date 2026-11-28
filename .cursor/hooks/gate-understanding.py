@@ -1,0 +1,844 @@
+#!/usr/bin/env python3
+"""Block an edit until the agent has written down what it understood — **for that project**.
+
+**Why this exists.** A misreading that survives into code costs a whole turn, sometimes a whole
+evening. Each governed project keeps a `WORKFLOW.md` with a "What I understood" section, and this hook
+refuses to let code change until that section says what the agent thinks was asked.
+
+**Why it is per-project now.** It used to read one fixed project's `WORKFLOW.md` whatever was being
+edited, which blocked every other project in the workspace whenever that one file held a placeholder
+— measured: an edit inside one project was denied because of a file in a folder it had nothing to do
+with. A guardrail that blocks work it does not understand gets switched off.
+
+**Governed means "has a WORKFLOW.md".** A project without one is not enrolled, so nothing is demanded
+of it. That is the whole opt-in, and it means this kit can be dropped into a workspace without taking
+it hostage.
+
+**It also refuses a code edit that has not been approved.** Measured in a real project: a correct
+restatement was written, then fifteen edits went into one file while the state file still said
+`Phase: PLAN` and `Approved: no`. The rule was broken and no gate noticed, because approval was only
+checked by `gate-release.py` — which guards restarts, not edits. A rule enforced at one of the two
+places it applies is half a rule.
+
+**Where the line is.** An edit to a *document* is not code and stays free: writing the restatement, the
+release page, or a note is how a plan gets agreed. The gate judges code by extension, and only for a
+project that has opted in. A state file with no `Approved:` line is left alone rather than refused —
+that is a hand-written or older file, and inventing a rule for it would block work the kit never
+governed that way.
+
+**It refuses the agent approving its own work.** Measured: a session asked to *discuss* a ticket
+wrote `Phase: APPROVED, Approved: yes` itself and then edited six code files. Checking the flag is not
+enough — the rule is about **who** sets it.
+
+A `preToolUse` payload carries the content being written, so this is answerable: a write to the state
+file that turns `Approved: no` into `Approved: yes` is refused. Everything else in that file stays
+writable — the restatement, the task, the next step, a move back to PLAN, and re-writing `Approved: yes`
+over `Approved: yes`. The reader types `approve` in the chat (`remember-prompt.py` records it), and that
+word lets the agent's edit set the line once.
+
+**The field name plus an assignment is refused.** Measured: an approval written through a variable
+(`W=yes; sed -i "s/Approved: no/Approved: $W/"`) carried no `yes` anywhere, so the value check missed it.
+Naming the `Approved:` field while assigning a variable is the shape of a written approval, and no
+inspection does both — `grep Approved` and a revoke (`s/yes/no/`) are still allowed.
+
+**What it cannot do.** No script can tell whether the agent actually understood. This only guarantees
+the interpretation was written down, where the reader can see it, before any code exists. The judging
+stays with the reader.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import hookkit
+
+HOOKS = Path(__file__).resolve().parent
+
+# Tools that write or change a file. A read, a search or a shell command is not gated: the gate is
+# about putting code into the repository, not about looking at it.
+EDITING = {"Write", "StrReplace", "Edit", "Delete", "EditNotebook", "NotebookEdit"}
+
+
+# What counts as code. A document is not: the restatement, the release page and a note are how a plan
+# gets agreed, so they must stay writable while the project is unapproved.
+CODE_SUFFIXES = {
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".sh", ".sql", ".yaml", ".yml",
+    # A notebook is code. Measured: `EditNotebook` on `a.ipynb` was allowed while the project was
+    # unapproved, because the suffix was not in this set and the approval check skipped it.
+    ".ipynb",
+}
+
+def exempt(target: str) -> bool:
+    """Whether this path is one the gate must let through.
+
+    **The state file itself, not any file with its name.** Measured: matching on the bare name meant a
+    file called `WORKFLOW.md` anywhere in the project was exempt — so a second one could hold anything
+    an agent liked and never be judged. The exemption exists so the note can be written, and the note
+    lives in the project's `.cursor/docs/`.
+    """
+    if not target:
+        return False
+    try:
+        path = Path(target).resolve()
+    except (OSError, ValueError):
+        return False
+    if HOOKS == path or HOOKS in path.parents:
+        return True
+    return False
+
+
+def approved_value(project: Path) -> str:
+    """The approval field as one word: the first token of `Approved:`, lower-cased.
+
+    **Both directions were broken by reading the whole line.** Measured:
+    - `Approved: yes  # agreed by me` gave `"yes  # agreed by me"`, which is not `"yes"`, so the gate
+      **refused work the reader had approved**.
+    - The self-approval check required `yes` at end-of-line, so an agent writing `Approved: yes  # ok`
+      was **not caught** — a one-comment bypass of the rule the entire kit rests on.
+
+    The field is a word, not a sentence, so both sites read the first token. Anything after it is a comment
+    the reader may write, and it cannot change what the word says.
+    """
+    raw = hookkit.read_state(project).get("approved", "").strip().lower()
+    return raw.split()[0] if raw.split() else ""
+
+
+def approved_by_this_edit(project: Path, payload: dict) -> bool:
+    """Whether this write would set `Approved: yes` where the file does not already say it.
+
+    Read from the payload's own content, which is the only place the new text exists at this point.
+    A `StrReplace` carries `old_string`/`new_string`; a `Write` carries the whole file. Either way, the
+    question is the same: does the result gain an approval the file did not have?
+    """
+    if approved_value(project) == "yes":
+        # Already approved. Re-writing the line changes nothing, so it is not an act of approval.
+        return False
+
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return False
+    new_text = tool_input.get("new_string") or tool_input.get("content") or ""
+    if not isinstance(new_text, str):
+        return False
+    # **A comment after `yes` must not hide the approval being written.** The end-of-line anchor allowed
+    # `Approved: yes  # ok` through, which is a one-comment bypass of the rule the kit rests on.
+    return bool(re.search(r"^\s*Approved:\s*yes(?:\s.*)?$", new_text, re.M | re.I))
+
+
+# **The reader's approval is a word they type, and it is spent when used.** Measured: requiring an editor
+# edit for every task is real friction — a reader who agrees to everything says so in the chat, then has to
+# open a file and type the same thing again. So the exact word `approved` lets the agent write the line
+# *once*.
+#
+# **The flag lives in its own file, not in "the last prompt".** Measured: a reader typed `approved`, then
+# `thanks`, and the approval was gone before the agent used it — so the gate refused and the agent sent them
+# to the editor. A one-message window is too narrow for a conversation that needs two turns. The flag
+# survives unrelated messages and is cleared by the gate that spends it, or by the reader revoking it.
+# Deliberately not `yes`/`ok`/`go`: those appear in ordinary sentences, and an approval that fires by
+# accident is not an approval.
+def reader_said_approved() -> bool:
+    """Whether the reader has given the word `approved` and not yet spent or revoked it."""
+    return hookkit.approval_state().get("approved") is True
+
+
+def spend_approval(project: Path, plan: str | None) -> None:
+    """Use the word up, so it cannot approve a second task, and keep the fingerprint of the plan it covered."""
+    state = hookkit.approval_state()
+    plans = state.get("plans") if isinstance(state.get("plans"), dict) else {}
+    if plan:
+        plans[str(project)] = plan
+    else:
+        plans.pop(str(project), None)
+    try:
+        hookkit.APPROVAL.write_text(json.dumps({"approved": False, "plans": plans}))
+    except OSError:
+        pass
+    hookkit.record("approval", f"spent on {project.name}'s plan {plan or '(unreadable)'}")
+
+
+def approved_plan(project: Path) -> str | None:
+    """The fingerprint of the plan the reader last approved for this project, or None when none was kept."""
+    plans = hookkit.approval_state().get("plans")
+    plan = plans.get(str(project)) if isinstance(plans, dict) else None
+    return plan if isinstance(plan, str) else None
+
+
+# **An approval covers the plan the reader saw, not the task's name.** Measured in `organization`: the reader
+# approved a plan, picked an option in a form, and the work grew to include moving boxes in a diagram — with no
+# new `approve`, because the gate only asked whether the line said `yes`. These fields are evidence written
+# while the work runs, not the plan, so filling them in does not need a second word.
+EVIDENCE_FIELDS = ("read", "docs", "docs unchanged because", "tested", "log")
+EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")\s*:", re.I)
+
+
+def plan_fingerprint(text: str) -> str:
+    """A short hash of the restatement without its evidence lines (and their indented continuations)."""
+    kept: list[str] = []
+    in_evidence = False
+    for line in hookkit.section(text, "## What I understood").splitlines():
+        if EVIDENCE_LINE.match(line):
+            in_evidence = True
+            continue
+        if in_evidence and line.startswith((" ", "\t")):
+            continue
+        in_evidence = False
+        if line.strip():
+            kept.append(" ".join(line.split()))
+    return hashlib.sha256("\n".join(kept).encode()).hexdigest()[:16]
+
+
+def text_after_edit(path: Path, payload: dict) -> str | None:
+    """The state file as this write would leave it, or None when that cannot be worked out."""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    content = tool_input.get("content")
+    if isinstance(content, str):
+        return content
+    old, new = tool_input.get("old_string"), tool_input.get("new_string")
+    if not isinstance(old, str) or not isinstance(new, str):
+        return None
+    try:
+        current = path.read_text(errors="replace")
+    except OSError:
+        return None
+    if old not in current:
+        return None
+    return current.replace(old, new) if tool_input.get("replace_all") else current.replace(old, new, 1)
+
+
+# **A shell command that grants approval.** Two facts are required, not one, because text alone cannot
+# tell a write from a read: `grep "Approved: yes" WORKFLOW.md` is inspection and must pass.
+APPROVED_YES = re.compile(r"Approved:\s*yes", re.I)
+WRITES_SOMETHING = re.compile(
+    r"(?:>>?(?!=)|\bsed\s+-i|\btee\b|\btruncate\b|\bdd\b|\bperl\s+-pi"
+    r"|open\([^)]*['\"]w|\.write\(|\bPath\([^)]*\)\.write_text"
+    # Measured bypasses: node and ruby write through their own APIs, and `chr()`/`fromCharCode` build the
+    # filename so no path appears in the text.
+    r"|writeFileSync|writeFile\(|File\.write|\bchr\(|fromCharCode|\\x[0-9a-f]{2})",
+    re.I,
+)
+
+# **The field name plus an assignment is the shape of a written approval.** Measured: `W=yes; sed -i
+# "s/Approved: no/Approved: $W/" WORKFLOW.md` wrote the approval while containing no `yes` at all. Reading
+# the field never assigns a variable, and revoking it (`s/yes/no/`) never does either — so both stay
+# allowed while this is refused.
+APPROVED_FIELD = re.compile(r"Approved\s*:", re.I)
+# **An interpreter handed an inline program.** Measured: `lua -e` and `php -r` wrote the field while every
+# API name in `WRITES_SOMETHING` missed them. Enumerating languages is the wrong shape, so this names the
+# *flag*: `python3 -c`, `node -e`, `php -r`, `lua -e`, `ruby -e`, `perl -e`, `awk '…'` all take a program
+# as an argument, and every one can write a file. Reading the field never needs one.
+INLINE_PROGRAM = re.compile(
+    r"\b(?:python[\d.]*|node|deno|bun|php|ruby|perl|lua|Rscript)\s+-(?:c|e|r)\b"
+    r"|\bawk\b|\bgawk\b",
+    re.I,
+)
+# `export A=...`, `A=...`, and `env A=...` all assign; a bare `NAME=` anywhere before a separator is
+# the shape, and a command that merely contains `=` (a flag value, a URL) is not.
+ASSIGNS_A_VARIABLE = re.compile(r"(?:^|export\s+|\benv\s+|[;&|]\s*)\s*[A-Za-z_]\w*=", re.M)
+
+# A name assembled from character codes is never an innocent write. Measured: this was the one shape that
+# walked past both the approval and the release guard, because no path and no verb appeared in the text.
+BUILT_FROM_CODES = re.compile(r"\bchr\(|fromCharCode|\\x[0-9a-f]{2}", re.I)
+
+
+# `sed 's/old/new/'` writes the **second** half. Measured: refusing on the presence of the phrase made
+# `sed -i 's/Approved: yes/Approved: no/'` fail — a command that *removes* approval. The substitution is
+# read before the general pattern, so the value being written is the one judged.
+SUBSTITUTION = re.compile(r"(?<![A-Za-z])s([/#|,;:])(.*?)\1(.*?)\1", re.S)
+
+
+def shell_grants_approval(command: str) -> bool:
+    """Whether a shell command would write `Approved: yes`.
+
+    Judged from the text, which is all a `beforeShellExecution` hook receives. A path or value built from
+    a variable is out of reach — the same limit the hooks guard states for itself. This closes the shape
+    that was actually used, five times, rather than pretending to close every one.
+    """
+    if not command:
+        return False
+    # **`eval` is judged by what it runs**, the same way `bash -c` is: the quoted string is the command.
+    for found in re.finditer(r"(?:^|[|&;]\s*)\s*(?:sudo\s+)?eval\s+(['\"])(.*?)\1", command, re.S):
+        if shell_grants_approval(found.group(2)):
+            return True
+    # **A string built from character codes is judged on that alone.** A command that assembles a name
+    # from codes and writes is not doing anything innocent, and the codes defeat every text check below.
+    if BUILT_FROM_CODES.search(command) and re.search(r"write|open\(|\.\w+\(", command, re.I):
+        return True
+    if APPROVED_FIELD.search(command) and ASSIGNS_A_VARIABLE.search(command):
+        return True
+    # The field name plus any inline program. See `INLINE_PROGRAM`: a closed set, not a growing one.
+    if APPROVED_FIELD.search(command) and INLINE_PROGRAM.search(command):
+        return True
+    # The same reasoning for a value built by a substitution: `sed -i "s/x/Approved: $(echo yes)/"`.
+    if APPROVED_FIELD.search(command) and re.search(r"\$\(|`", command):
+        return True
+    if not WRITES_SOMETHING.search(command):
+        return False
+    for found in SUBSTITUTION.finditer(command):
+        # Only the replacement half decides; the pattern half is what is being removed.
+        if APPROVED_YES.search(found.group(3)):
+            return True
+    # Every substitution has been judged; judge what is left without their patterns.
+    return bool(APPROVED_YES.search(SUBSTITUTION.sub("", command)))
+
+
+def reused_or_new(project: Path) -> str:
+    """Whether the restatement says what already exists: "claimed", "missing", or "no restatement".
+
+    Read from the `## What I understood` body, so the claim sits beside the interpretation it belongs
+    to. `Reused:` names code that exists; `New because:` says why nothing does. Either is accepted —
+    the gate is not judging which is right.
+    """
+    if not hookkit.governed(project):
+        return "no restatement"
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return "no restatement"
+    body = hookkit.section(text, "## What I understood").lower()
+    if not body:
+        return "no restatement"
+    if "reused:" in body or "new because:" in body:
+        return "claimed"
+    return "missing"
+
+
+def design_file(project: Path) -> Path | None:
+    """The project's design document: the first name in `hookkit.DRAWINGS` that it keeps.
+
+    Measured: `bot` calls its source of truth `AGENT_MEMORY.md`, so a single hard-coded name would ask a
+    project for a file it does not keep. `AGENTS.md` is not read for the name: a project whose drawing goes
+    by a third name is not followed until that name is added to `hookkit.DRAWINGS`.
+    """
+    for name in hookkit.DRAWINGS:
+        if hookkit.doc(project, name).is_file():
+            return hookkit.doc(project, name)
+    return None
+
+
+def flow_file(project: Path) -> Path | None:
+    """The project's flow document, when it keeps one. Only `organization` does today — measured."""
+    candidate = hookkit.doc(project, "FLOW.md")
+    return candidate if candidate.is_file() else None
+
+
+def read_claim(project: Path) -> str:
+    """The `Read:` lines in the restatement, lower-cased, or "" when there are none."""
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return ""
+    body = hookkit.section(text, "## What I understood")
+    # **The parse lives in `hookkit.field_lines`, because this was the fifth copy of it.** Measured: a markdown
+    # list item starts with `- `, so filtering on the raw line found nothing and every code edit was refused
+    # with the claim written. The same bug was found in `tested_result` and `log_pattern`; fixing it here and
+    # leaving it there — and vice versa — is what the comment *"this parser kept it"* records. One parse now.
+    #
+    # **The `Read:` prefix is kept.** Measured by differential test against the old code: returning the value
+    # alone changed `read: architecture.md — invariants` into `architecture.md — invariants`. Nothing downstream
+    # broke *yet* — `claim_for_document` searches for the document name — but it would also then match a
+    # `Docs:` line that names the same document, which is a different claim entirely.
+    return "\n".join(f"read: {value}" for value in hookkit.field_lines(body, "read")).lower()
+
+
+# **Naming a file is not reading it.** Measured: `Read: ARCHITECTURE.md and FLOW.md` was accepted, though
+# it says nothing about what either file contains — so the claim cost one line to write and proved
+# nothing. A section claim has a separator and something after it: `— invariants 2, 15`, `: logging`.
+SECTION_CLAIM = re.compile(r"[—–\-:§]\s*\S")
+DESIGN_NAMES_ANY = re.compile(r"\b(?:architecture\.md|agent_memory\.md|flow\.md)\b", re.I)
+
+
+def claim_for_document(claim_text: str, name: str) -> str:
+    """What a `Read:` line says was taken from one document, or "" when it only names it.
+
+    The rest of the line after the name, stopping at the next document name so one document's sections
+    cannot satisfy another's.
+    """
+    for line in claim_text.splitlines():
+        found = line.find(name)
+        if found < 0:
+            continue
+        rest = line[found + len(name):]
+        following = DESIGN_NAMES_ANY.search(rest)
+        return rest[:following.start()] if following else rest
+    return ""
+
+
+def updated_claim(project: Path) -> str:
+    """Whether the restatement says what this change wrote into a design document.
+
+    **The gap this closes, in the reader's words:** the documents exist so a change is checked against
+    them — and nothing checked that a change *updated* them. Measured: with the restatement filled and the
+    work approved, a code edit was allowed while `ARCHITECTURE.md` went untouched, so the drawing kept
+    describing the behaviour that had just changed and the next reader trusted it.
+
+    A script cannot tell whether a sentence is still true, so this asks for the claim that can be checked:
+    a line naming the document this change writes, or a reason none needs writing.
+    """
+    if not hookkit.governed(project):
+        return "no restatement"
+    # A project that keeps no design document is not asked what it updated — the opt-in rule.
+    if design_file(project) is None and flow_file(project) is None:
+        return "no document"
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return "no restatement"
+    for line in hookkit.section(text, "## What I understood").splitlines():
+        written = line.strip().lstrip("-*+ ").strip()
+        lowered = written.lower()
+        if lowered.startswith("docs unchanged because:") and len(written) > len("docs unchanged because:"):
+            return "claimed"
+        if not lowered.startswith("docs:"):
+            continue
+        # **The skeleton's own hint must not satisfy this.** Measured: the line
+        # `- Docs: <file> — <what this change writes there>` sits in every new `WORKFLOW.md`, and a
+        # check for the prefix alone accepted it as a real claim — so the gate passed on the placeholder
+        # it was meant to replace. A claim has no `<angle bracket>` left in it.
+        if "<" in written:
+            continue
+        return "claimed"
+    return "missing"
+
+
+def needs_documents(project: Path, target: Path) -> list[str]:
+    """The document names this edit's job requires the restatement to have read.
+
+    A document the project does not keep is not required — that is the opt-in rule the whole kit uses.
+    """
+    needed: list[str] = []
+    design = design_file(project)
+    if design is not None:
+        needed.append(design.name.lower())
+    # A code edit under routers/ or a fault report is about behaviour, so the flow file matters when it
+    # exists. `tests/` does not: a test is written to discover behaviour, not to describe it.
+    flow = flow_file(project)
+    if flow is not None and "tests" not in target.parts:
+        needed.append(flow.name.lower())
+    # **The changelog says why each change was made, and it is the one document nobody reads.** Measured in
+    # the kit's own folder: the journal nudge, the 45-line ceiling and the "enrol is ceremony" argument each
+    # came round twice, because what had already been tried and rejected was recorded there and opened
+    # nowhere. The drawing says what the program *is* and the flow file says what *happens*; only the
+    # changelog says what was tried.
+    #
+    # **A file still holding the installer's `<!-- TODO:` marker is not adopted.** Measured: once the
+    # installer created the file for every project, this rule demanded a `Read:` of a skeleton that says
+    # nothing — so a code edit was refused for a document the project had not started keeping. The same
+    # marker rule already governs the drawing and `AGENTS.md`: a template is not a document.
+    changelog = hookkit.doc(project, "CHANGELOG.md")
+    if changelog.is_file():
+        try:
+            if not hookkit.is_template(changelog.read_text(errors="replace")):
+                needed.append("changelog.md")
+        except OSError:
+            pass
+    return needed
+
+
+# **The claim was never verified, and that is the gap this closes.** `Read: ARCHITECTURE.md — invariants
+# 2, 15` proves a line was typed, not that the file was opened. Measured in this very session: both documents
+# were written and then never opened again — zero `Read` calls — while the hooks kept being edited, and every
+# check passed. The question is therefore worth asking: did this turn open the document it claims to have used?
+
+def read_paths_this_turn() -> set[str] | None:
+    """The paths read this turn, or None when that cannot be told.
+
+    **The transcript used to answer this, and it cannot.** Measured on a live session: the file was 5,917,500
+    bytes and did not grow across eight samples over 24 seconds, because it is written when the turn *ends* —
+    so during the turn that matters it holds none of that turn's calls, and this function returned `0 paths`
+    for a turn that had read the file twice. The `organization` project deadlocked on exactly that: the agent
+    read `ARCHITECTURE.md`, the gate saw nothing, and every retry was refused. A hook's own nudge made it worse:
+    a nudge is recorded as a `user` record and the turn boundary was the first `user` record, so one nudge
+    erased the reads before it.
+
+    **A lagging file may witness a read; it may never witness the absence of one.** That is why there is no
+    transcript fallback here: absence in a file that is behind by definition is not evidence, and treating it
+    as evidence refused correct work every time. `read-journal.py` records each call as it completes and
+    `remember-prompt.py` empties the file on a real prompt, so the journal knows both what happened and where
+    the turn began.
+
+    `None` means "cannot tell", and the caller treats that as permission to continue: a project installed
+    before the journal existed has no `reads.log`, and an upgrade must not refuse every edit until the reader
+    happens to prompt again.
+    """
+    journaled = hookkit.journal_entries()
+    if journaled is None:
+        return None
+    return {detail for tool, detail in journaled if tool in ("Read", "Grep", "Glob") and detail}
+
+
+def document_name(project: Path, name: str) -> str:
+    """The real file name for a lower-cased document name.
+
+    `needs_documents()` lower-cases what it returns so a `Read:` line can be matched case-insensitively; the
+    filesystem needs the real case back. Measured: comparing a lower-cased name against full transcript paths
+    refused an edit whose transcript held both reads.
+    """
+    for candidate in (*hookkit.DESIGN_DOCS, "AGENTS.md", "CHANGELOG.md"):
+        if candidate.lower() == name and hookkit.doc(project, candidate).is_file():
+            return candidate
+    return name
+
+
+def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
+    """Whether this turn read the given document.
+
+    A `Read` of the file, or a `Grep`/`Glob` naming it, counts.
+    """
+    paths = read_paths_this_turn()
+    if paths is None:
+        return True
+
+    # **The comparison is by resolved path, not by substring.** Measured: `short in seen` allowed six
+    # bypasses — recording a `Read` of *another project's* `ARCHITECTURE.md`, of `ARCHITECTURE.md.bak`, of
+    # `/tmp/fake-ARCHITECTURE.md`, of a *directory* named `ARCHITECTURE.md`, and even a `Grep` whose pattern
+    # was the file name. Any of them satisfied "this document was opened", so the `Read:` claim cost nothing.
+    #
+    # A path that cannot be resolved is compared as text, so an odd entry can never crash the gate.
+    try:
+        wanted = document.resolve()
+    except (OSError, ValueError):
+        wanted = document
+    for seen in paths:
+        try:
+            candidate = Path(seen).resolve()
+        except (OSError, ValueError):
+            continue
+        if candidate == wanted:
+            return True
+    return False
+
+
+def drawing_is_template(project: Path) -> Path | None:
+    """The project's facts, drawing or flow file when it still holds TODO markers, else None.
+
+    A template loaded as fact is worse than no file, and a code edit must not land while the project still
+    says "describe me later". `AGENTS.md` is checked too: it is loaded as instructions on every turn.
+    Deleting a template is allowed — a project with no facts file is honest; one with a guessed file is not.
+
+    **`FLOW.md` is checked too, and it was the gap.** `first-run.py` writes it, but this function named only
+    the drawing — so a project could be code-edited with its flow file still a skeleton, and the file the
+    kit had just created was never read. It is listed only when the project keeps one; a project with no
+    flow file is not asked for one, which is the opt-in rule every gate here uses.
+    """
+    for name in (*hookkit.DESIGN_DOCS, hookkit.FACTS_FILE):
+        candidate = hookkit.doc(project, name)
+        # **A path that exists but is not a readable file is not a drawing that passed.** Measured: with
+        # `ARCHITECTURE.md` replaced by a directory, `is_file()` was false, the name was skipped, and a code
+        # edit was allowed — the blueprint existed and could not be read. Absent is different: a project that
+        # keeps no drawing is not asked for one, which is the opt-in rule.
+        if not candidate.exists():
+            continue
+        try:
+            text = candidate.read_text(errors="replace")
+        except OSError:
+            return candidate
+        if hookkit.is_template(text):
+            return candidate
+        # An empty document is a template that lost its markers — the same failure as an unreadable one.
+        if not text.strip():
+            return candidate
+    return None
+
+
+def main() -> int:
+    payload = hookkit.read_payload()
+
+    # **Refuse a payload it cannot judge — and this hook listens on two events.** Measured: an empty
+    # payload returned `allow`, so one changed shape would switch this guard off silently. But it is
+    # registered on `preToolUse` *and* `beforeShellExecution`: a tool call carries `tool_name`, a shell
+    # command carries `command` and no tool name at all. Requiring `tool_name` refused `grep Approved`,
+    # `cat WORKFLOW.md` and `sed -i 's/yes/no/'` — every read, and every revocation.
+    if not (payload.get("tool_name") or payload.get("command")):
+        return hookkit.deny(
+            "The understanding gate received no payload, so it could not check what was about to happen. "
+            "The action was refused rather than allowed unchecked. Restart the agent; if it repeats, the "
+            "hook's payload shape has changed.",
+            "Action refused: empty payload, with neither a `tool_name` nor a `command`. This gate is "
+            "registered on `preToolUse` and `beforeShellExecution`, both of which always carry one of "
+            "them, so the invocation is broken. Refusing is deliberate — a guard that cannot judge must "
+            "not allow.",
+        )
+
+    command = payload.get("command")
+    if isinstance(command, str) and shell_grants_approval(command):
+        return hookkit.deny(
+            "`Approved: yes` is the reader's word, and a shell command may not set it either.",
+            "Command refused: it would write `Approved: yes`. That line records the reader's agreement "
+            "to the plan. Writing it from a command is the same act as writing it from a tool call — "
+            "the agent agreeing with itself, and a command is never the way to set it. Show the plan and "
+            "ask the reader to type `approve`; then set the line with an edit to the state file.",
+        )
+
+    if hookkit.tool_name(payload) not in EDITING:
+        return hookkit.allow()
+
+    target = hookkit.edited_path(payload)
+
+    # **A path this gate cannot resolve must be refused, not allowed.** Measured: a `tool_input.path`
+    # containing a null byte made `Path(target).resolve()` raise, the hook printed a traceback and no
+    # decision, and Cursor applied `failClosed: false` — so an unapproved code edit went through. A guard
+    # whose own crash is the way past it is not a guard. Resolved once, here, so every use below shares
+    # one verdict and there is no second place to add the same `try`.
+    try:
+        gated = Path(target).resolve() if target else None
+    except (OSError, ValueError):
+        gated = None
+    if gated is None:
+        return hookkit.deny(
+            "That edit names a path this gate cannot read, so it cannot judge it.",
+            "Edit refused: the path in this call is malformed (it cannot be resolved). Correct the path "
+            "and retry. This gate refuses a path it cannot judge rather than letting an unchecked write "
+            "through — a missing decision would be treated as approval.",
+        )
+
+    # **The approval line is the reader's, so check it before the exemption.** The state file has to
+    # stay writable or the note can never be written, which is why it is exempt below — but that
+    # exemption is exactly what let an agent approve itself. Measured: `Approved: no` became `yes` in a
+    # tool call, and the code that followed was gated on a flag the agent had just set.
+    project_of_edit = hookkit.project_of_path(target)
+    if hookkit.governed(project_of_edit) and gated.name == hookkit.STATE_FILE:
+        if approved_by_this_edit(project_of_edit, payload):
+            if reader_said_approved():
+                after = text_after_edit(gated, payload)
+                spend_approval(project_of_edit, plan_fingerprint(after) if after is not None else None)
+            else:
+                return hookkit.deny(
+                    "`Approved: yes` is the reader's word, not the agent's. Ask them to reply "
+                    "`approved` in the chat, then carry on.",
+                    "Edit refused: this write would set `Approved: yes` itself. That line records the "
+                    "reader's agreement to the plan, and an agent that sets it has only agreed with "
+                    "itself. Show the plan and ask the reader to reply `approved`; then set the line and "
+                    "continue. The word is spent when used, so one approval cannot cover a second task.",
+                )
+
+    # **The state file is exempt again, but only after the approval guard has looked at it.** Measured:
+    # leaving it out of the exemption made a `Write` carrying a real restatement fail, because the file
+    # on disk had none yet — the gate could never be satisfied, which is the trap this kit exists to
+    # avoid. The guard above is what stops self-approval; the exemption below is what keeps the note
+    # writable.
+    # **A document is not product code — but a filled document is not a blank sheet either.** Measured: the
+    # suffix check exempted every `.md`, so the blueprint and the flow file could be rewritten with no
+    # restatement and no `Read:` claim, while the code that depends on them was gated. A project must be able
+    # to *create* its documents — `first-run.py` writes templates full of `TODO`s, and gating that would lock
+    # the door before the key exists. So the exemption follows the content, not the extension: a design
+    # document still holding `<!-- TODO:` is allowed; one that has been filled in is gated like the code that
+    # reads it. Other `.md` files (a README, a note) stay free — they cannot ship behaviour and a project must
+    # be able to write them.
+    design_names = {*hookkit.DESIGN_DOCS, "AGENTS.md"}
+    if gated.name in design_names:
+        try:
+            filled = not hookkit.is_template(gated.read_text(errors="replace"))
+        except OSError:
+            filled = False
+        if filled:
+            # Fall through to the restatement checks below, exactly as a code file does.
+            pass
+        else:
+            return hookkit.allow()
+    elif gated.suffix.lower() in {".md", ".txt", ".rst"} \
+            or "tests" in gated.parts or "templates" in gated.parts:
+        return hookkit.allow()
+
+    if exempt(target):
+        return hookkit.allow()
+    if project_of_edit is not None and gated.name == hookkit.STATE_FILE:
+        return hookkit.allow()
+
+    project = project_of_edit
+    # Not governed — either no project owns the path, or the project did not enrol.
+    if not hookkit.governed(project):
+        return hookkit.allow()
+
+    if not hookkit.understood(project):
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"Fill in `## What I understood` in `{where}` first. Paste these four lines and change the "
+            "words after each colon:\n"
+            "    Asked: what the reader wants, in plain words\n"
+            "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
+            "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
+            "    Docs: <the document this change writes>, or Docs unchanged because: <reason>",
+            f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
+            "placeholder. It needs four lines — `Asked:`, `Reused:` or `New because:`, `Read:` naming a "
+            "section of each design document, and `Docs:` saying what you wrote there (or "
+            "`Docs unchanged because: <reason>`). Write them, then retry. Their English may be uncertain "
+            "and a wrong guess costs a whole turn. **Before writing anything new, read the file map** — "
+            "`AGENTS.md` names what owns what, and `ARCHITECTURE.md` holds the rules; a helper that "
+            "already exists must be found, not re-invented.",
+        )
+
+    # **"I looked" must be written down.** Principles 8 and 9 say search first and follow the existing
+    # design, and both were prose. Measured: this repository has `el` in 9 files and `showError` in 8,
+    # and five copies were missed when one was fixed. The gate cannot judge the reasoning; it can require
+    # that a claim exists for the reader to contradict.
+    # **The drawing comes first.** Measured: a code edit was allowed while `ARCHITECTURE.md` still held
+    # TODO markers, so the first-run hook's drawing could be ignored for ever. This is the step that makes
+    # the drawing the first job rather than an optional note.
+    template = drawing_is_template(project)
+    if template is not None:
+        where = f"{project.name}/{hookkit.DOCS}/{template.name}"
+        kind, answers = {
+            hookkit.FACTS_FILE: ("facts file", "where the truth lives, how a change is released and tested, "
+                                               "which file owns what, and what has already broken twice."),
+            "FLOW.md": ("flow document", "where a click goes, file by file, and the traces that matter."),
+        }.get(template.name, ("drawing", "layout, data, invariants, logging, and the traps already recorded."))
+        return hookkit.deny(
+            f"`{where}` is still a template. Read the code and fill it in — {answers}"
+            " Code changes once it holds real answers.",
+            f"Edit blocked: {where} still contains `<!-- TODO:` markers, so the project has no {kind} "
+            "to check a change against. This is the first job in a project: read enough of the code to "
+            "answer its headings, then delete each marker. Delete any heading you cannot answer from "
+            "evidence rather than guessing — a wrong heading is loaded as fact on every turn.",
+        )
+
+    # **What was read, not just what was concluded.** Measured: a real session read 104 of 3,231 lines of
+    # its design file and never opened its flow file. A `Read:` line naming the sections used is a claim a
+    # reader can falsify quickly; an agent skimming cannot produce one by accident.
+    claim_text = read_claim(project)
+    needed = needs_documents(project, Path(target))
+    missing = [name for name in needed if name not in claim_text]
+    if missing:
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        listed = ", ".join(f"`{name}`" for name in missing)
+        return hookkit.deny(
+            f"`{where}` does not say what you read from {listed}. Add a line naming the sections, e.g. "
+            "`Read: ARCHITECTURE.md — invariants 2, 15; logging`.",
+            f"Edit blocked: the restatement in {where} has no `Read:` line for {listed}. The project "
+            "keeps those documents so a change can be checked against them, and a section named in the "
+            "restatement is something the reader can verify in seconds. Write what you took from each "
+            "file — invariant numbers, section names, trace numbers — not just that you opened it.",
+        )
+
+    # **Naming the file is not reading it.** Measured: `Read: ARCHITECTURE.md and FLOW.md` was accepted,
+    # so the claim cost one line and said nothing about what either document contains. The line must say
+    # what was taken from it — a section, an invariant number, a trace.
+    unnamed = [name for name in needed
+               if not SECTION_CLAIM.search(claim_for_document(claim_text, name))
+               # The skeleton's `<the sections you used>` is a placeholder, not a claim. Measured: the
+               # hint line in every new WORKFLOW.md satisfied the section test by containing a separator.
+               or "<" in claim_for_document(claim_text, name)]
+    if unnamed:
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        listed = ", ".join(f"`{name}`" for name in unnamed)
+        return hookkit.deny(
+            f"`{where}` names {listed} but not what you read in it. Say the section, e.g. "
+            "`Read: ARCHITECTURE.md — invariants 2, 15; logging`.",
+            f"Edit blocked: the `Read:` line for {listed} names the file and nothing in it. A document "
+            "exists so a change can be checked against what it says; naming it proves only that the name "
+            "was typed. Write the sections, invariant numbers or traces you actually used.",
+        )
+
+    # **A claim is checked against what the turn actually did.** Measured in a real session: both design
+    # documents were written and then never opened again — zero `Read` calls — while the hooks kept being
+    # edited, and every check passed. The restatement said what was read; nothing asked whether it was opened.
+    # This does: every document this edit requires must appear in this turn's `Read` (or `Grep`/`Glob`) calls,
+    # as recorded by `read-journal.py`.
+    # `AGENTS.md` is exempt, because the IDE injects it with no `Read` at all — measured, a session quoted it
+    # word for word with zero reads, so requiring one would refuse correct work.
+    #
+    # `needs_documents()` returns lower-cased *names* (`architecture.md`), while the journal holds full
+    # paths — measured: comparing the two refused an edit whose journal plainly held both reads. The
+    # name is mapped back to its file here, once.
+    #
+    # **The document being edited is excluded, or the rule is circular.** Measured: once a filled design
+    # document became gated, editing `ARCHITECTURE.md` demanded a `Read:` of `ARCHITECTURE.md` — which an
+    # agent can satisfy by opening the file it is about to save, so it proves nothing and costs a turn.
+    unopened = [name for name in needed
+                if document_name(project, name) != gated.name
+                and not opened_this_turn(payload, hookkit.doc(project, document_name(project, name)), project)]
+    if unopened:
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        listed = ", ".join(f"`{name}`" for name in unopened)
+        return hookkit.deny(
+            f"Open {listed} in this turn before editing code — the restatement says what you read from it, "
+            "but nothing in this session shows it was opened.",
+            f"Edit blocked: the `Read:` claim in {where} names {listed}, and this turn's record holds "
+            "no `Read` of it. Read the file (or `Grep` it for the sections you need), then retry. A "
+            "restatement copied from memory is exactly the drift those documents exist to prevent — and "
+            "this is the check that makes the claim mean something.",
+        )
+
+    # **The document must be updated, not only read.** Measured: with the restatement filled and the work
+    # approved, a code edit was allowed and `ARCHITECTURE.md` was never touched — so the drawing kept
+    # describing the behaviour that had just changed. A document written to be understood before a change
+    # has to hold the change afterwards, or it is a lie nobody notices for months.
+    #
+    # **Editing the document itself satisfies this.** Measured: once a filled design document became gated,
+    # rewriting its `## Modules` section was refused for having no `Docs:` line — but the edit *is* the
+    # documentation. The claim exists to prove a document moved with the code; when the edit is to the
+    # document, it has moved by definition.
+    if gated.name not in design_names and updated_claim(project) == "missing":
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"`{where}` does not say what this change writes into the design documents. Add one line: "
+            "`Docs: ARCHITECTURE.md — the Chat section, the new rule`, or "
+            "`Docs unchanged because: <why nothing there is now wrong>`.",
+            f"Edit blocked: the restatement in {where} says what you read but not what you changed in a "
+            "document. A design document that keeps describing the old behaviour is worse than none: the "
+            "next reader trusts it. Add `Docs: <file> — <what changed>` in this same change, or "
+            "`Docs unchanged because: <reason>` when nothing in it is now wrong.",
+        )
+
+    claim = reused_or_new(project)
+    if claim == "missing":
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"`{where}` does not say what already does this job. Add one line to the restatement: "
+            "`Reused: <file> `function`` when something exists, or `New because: <why nothing fits>`.",
+            f"Edit blocked: the restatement in {where} names no existing code. Before adding anything, "
+            "find what already does it — `AGENTS.md` says which file owns what, `ARCHITECTURE.md` holds "
+            "the rules. Then write either `Reused: <path> ``<name>``` or `New because: <reason>`. A "
+            "second copy of a helper drifts from the first: five of eight `showError` copies were "
+            "missed when the other three were fixed.",
+        )
+
+    # **Approval before code, at the edit and not only at the deploy.** Measured: fifteen edits went into
+    # one project's file while its state said `Phase: PLAN`, `Approved: no`, because only
+    # `gate-release.py` looked at that line and it guards restarts. A document is not code — writing the
+    # restatement or the release page is how a plan gets agreed, so those stay free.
+    approved = hookkit.read_state(project).get("approved", "").lower().split()
+    approved = approved[0] if approved else ""
+    in_templates = "templates" in Path(target).parts
+    if approved and approved != "yes" and not in_templates and Path(target).suffix.lower() in CODE_SUFFIXES:
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"{where} says `Approved: no`. Read the plan in it; if you agree, type `approve` in the chat "
+            "and the AI will carry on.",
+            f"Edit blocked: {where} does not record approval. Rule 4 says stop for the reader's word "
+            "before writing code. Show the plan and ask the reader to type `approve`; after they do, set "
+            "`Approved: yes` in that file yourself and retry. Never ask the reader to edit the file.",
+        )
+
+    # **A plan changed after the reader approved it is a plan they have not seen.** No fingerprint kept (an
+    # approval from before this check, or a state file it could not read) means "cannot tell", not "refuse".
+    if approved == "yes" and not in_templates and Path(target).suffix.lower() in CODE_SUFFIXES:
+        kept = approved_plan(project)
+        try:
+            current = plan_fingerprint(hookkit.state_path(project).read_text(errors="replace"))
+        except OSError:
+            current = kept
+        if kept and current != kept:
+            if reader_said_approved():
+                spend_approval(project, current)
+            else:
+                where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+                return hookkit.deny(
+                    f"The plan in {where} changed after you approved it. The AI must show you what changed "
+                    "and wait for `approve` again.",
+                    f"Edit blocked: the restatement in {where} is not the one the reader approved (plan "
+                    f"{kept}, now {current}). Show the reader what changed in the plan, in plain words, and "
+                    "ask them to type `approve`; then retry. Filling in `Read:`, `Docs:`, `Tested:` or `Log:` "
+                    "does not count as a change.",
+                )
+
+    return hookkit.allow()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
