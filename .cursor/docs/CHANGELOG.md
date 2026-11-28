@@ -3,6 +3,12 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.64
+
+**When the request is unclear: be specific, translate, or give choices.** Written into `rules.mdc` (rule 4 and
+Replying). No hook — the old ambiguous-prompt and non-English checks were deleted in `.44` after false fires.
+Tried in chat first: "be free to work" → choices; Chinese → English shown back.
+
 ## 2026-11-25.63
 
 **`rules.mdc`: the "change a hook" row points at the right document.** The README says what each hook does;

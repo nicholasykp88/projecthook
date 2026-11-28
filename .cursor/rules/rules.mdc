@@ -46,7 +46,11 @@ part. A project that has no document for a job is not asked for one.
    behaviour. When a fix is deployed, prove it arrived. If you were wrong, say so plainly.
 4. **Ask, then act.** Show what you understood: structure, root cause, plan, files, risks — and a
    `Security:` line saying what the change exposes and how it is handled, or `Security: none because …`.
-   Then stop for approval. When the reader's English is unclear, restate it and let them confirm.
+   Then stop for approval.
+   **When the request is unclear** (prose — no hook):
+   1. Ambiguous English, or anything that needs a guess → ask them to be specific. Do not guess.
+   2. They wrote in another language → translate, show the English back, wait for confirm.
+   3. The request is too broad → give numbered choices. Wait for their pick.
 
    **How approval is given — and the agent writes the line.** The reader types **`approve`** in the chat.
    `remember-prompt.py` records it, and `gate-understanding.py` then lets **you** set `Approved: yes` in
@@ -88,7 +92,7 @@ part. A project that has no document for a job is not asked for one.
 - **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command
   run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
 - **Always reply in English**, whatever language the code, logs or the question are in. Prose — no hook checks it.
-- When the user's English is unclear, restate what you understood before answering. Prose — no hook checks it.
+- **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
 - **End every reply with what the reader does next.** The last lines say, in plain words: the exact command to
  run or word to type, anything they must not do, or "nothing — it is finished". One action per line. Measured:
  the reader had to ask "what should I do?" after a reply whose next step was buried mid-message. Prose — no
