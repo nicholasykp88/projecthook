@@ -93,6 +93,13 @@ part. A project that has no document for a job is not asked for one.
   run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
 - **Always reply in English**, whatever language the code, logs or the question are in. Prose — no hook checks it.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
+- **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
+- **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
+  (The plan's `Security:` line stays too.)
+- **Word Wise for hard English.** The first time a hard word appears in a reply, add a short Chinese gloss
+  in parentheses, e.g. `approve (批准)`. Ordinary words stay plain. Keep under 70 lines.
+- **When the reader changes topic.** Say `Stopping X. Starting Y.` Park the old plan; do not mix both.
+  New code needs a new `approve`. A short aside ("sorry, wrong window") is not a topic change.
 - **End every reply with what the reader does next.** The last lines say, in plain words: the exact command to
   run or word to type, anything they must not do, or "nothing — it is finished". One action per line. Measured:
   the reader had to ask "what should I do?" after a reply whose next step was buried mid-message. Prose — no

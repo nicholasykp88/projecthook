@@ -3,6 +3,11 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.66
+
+**Four reply rules in `rules.mdc`:** short/firm/clear; name the risk in the reply; Word Wise (Chinese gloss for
+a hard English word once); topic change → `Stopping X. Starting Y.` (a short aside is not a topic change).
+
 ## 2026-11-25.65
 
 **After every successful restart, end with a fixed `Released:` block.** Stamp, SVN revision and time in one
