@@ -3,6 +3,12 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.57
+
+**The two prompts in `install-mustdo.txt` now say who they are for.** "This project is new. Fill in three
+documents" read as an order to the programmer. Both headings now say: paste this into the Cursor chat, only if
+the AI did not start by itself — the AI fills in the documents, you do nothing else. The prompt text is unchanged.
+
 ## 2026-11-25.56
 
 **`install-mustdo.txt` now gives instructions, not explanations (291 lines down to 260).** Every step is numbered

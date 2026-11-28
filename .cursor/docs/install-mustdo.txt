@@ -174,7 +174,9 @@ THE FOUR DOCUMENTS (in each project's .cursor/docs/)
     CHANGELOG.md     what changed in each release                  added to, never rewritten
 
 
-PROMPT A — THE PROJECT ALREADY HAS CODE (fallback only)
+PROMPT A — THE PROJECT ALREADY HAS CODE
+PASTE THIS INTO THE CURSOR CHAT (only if the AI did not start by itself).
+You do nothing else: the AI reads it and fills in the documents.
 ========================================== COPY FROM HERE ==========================================
 This project already has code and the kit created three empty documents in .cursor/docs/. Fill them from
 what the code actually says — by discovery, not invention. The three are ARCHITECTURE.md, FLOW.md and AGENTS.md.
@@ -239,7 +241,9 @@ Then write the documents, replacing every <!-- TODO: -->:
 =========================================== COPY TO HERE ==============================================
 
 
-PROMPT B — THE PROJECT IS NEW AND EMPTY (fallback only)
+PROMPT B — THE PROJECT IS NEW AND EMPTY
+PASTE THIS INTO THE CURSOR CHAT (only if the AI did not start by itself).
+You do nothing else: the AI reads it and fills in the documents.
 ========================================== COPY FROM HERE ==========================================
 This project is new. Fill in three documents in .cursor/docs/ with what you can establish and mark the rest
 "unknown — decided when written":
