@@ -18,6 +18,19 @@ trap 'rm -rf "$PROBE"' EXIT
 PASS=0
 FAIL=0
 
+# **The suite runs on macOS too, whose `sed`, `stat` and hash tool differ from Linux.** Measured on a Mac: a bare
+# `sed -i` printed `invalid command code f` and left every fixture unchanged, and 23 checks failed for the suite's
+# reasons, not the kit's. These three are the only forms the checks below use.
+sed_i() {  # sed_i <script> <file> — edit in place; `-i.bak` is the form GNU and BSD sed both accept
+  sed -i.bak "$1" "$2" && rm -f "$2.bak"
+}
+file_hash() {  # reads stdin, prints its md5
+  if command -v md5sum >/dev/null 2>&1; then md5sum | cut -d' ' -f1; else md5 -q; fi
+}
+file_mode() {  # file_mode <file> — the permission bits, e.g. 600
+  python3 -c 'import os, sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$1"
+}
+
 check() {
   # check <label> <expected> <hook> <json>
   local label="$1" want="$2" hook="$3" payload="$4" got
@@ -357,10 +370,10 @@ check "a restatement naming the existing code -> allowed" allow gate-understandi
 
 # **The plan names what the change risks.** Measured: no restatement in five projects said anything about
 # security, and the reader approved plans without seeing it. Only this line differs between the two cases.
-sed -i 's/ Security: none because it is a test fixture\././' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+sed_i 's/ Security: none because it is a test fixture\././' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
 check "a restatement with no Security line -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
-sed -i 's/`alertFor`\./`alertFor` Security: none because it is a test fixture./' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+sed_i 's/`alertFor`\./`alertFor` Security: none because it is a test fixture./' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
 check "'Security: none because …' -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
@@ -1359,7 +1372,7 @@ KITDIR="$READGATE/.cursor/hooks" check "a real prompt starts a new turn -> refus
 # covers the new plan; and an approval with no fingerprint (an older install) is not refused.
 PLANGATE="$PROBE/plangate"
 command cp -a "$READGATE" "$PLANGATE"
-sed -i 's/^Approved: yes/Approved: no/' "$PLANGATE/.cursor/docs/WORKFLOW.md"
+sed_i 's/^Approved: yes/Approved: no/' "$PLANGATE/.cursor/docs/WORKFLOW.md"
 PG_HOOKS="$PLANGATE/.cursor/hooks"
 PG_STATE="$PLANGATE/.cursor/docs/WORKFLOW.md"
 rm -f "$PG_HOOKS/.approval.json"
@@ -1369,12 +1382,12 @@ pg_code() { KITDIR="$PG_HOOKS" check "$1" "$2" gate-understanding.py \
 printf '{"prompt": "approve"}' | python3 "$PG_HOOKS/remember-prompt.py" >/dev/null 2>&1
 KITDIR="$PG_HOOKS" check "the approved plan's line is set" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PG_STATE\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
-sed -i 's/^Approved: no/Approved: yes/' "$PG_STATE"
+sed_i 's/^Approved: no/Approved: yes/' "$PG_STATE"
 pg_reads
 pg_code "code under the approved plan -> allowed" allow
 printf -- '- Tested: cart -> ok\n  second line of the result\n- Log: grep cart decisions.log\n' >> "$PG_STATE"
 pg_code "evidence lines added -> still allowed" allow
-sed -i 's/^- Asked: t$/- Asked: t, and also move the boxes/' "$PG_STATE"
+sed_i 's/^- Asked: t$/- Asked: t, and also move the boxes/' "$PG_STATE"
 pg_code "the plan changed after approve -> refused" deny
 printf '{"prompt": "approve"}' | python3 "$PG_HOOKS/remember-prompt.py" >/dev/null 2>&1
 pg_reads
@@ -1388,7 +1401,7 @@ else
   FAIL=$((FAIL + 1))
 fi
 printf '{"approved": false}' > "$PG_HOOKS/.approval.json"
-sed -i 's/move the boxes/move the boxes again/' "$PG_STATE"
+sed_i 's/move the boxes/move the boxes again/' "$PG_STATE"
 pg_code "no fingerprint kept -> allowed, cannot tell" allow
 
 # **The comparison is by resolved path, not by substring — five bypasses were measured.** Each line below
@@ -1538,7 +1551,7 @@ else
 fi
 # **A project with no stamp records the deploy and no release.** An empty `Release:` line would read as a
 # release that was lost; `bot`, `newbot` and `diagram` keep no `release:` line.
-sed -i '/^Release:/d' "$RESET/.cursor/docs/WORKFLOW.md"
+sed_i '/^Release:/d' "$RESET/.cursor/docs/WORKFLOW.md"
 python3 - "$RESET" <<'PY'
 import sys
 from pathlib import Path
@@ -1784,9 +1797,9 @@ IDEM="$PROBE/idem"
 mkdir -p "$IDEM/.cursor/docs"
 printf '## What I understood\n\n- x\n' > "$IDEM/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$IDEM" >/dev/null 2>&1
-snap1="$(md5sum "$IDEM/.cursor/hooks.json" 2>/dev/null | cut -d' ' -f1)"
+snap1="$(file_hash < "$IDEM/.cursor/hooks.json" 2>/dev/null)"
 out2="$("$KIT/install.sh" "$IDEM" 2>&1)"
-snap2="$(md5sum "$IDEM/.cursor/hooks.json" 2>/dev/null | cut -d' ' -f1)"
+snap2="$(file_hash < "$IDEM/.cursor/hooks.json" 2>/dev/null)"
 if [ "$snap1" = "$snap2" ] && printf '%s' "$out2" | grep -q '0 added'; then
   printf '  PASS  %-46s unchanged, 0 added\n' "a second install changes nothing"
   PASS=$((PASS + 1))
@@ -1891,13 +1904,13 @@ else
 fi
 
 # A second run must not touch any of them.
-before_all="$(cat "$FIRST/.cursor/docs/WORKFLOW.md" "$FIRST/.cursor/docs/ARCHITECTURE.md" "$FIRST/.cursor/docs/FLOW.md" "$FIRST/.cursor/docs/AGENTS.md" 2>/dev/null | md5sum)"
+before_all="$(cat "$FIRST/.cursor/docs/WORKFLOW.md" "$FIRST/.cursor/docs/ARCHITECTURE.md" "$FIRST/.cursor/docs/FLOW.md" "$FIRST/.cursor/docs/AGENTS.md" 2>/dev/null | file_hash)"
 python3 -c "
 import json, subprocess, sys
 payload = json.dumps({'workspace_roots': ['$FIRST']})
 subprocess.run([sys.executable, '$FIRST/.cursor/hooks/first-run.py'], input=payload, capture_output=True, text=True)
 "
-after_all="$(cat "$FIRST/.cursor/docs/WORKFLOW.md" "$FIRST/.cursor/docs/ARCHITECTURE.md" "$FIRST/.cursor/docs/FLOW.md" "$FIRST/.cursor/docs/AGENTS.md" 2>/dev/null | md5sum)"
+after_all="$(cat "$FIRST/.cursor/docs/WORKFLOW.md" "$FIRST/.cursor/docs/ARCHITECTURE.md" "$FIRST/.cursor/docs/FLOW.md" "$FIRST/.cursor/docs/AGENTS.md" 2>/dev/null | file_hash)"
 if [ "$before_all" = "$after_all" ]; then
   printf '  PASS  %-46s unchanged\n' "a second session leaves all four alone"
   PASS=$((PASS + 1))
@@ -2036,7 +2049,7 @@ printf '\n# MY OWN CHANGE\n' >> "$UPG/.cursor/hooks/nudge-reply.py"
 printf '# the firm own hook\n' > "$UPG/.cursor/hooks/firm-own.py"
 # A dropped hook nobody edited: its manifest hash still matches, so nothing in it is worth a backup.
 printf '# dropped, untouched\n' > "$UPG/.cursor/hooks/clean-old.py"
-printf '%s %s\n' "$(md5sum < "$UPG/.cursor/hooks/clean-old.py" | cut -d' ' -f1)" ".cursor/hooks/clean-old.py" \
+printf '%s %s\n' "$(file_hash < "$UPG/.cursor/hooks/clean-old.py")" ".cursor/hooks/clean-old.py" \
   >> "$UPG/.cursor/hooks/.kit-manifest"
 # A dropped hook whose file is already gone — deleted by a patch — but still registered.
 printf '%s %s\n' "0123456789abcdef0123456789abcdef" ".cursor/hooks/gone-hook.py" >> "$UPG/.cursor/hooks/.kit-manifest"
@@ -2063,9 +2076,9 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-snapshot="$(md5sum "$UPG/.cursor/hooks/nudge-reply.py" | cut -d' ' -f1)"
+snapshot="$(file_hash < "$UPG/.cursor/hooks/nudge-reply.py")"
 "$KIT/install.sh" --check "$UPG" >/dev/null 2>&1
-if [ "$(md5sum "$UPG/.cursor/hooks/nudge-reply.py" | cut -d' ' -f1)" = "$snapshot" ]; then
+if [ "$(file_hash < "$UPG/.cursor/hooks/nudge-reply.py")" = "$snapshot" ]; then
   printf '  PASS  %-46s writes nothing\n' "--check is read-only"
   PASS=$((PASS + 1))
 else
@@ -2230,6 +2243,39 @@ if [ -n "$named" ] && [ -f "$SHEET/$named" ]; then
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s %s\n' "the first session names the sheet where it is" "${named:-no path named} is not there"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A kit file removed after the install is reported, and the release gate refuses in words.** Measured on a Mac:
+# `git checkout project` deleted `.cursor/hooks/svn.py`, no session said so, and `gate-release.py` died on
+# `import svn` with a traceback. The manifest must also carry real hashes, which on a Mac come from `md5 -q`.
+GONE="$PROBE/gone"
+mkdir -p "$GONE"
+"$KIT/install.sh" "$GONE" >/dev/null 2>&1
+if [ "$(grep -cvE '^[0-9a-f]{32} ' "$GONE/.cursor/hooks/.kit-manifest")" = "0" ]; then
+  printf '  PASS  %-46s %s\n' "every manifest line carries a real hash" "md5sum or md5 -q"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "every manifest line carries a real hash" "$(head -1 "$GONE/.cursor/hooks/.kit-manifest")"
+  FAIL=$((FAIL + 1))
+fi
+rm -f "$GONE/.cursor/hooks/svn.py"
+told="$(printf '{"workspace_roots": ["%s"]}' "$GONE" | python3 "$GONE/.cursor/hooks/first-run.py" 2>/dev/null \
+  | python3 -c "import json, sys; print(json.load(sys.stdin).get('additional_context', ''))" 2>/dev/null)"
+if grep -q '`.cursor/hooks/svn.py`' <<< "$told" && grep -qF "install.sh --force $GONE" <<< "$told"; then
+  printf '  PASS  %-46s %s\n' "a session names a kit file removed since" "svn.py, with the reinstall command"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a session names a kit file removed since" "${told:0:120}"
+  FAIL=$((FAIL + 1))
+fi
+gate_out="$(printf '{"command":"systemctl restart gone"}' | python3 "$GONE/.cursor/hooks/gate-release.py" 2>&1)"
+if grep -q '"permission": "deny"' <<< "$gate_out" && grep -q 'svn.py` is missing' <<< "$gate_out" \
+   && ! grep -q 'Traceback' <<< "$gate_out"; then
+  printf '  PASS  %-46s %s\n' "a missing svn.py refuses a restart in words" "no traceback"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a missing svn.py refuses a restart in words" "${gate_out:0:120}"
   FAIL=$((FAIL + 1))
 fi
 
@@ -2571,7 +2617,7 @@ else
   printf '  FAIL  %-46s %s\n' "the installer declares the drift check to refuse" "$(grep '^Docs:' "$DL/.cursor/docs/WORKFLOW.md")"
   FAIL=$((FAIL + 1))
 fi
-sed -i 's|^Docs: python3 \.cursor/hooks/check-drift\.py --check \.$|Docs: python3 .cursor/hooks/check-drift.py .|' "$DL/.cursor/docs/WORKFLOW.md"
+sed_i 's|^Docs: python3 \.cursor/hooks/check-drift\.py --check \.$|Docs: python3 .cursor/hooks/check-drift.py .|' "$DL/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" --force "$DL" >/dev/null 2>&1
 if grep -qxF "$DL_LINE" "$DL/.cursor/docs/WORKFLOW.md" && [ "$(grep -c 'check-drift' "$DL/.cursor/docs/WORKFLOW.md")" = 1 ]; then
   printf '  PASS  %-46s upgraded once\n' "the old drift line gains --check"
@@ -2580,7 +2626,7 @@ else
   printf '  FAIL  %-46s %s\n' "the old drift line gains --check" "$(grep '^Docs:' "$DL/.cursor/docs/WORKFLOW.md" | tr '\n' ' ')"
   FAIL=$((FAIL + 1))
 fi
-sed -i 's|^Docs: python3 \.cursor/hooks/check-drift\.py --check \.$|Docs: python3 .cursor/hooks/check-drift.py docs|' "$DL/.cursor/docs/WORKFLOW.md"
+sed_i 's|^Docs: python3 \.cursor/hooks/check-drift\.py --check \.$|Docs: python3 .cursor/hooks/check-drift.py docs|' "$DL/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" --force "$DL" >/dev/null 2>&1
 if grep -qxF 'Docs: python3 .cursor/hooks/check-drift.py docs' "$DL/.cursor/docs/WORKFLOW.md"; then
   printf '  PASS  %-46s untouched\n' "a project's own drift line is left alone"
@@ -2780,11 +2826,11 @@ Next: -
 - Log: FLOW fixture
 EOF
 sv_out="$("$KIT/install.sh" "$SV" 2>&1)"; sv_rc=$?
-if [ "$(stat -c '%a' "$SV/.cursor/svn.conf" 2>/dev/null)" = "600" ]; then
+if [ "$(file_mode "$SV/.cursor/svn.conf" 2>/dev/null)" = "600" ]; then
   printf '  PASS  %-46s mode 600\n' "install writes svn.conf, root-only"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s %s\n' "install writes svn.conf, root-only" "$(stat -c '%a' "$SV/.cursor/svn.conf" 2>&1)"
+  printf '  FAIL  %-46s %s\n' "install writes svn.conf, root-only" "$(file_mode "$SV/.cursor/svn.conf" 2>&1)"
   FAIL=$((FAIL + 1))
 fi
 if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 4 (SVN) — .*has no url' <<< "$sv_out" \
@@ -2804,7 +2850,7 @@ else
   FAIL=$((FAIL + 1))
 fi
 for doc in ARCHITECTURE FLOW AGENTS; do printf '# %s\n\nfilled from the code\n' "$doc" > "$SV/.cursor/docs/$doc.md"; done
-sed -i '/check-drift/d' "$SV/.cursor/docs/WORKFLOW.md"
+sed_i '/check-drift/d' "$SV/.cursor/docs/WORKFLOW.md"
 sv_check="$("$KIT/install.sh" --check "$SV" 2>&1)"; sv_rc=$?
 if [ "$sv_rc" -eq 1 ] && grep -q '^  ERROR  STEP 1' <<< "$sv_check" && grep -q 'This copy is current' <<< "$sv_check"; then
   printf '  PASS  %-46s ERROR, exit 1\n' "--check reports install-mustdo too (STEP 1)"
@@ -2831,7 +2877,7 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
     FAIL=$((FAIL + 1))
   fi
   printf 'key\n' > "$PROBE/open.pem"; chmod 644 "$PROBE/open.pem"
-  sed -i "s|^pem:.*|pem: $PROBE/open.pem|" "$SV/.cursor/svn.conf"
+  sed_i "s|^pem:.*|pem: $PROBE/open.pem|" "$SV/.cursor/svn.conf"
   open_out="$(python3 "$KIT/svn.py" check "$SV" 2>&1)"
   if grep -q 'can be read by other users' <<< "$open_out"; then
     printf '  PASS  %-46s refused\n' "a pem other users can read is an error"
@@ -2840,11 +2886,11 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
     printf '  FAIL  %-46s accepted\n' "a pem other users can read is an error"
     FAIL=$((FAIL + 1))
   fi
-  sed -i 's|^pem:.*|pem:|' "$SV/.cursor/svn.conf"
+  sed_i 's|^pem:.*|pem:|' "$SV/.cursor/svn.conf"
   # Measured: organization's svn.conf held projectHook's url, and `check` passed.
-  sed -i "s|^url:.*|url: file://$PROBE/repos/projecthook|" "$SV/.cursor/svn.conf"
+  sed_i "s|^url:.*|url: file://$PROBE/repos/projecthook|" "$SV/.cursor/svn.conf"
   wrong_out="$(python3 "$KIT/svn.py" check "$SV" 2>&1)"; wrong_rc=$?
-  sed -i "s|^url:.*|url: file://$PROBE/repos/svnproj|" "$SV/.cursor/svn.conf"
+  sed_i "s|^url:.*|url: file://$PROBE/repos/svnproj|" "$SV/.cursor/svn.conf"
   if [ "$wrong_rc" -eq 1 ] && grep -q "names the repository 'projecthook', but this project is 'svnproj'" <<< "$wrong_out"; then
     printf '  PASS  %-46s refused\n' "another project's repository is an error"
     PASS=$((PASS + 1))
@@ -3008,7 +3054,7 @@ module.record_deploy(Path('.'), '', '2026-01-02 09:00', svn.revision(Path('.')))
   # The reader chose "report only": a project with no url is reported by the installer, never refused here.
   printf 'changed\n' >> "$SV/app/main.py"
   cp "$SV/.cursor/svn.conf" "$PROBE/svn.conf.saved"
-  sed -i 's|^url:.*|url:|' "$SV/.cursor/svn.conf"
+  sed_i 's|^url:.*|url:|' "$SV/.cursor/svn.conf"
   gate_out="$(sv_gate)"
   if [ "$gate_out" = "allow " ]; then
     printf '  PASS  %-46s allowed\n' "a project with no url is not refused by the gate"

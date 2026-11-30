@@ -21,17 +21,17 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | hook | event | what it does |
 |---|---|---|
 | `gate-understanding.py` | before a write, and before a shell command | refuses a code edit until the plan in `## What I understood` is complete (table below), approved for the plan as it now reads, and the design documents are no longer templates; refuses the agent setting `Approved: yes` before the reader typed `approve` |
-| `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules and `hooks.json`; **asks the reader** before a shell command that writes into `.cursor/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a shell write to `.approval.json`, `reads.log` or `decisions.log` |
+| `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules and `hooks.json`; **asks the reader** before a shell command that writes into `.cursor/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a shell write to `.approval.json`, `reads.log` or `decisions.log`; a refused hook edit points to the bug-report page, because a local fix is overwritten by the next install |
 | `gate-release.py` | before a service restart | refuses unless the release is documented — phase, approval, plan, `Tested:` and `Log:` at `VERIFY`/`RELEASE`, the project's `Docs:` checks, the stamp files it keeps, and nothing uncommitted in SVN — then **asks the reader** |
 | `gate-release.py` | after a service restart ran | records the release (and the SVN revision) and resets the task to PLAN |
 | `remember-prompt.py` | when a prompt is sent | `approve` / `approved` / `I approve` sets the approval; a short `stop`, `cancel` or `not approved` clears it |
 | `read-journal.py` | after any tool call | records this turn's `Read`/`Grep`/`Glob`/`Shell` calls, so a claim can be checked against what happened |
 | `nudge-reply.py` | when a reply ends | asks for a corrected reply when it is over 70 lines, has no TLDR, or claims a check with no command run this turn |
-| `first-run.py` | when a new chat starts | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code |
+| `first-run.py` | when a new chat starts | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code; names any kit file in `.kit-manifest` that is gone (a `git checkout` can delete one) with the command that restores it |
 
 | tool | what it does |
 |---|---|
-| `svn.py` | `check`, `checkout`, `status`, `commit`, `log`, `diff`, `revert` for this project, from `.cursor/svn.conf`; `commit` refuses data and secret files by name and secret-shaped added lines (key, token, password) |
+| `svn.py` | `check`, `checkout`, `status`, `commit`, `log`, `diff`, `revert` for this project, from `.cursor/svn.conf`; `commit` refuses data and secret files by name and secret-shaped added lines (key, token, password); with no `svn` installed it names the install command for the machine (`brew`, `apt` or `dnf`) |
 | `check-drift.py` | checks a design document's file-map line counts and `file.py:123` citations against the files |
 
 `hookkit.py` is what the hooks share. Change it, not seven copies.

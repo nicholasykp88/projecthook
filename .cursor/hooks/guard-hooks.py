@@ -245,12 +245,16 @@ def main() -> int:
             )
         return hookkit.allow()
 
+    # **A kit bug found in an installed copy belongs upstream.** Measured on a Mac: the agent found real bugs in
+    # `verify.sh` and offered to fix them locally — a fix the next `install.sh --force` would erase.
     return hookkit.deny(
         "The hooks in `.cursor/hooks/` are the guardrails, and an agent may not edit its own. "
-        "Ask the reader to change them, or make the change outside a tool call.",
+        f"If this is a bug in the kit, report it at {hookkit.REPORT_BUG} with the failing lines — never "
+        "`svn.conf`, a key, or `decisions.log`.",
         "Edit refused: `.cursor/hooks/` holds the hooks that govern this workspace, including this "
         "one. Changing them from a tool call would let the agent weaken the rules that apply to it. "
-        "Explain what you think should change and let the reader make the edit.",
+        "If you found a kit bug, do not offer to patch this copy — the next install overwrites it. Tell the "
+        f"reader to report it at {hookkit.REPORT_BUG}, and give them the failing lines to paste.",
     )
 
 

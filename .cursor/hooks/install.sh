@@ -57,6 +57,16 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 2
 fi
 
+# **macOS has no `md5sum`; it has `md5 -q`.** Measured on a Mac install: every hash in `.kit-manifest` was
+# empty, so an upgrade could no longer tell an untouched file from an edited one. Reads stdin, prints the hash.
+file_hash() {
+  if command -v md5sum >/dev/null 2>&1; then
+    md5sum | cut -d' ' -f1
+  else
+    md5 -q
+  fi
+}
+
 # **One command for a folder of projects.** Measured: a firm with five projects ran the installer five times
 # and `--check` five times, which is where "which copy is stale?" gets answered by hand or not at all. When the
 # target *holds* enrolled projects and is not one itself, this runs the same install once per project and
@@ -483,7 +493,7 @@ keep_if_edited() {
   local destination="$1" path="$2" what="$3" recorded
   recorded="$(recorded_hash "$path")"
   [ -n "$recorded" ] || { keep_copy "$destination" "$what"; return 0; }
-  if [ "$(md5sum < "$destination" | cut -d' ' -f1)" = "$recorded" ]; then
+  if [ "$(file_hash < "$destination")" = "$recorded" ]; then
     return 0
   fi
   keep_copy "$destination" "$what — this differs from what the kit installed"
@@ -539,7 +549,7 @@ $path"
     destination="$TARGET/$path"
     [ -e "$destination" ] || continue
     # A copy that still matches the manifest is the kit's own and preserves nothing; only an edited one is kept.
-    if [ "$(md5sum < "$destination" | cut -d' ' -f1)" != "$hash" ]; then
+    if [ "$(file_hash < "$destination")" != "$hash" ]; then
       keep_copy "$destination" "removal — this kit no longer maintains it"
     fi
     rm -f "$destination"
@@ -583,7 +593,7 @@ done
 # is `<md5> <path>`, which is what lets the next upgrade tell an untouched file from an edited one.
 : > "$MANIFEST"
 while IFS= read -r path; do
-  [ -n "$path" ] && printf '%s %s\n' "$(md5sum < "$TARGET/$path" | cut -d' ' -f1)" "$path" >> "$MANIFEST"
+  [ -n "$path" ] && printf '%s %s\n' "$(file_hash < "$TARGET/$path")" "$path" >> "$MANIFEST"
 done < <(shipped_paths)
 echo "$KIT_VERSION" > "$HOOKS_DIR/VERSION"
 
@@ -733,8 +743,9 @@ if is_project "$TARGET"; then
   # is rewritten; any other `Docs:` line is the project's own.
   OLD_DRIFT='Docs: python3 .cursor/hooks/check-drift.py .'
   if grep -qxF "$OLD_DRIFT" "$DOCS_DIR/WORKFLOW.md" 2>/dev/null; then
-    sed -i 's|^Docs: python3 \.cursor/hooks/check-drift\.py \.$|Docs: python3 .cursor/hooks/check-drift.py --check .|' \
-      "$DOCS_DIR/WORKFLOW.md"
+    # `-i.bak` is the one in-place form GNU and BSD (macOS) sed both accept; a bare `-i` fails on a Mac.
+    sed -i.bak 's|^Docs: python3 \.cursor/hooks/check-drift\.py \.$|Docs: python3 .cursor/hooks/check-drift.py --check .|' \
+      "$DOCS_DIR/WORKFLOW.md" && rm -f "$DOCS_DIR/WORKFLOW.md.bak"
     echo "  upgraded Docs: check-drift.py now runs with --check (without it the gate could never refuse)"
   elif ! grep -q '^Docs:.*check-drift' "$DOCS_DIR/WORKFLOW.md" 2>/dev/null; then
     python3 - "$DOCS_DIR/WORKFLOW.md" <<'PY'

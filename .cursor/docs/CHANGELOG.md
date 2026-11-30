@@ -3,6 +3,31 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.70
+
+**The kit works on a Mac, and a kit file that disappears is named instead of crashing a gate.** Reported from a
+Mac: after install and `git checkout project`, `.cursor/hooks/svn.py` was gone, and `verify.sh` failed 23 checks.
+Measured here: the installer did write `svn.py` (the reporter's own log says `wrote svn.py`); the checkout of a
+branch that did not track it deleted it, and no hook ever rewrites a hook file.
+
+- **Missing kit files are reported at session start.** `first-run.py` compares `.cursor/hooks/` with
+  `.kit-manifest` and tells the agent which files are gone and the one command that restores them
+  (`hookkit.REINSTALL`). It writes nothing.
+- **A missing `svn.py` refuses a restart in a sentence.** `gate-release.py` died on `import svn` with a traceback;
+  it now names the file and the reinstall command.
+- **macOS tools.** `install.sh` hashed with `md5sum`, which a Mac lacks, so `.kit-manifest` held empty hashes;
+  `file_hash()` falls back to `md5 -q`. A bare `sed -i` fails on BSD sed (`invalid command code f`) — the one in
+  `install.sh` rewrote a project's `Docs:` line, so it was a product bug, not only a test bug. `verify.sh` gets
+  `sed_i`, `file_hash`, `file_mode` for its 15 `sed -i`, 7 `md5sum` and 2 `stat -c`. Measured with fake BSD
+  tools and no `md5sum`: the old kit 311 passed, 22 failed; this one passes all.
+- **No subversion.** `svn.py` names the right install command (`brew` on a Mac, `apt` where `apt-get` exists,
+  else `dnf`). A project whose `svn.conf` has a `url` cannot restart until `svn` is installed — it said "not
+  checked out" before, which nobody can fix without `svn`. Nothing is installed automatically: the reader chose that.
+- **Replies use the reader's language** (`rules.mdc`), not always English. Reported: Chinese readers got English.
+- **A kit bug in an installed copy is reported upstream** (`rules.mdc`, and `guard-hooks.py`'s refusal text):
+  the Mac agent offered to patch `verify.sh` locally, which the next `install.sh --force` would erase. The
+  report goes to `hookkit.REPORT_BUG` with the failing lines only — never `svn.conf`, a key, or `decisions.log`.
+
 ## 2026-11-25.69
 
 **Word Wise gloss is a plain meaning, not a jargon swap.** `.67` used `idempotent (幂等)` — the reader did

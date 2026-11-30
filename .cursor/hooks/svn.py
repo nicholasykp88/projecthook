@@ -46,6 +46,13 @@ HERE = Path(__file__).resolve()
 CONFIG = ".cursor/svn.conf"
 COMMANDS = ("check", "checkout", "status", "update", "commit", "log", "diff", "revert")
 LOG_LIMIT = 10
+# The command that installs svn on this machine. Measured: a Mac was told `dnf install subversion`.
+if sys.platform == "darwin":
+    INSTALL_SVN = "brew install subversion"
+elif shutil.which("apt-get"):
+    INSTALL_SVN = "apt install subversion"
+else:
+    INSTALL_SVN = "dnf install subversion"
 SCHEMES = ("svn+ssh://", "svn://", "http://", "https://", "file://")
 
 # **What svn must never commit:** the secrets, and the kit's runtime state, which changes on every turn — a
@@ -177,7 +184,7 @@ def problems(project: Path) -> list[str]:
     if config.password and config_path(project).stat().st_mode & 0o077:
         found.append(f"{CONFIG} holds a password and can be read by other users — chmod 600 {config_path(project)}")
     if shutil.which("svn") is None:
-        found.append("svn is not installed on this machine — dnf install subversion")
+        found.append(f"svn is not installed on this machine — {INSTALL_SVN}")
     return found
 
 
@@ -228,7 +235,7 @@ def run(project: Path, config: SvnConfig | None, command: list[str], server: boo
         result = subprocess.run(command, cwd=project, env=env, input=stdin, capture_output=True, text=True,
                                 timeout=timeout)
     except FileNotFoundError:
-        return Outcome(127, f"{command[0]} is not installed on this machine — dnf install subversion")
+        return Outcome(127, f"{command[0]} is not installed on this machine — {INSTALL_SVN}")
     except subprocess.TimeoutExpired:
         return Outcome(124, f"`{command[0]} {command[1] if len(command) > 1 else ''}` gave no answer in {timeout}s")
     except OSError as failure:
@@ -259,6 +266,8 @@ def release_problem(project: Path) -> str:
     config = read_config(project)
     if config is None or not config.url:
         return ""
+    if shutil.which("svn") is None:
+        return f"{CONFIG} names {config.url} but svn is not installed on this machine — {INSTALL_SVN}"
     if not is_working_copy(project):
         return (f"{CONFIG} names {config.url} but the project is not checked out — run "
                 "`python3 .cursor/hooks/svn.py checkout`")

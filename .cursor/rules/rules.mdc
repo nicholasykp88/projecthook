@@ -49,7 +49,7 @@ part. A project that has no document for a job is not asked for one.
    Then stop for approval.
    **When the request is unclear** (prose — no hook):
    1. Ambiguous English, or anything that needs a guess → ask them to be specific. Do not guess.
-   2. They wrote in another language → translate, show the English back, wait for confirm.
+   2. They wrote in another language → show back what you understood, in their language, and wait for confirm.
    3. The request is too broad → give numbered choices. Wait for their pick.
 
    **How approval is given — and the agent writes the line.** The reader types **`approve`** in the chat.
@@ -91,7 +91,13 @@ part. A project that has no document for a job is not asked for one.
   turn spent on length. Answer in the short form first; detail only when asked for it.
 - **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command
   run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
-- **Always reply in English**, whatever language the code, logs or the question are in. Prose — no hook checks it.
+- **Reply in the language the reader writes in** — Chinese gets Chinese, English gets English — whatever
+  language the code or logs are in. Keep the word `TLDR` itself, and code, paths and commands as they are.
+  Prose — no hook checks it.
+- **A bug in the kit itself is reported, not patched.** In a project that installed this kit, `.cursor/hooks/`
+  and these rules are overwritten by the next `install.sh --force`, so a local fix is lost. Tell the reader to
+  report it at https://github.com/nicholasykp88/projecthook/issues with the failing lines — never `svn.conf`,
+  a key, or `decisions.log` — and do not offer to fix the copy. `guard-hooks.py` refuses the edit and says the same.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
 - **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.

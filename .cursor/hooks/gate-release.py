@@ -43,7 +43,14 @@ from datetime import datetime
 from pathlib import Path
 
 import hookkit
-import svn
+
+# **A missing `svn.py` must refuse in a sentence, not a traceback.** Measured: a branch switch deleted it, and
+# `import svn` crashed — fail-closed refused the restart, but told the reader nothing they could act on.
+try:
+    import svn
+    SVN_MISSING = False
+except ImportError:
+    SVN_MISSING = True
 
 HOOKS = Path(__file__).resolve().parent
 
@@ -735,6 +742,13 @@ def main() -> int:
     segments = restart_segments(str(payload.get("command")))
     if not segments:
         return hookkit.allow()
+    if SVN_MISSING:
+        return hookkit.deny(
+            f"`.cursor/hooks/svn.py` is missing, so the release gate cannot check SVN. Put the kit back:  "
+            f"{hookkit.REINSTALL.format(project=hookkit.ROOT)}",
+            "Restart refused: a kit file is missing — usually a `git checkout` of a branch that does not track "
+            "`.cursor/hooks/`. Give the reader the reinstall command above; do not recreate the file by hand.",
+        )
     project = named_project(segments)
 
     if payload.get("hook_event_name") == "afterShellExecution":

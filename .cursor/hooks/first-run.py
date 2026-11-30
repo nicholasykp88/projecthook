@@ -210,6 +210,17 @@ section of each document, and `Docs:` saying what you wrote. Show the reader wha
 and do not write code until then. The full walkthrough is in {kit}."""
 
 
+MISSING_KIT = """**Tell the reader first: guardrail files are missing from this project.** The install wrote them and
+something removed them since — usually a `git checkout` of a branch that does not track `.cursor/hooks/`:
+
+{files}
+
+Until they are back, the gates that need them refuse. Give the reader this command to restore them, and do not
+recreate the files by hand:
+
+    {command}"""
+
+
 def project_for(payload: dict) -> Path:
     """The folder this session was opened on.
 
@@ -295,6 +306,22 @@ def main() -> int:
     if created:
         hookkit.record("first run", f"{project.name}: wrote {', '.join(created)}")
 
+    # **A kit file the install wrote and something later removed.** Measured on a Mac: `install.sh` wrote
+    # `svn.py`, then `git checkout project` deleted it, and nothing said so — no hook ever rewrites a hook file.
+    # `.kit-manifest` lists what was installed (`<md5> <path>`, relative to the folder the kit sits in). This
+    # reports; it writes nothing, because putting the kit back is the installer's job.
+    kit_root = HOOKS.parent.parent
+    missing: list[str] = []
+    try:
+        for line in (HOOKS / ".kit-manifest").read_text(errors="replace").splitlines():
+            path = line.split(" ", 1)[-1].strip()
+            if path and not (kit_root / path).is_file():
+                missing.append(path)
+    except OSError:
+        pass
+    if missing:
+        hookkit.record("first run", f"{project.name}: kit files missing: {', '.join(missing)}")
+
     # **The study task is sent to the agent, not pasted by the reader.** Measured: `install-mustdo.txt` asked
     # a person to copy a long prompt out of a text file and into the chat, which is work the hook can do —
     # Cursor's `sessionStart` contract accepts `additional_context`, injected into the conversation's initial
@@ -302,12 +329,20 @@ def main() -> int:
     #
     # Only on the session that created the files: once the documents exist, the gate speaks for itself and a
     # repeated instruction would be noise on every future session.
+    context: list[str] = []
+    if missing:
+        context.append(MISSING_KIT.format(
+            files="\n".join(f"- `{path}`" for path in missing),
+            command=hookkit.REINSTALL.format(project=kit_root),
+        ))
     if created:
-        print(json.dumps({"additional_context": STUDY_TASK.format(
+        context.append(STUDY_TASK.format(
             name=project.name,
             missing=", ".join(created),
             kit=f"{hookkit.DOCS}/install-mustdo.txt",
-        )}))
+        ))
+    if context:
+        print(json.dumps({"additional_context": "\n\n".join(context)}))
         return 0
     return hookkit.allow()
 
