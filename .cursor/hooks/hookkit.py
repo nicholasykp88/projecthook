@@ -396,8 +396,20 @@ def reset_journal() -> None:
 
 
 # **The reader's approval, shared by the hook that records it and the gate that spends it.** `approved` is the
-# word, given and not yet used; `plan` is the fingerprint of the restatement the last spent word covered.
+# word, given and not yet used; `conversation` is the chat it was typed in; `plans` and `chats` hold, per
+# project, the fingerprint of the restatement the last spent word covered and the chat that word came from.
 APPROVAL = Path(__file__).resolve().parent / ".approval.json"
+
+
+def conversation(payload: dict) -> str | None:
+    """The chat this hook call belongs to (Cursor's `conversation_id`), or None when the payload has none.
+
+    **An approval belongs to the chat it was typed in.** Measured in `firewall`: a project released without a
+    restart never had its state reset, so the plan approved on 2026-11-28 still matched on 2026-12-01, and a
+    new chat could have edited code on it. None means an older Cursor: the gate then cannot tell chats apart.
+    """
+    found = payload.get("conversation_id")
+    return found if isinstance(found, str) and found else None
 
 
 def approval_state() -> dict:

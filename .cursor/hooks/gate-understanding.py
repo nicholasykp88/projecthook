@@ -140,24 +140,37 @@ def approved_by_this_edit(project: Path, payload: dict) -> bool:
 # survives unrelated messages and is cleared by the gate that spends it, or by the reader revoking it.
 # Deliberately not `yes`/`ok`/`go`: those appear in ordinary sentences, and an approval that fires by
 # accident is not an approval.
-def reader_said_approved() -> bool:
-    """Whether the reader has given the word `approved` and not yet spent or revoked it."""
-    return hookkit.approval_state().get("approved") is True
+def reader_said_approved(chat: str | None) -> bool:
+    """Whether the reader has given the word `approved` in this chat and not yet spent or revoked it.
+
+    A chat of None (an older Cursor sends no `conversation_id`) cannot be compared, so only the word counts.
+    """
+    state = hookkit.approval_state()
+    if state.get("approved") is not True:
+        return False
+    return chat is None or state.get("conversation") == chat
 
 
-def spend_approval(project: Path, plan: str | None) -> None:
-    """Use the word up, so it cannot approve a second task, and keep the fingerprint of the plan it covered."""
+def spend_approval(project: Path, plan: str | None, chat: str | None) -> None:
+    """Use the word up, so it cannot approve a second task, and keep the plan it covered and the chat it came
+    from."""
     state = hookkit.approval_state()
     plans = state.get("plans") if isinstance(state.get("plans"), dict) else {}
+    chats = state.get("chats") if isinstance(state.get("chats"), dict) else {}
     if plan:
         plans[str(project)] = plan
     else:
         plans.pop(str(project), None)
+    if chat:
+        chats[str(project)] = chat
+    else:
+        chats.pop(str(project), None)
     try:
-        hookkit.APPROVAL.write_text(json.dumps({"approved": False, "plans": plans}))
+        hookkit.APPROVAL.write_text(json.dumps({"approved": False, "plans": plans, "chats": chats}))
     except OSError:
         pass
-    hookkit.record("approval", f"spent on {project.name}'s plan {plan or '(unreadable)'}")
+    hookkit.record("approval", f"spent on {project.name}'s plan {plan or '(unreadable)'} "
+                               f"in chat {chat or '(unknown)'}")
 
 
 def approved_plan(project: Path) -> str | None:
@@ -165,6 +178,13 @@ def approved_plan(project: Path) -> str | None:
     plans = hookkit.approval_state().get("plans")
     plan = plans.get(str(project)) if isinstance(plans, dict) else None
     return plan if isinstance(plan, str) else None
+
+
+def approved_chat(project: Path) -> str | None:
+    """The chat the reader last approved this project's plan in, or None when none was kept."""
+    chats = hookkit.approval_state().get("chats")
+    chat = chats.get(str(project)) if isinstance(chats, dict) else None
+    return chat if isinstance(chat, str) else None
 
 
 # **An approval covers the plan the reader saw, not the task's name.** Measured in `organization`: the reader
@@ -577,6 +597,7 @@ def main() -> int:
             "not allow.",
         )
 
+    chat = hookkit.conversation(payload)
     command = payload.get("command")
     if isinstance(command, str) and shell_grants_approval(command):
         return hookkit.deny(
@@ -616,9 +637,9 @@ def main() -> int:
     project_of_edit = hookkit.project_of_path(target)
     if hookkit.governed(project_of_edit) and gated.name == hookkit.STATE_FILE:
         if approved_by_this_edit(project_of_edit, payload):
-            if reader_said_approved():
+            if reader_said_approved(chat):
                 after = text_after_edit(gated, payload)
-                spend_approval(project_of_edit, plan_fingerprint(after) if after is not None else None)
+                spend_approval(project_of_edit, plan_fingerprint(after) if after is not None else None, chat)
             else:
                 return hookkit.deny(
                     "`Approved: yes` is the reader's word, not the agent's. Ask them to reply "
@@ -848,8 +869,8 @@ def main() -> int:
         except OSError:
             current = kept
         if kept and current != kept:
-            if reader_said_approved():
-                spend_approval(project, current)
+            if reader_said_approved(chat):
+                spend_approval(project, current, chat)
             else:
                 where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
                 return hookkit.deny(
@@ -859,6 +880,27 @@ def main() -> int:
                     f"{kept}, now {current}). Show the reader what changed in the plan, in plain words, and "
                     "ask them to type `approve`; then retry. Filling in `Read:`, `Docs:`, `Tested:` or `Log:` "
                     "does not count as a change.",
+                )
+
+        # **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a
+        # restart, so nothing reset `Approved: yes`, and a new chat three days later could edit code on the
+        # old plan. An approval kept before this check has no chat, so it no longer counts either. A payload
+        # with no chat (an older Cursor) cannot be compared and passes, as before.
+        kept_chat = approved_chat(project)
+        if chat and kept_chat != chat:
+            if reader_said_approved(chat):
+                spend_approval(project, current, chat)
+            else:
+                hookkit.record("approval", f"other chat: {project.name} approved in chat "
+                                           f"{kept_chat or '(none kept)'}, edit from chat {chat}")
+                where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+                return hookkit.deny(
+                    f"The approval in {where} was given in another chat. The AI must show you the plan here "
+                    "and wait for `approve` again.",
+                    f"Edit blocked: `Approved: yes` in {where} was given in another chat, and an approval "
+                    "covers only the chat the reader typed it in. Show the reader the plan in "
+                    "`## What I understood`, in plain words — rewrite it first if this is a new task — and ask "
+                    "them to type `approve`; then retry. Never ask the reader to edit the file.",
                 )
 
     return hookkit.allow()

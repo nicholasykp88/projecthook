@@ -70,10 +70,12 @@ def reader_approved(prompt: str) -> bool:
     return False
 
 
-def set_approval(given: bool) -> None:
-    """Give or take back the word. The `plan` the gate stored is kept: it says what the last approval covered."""
+def set_approval(given: bool, chat: str | None) -> None:
+    """Give or take back the word, with the chat it was typed in. The `plans` and `chats` the gate stored are
+    kept: they say what the last approval covered."""
     state = hookkit.approval_state()
     state["approved"] = given
+    state["conversation"] = chat
     try:
         hookkit.APPROVAL.write_text(json.dumps(state))
     except OSError:
@@ -108,11 +110,13 @@ def main() -> int:
             # The flag outlives unrelated messages and is spent by the gate that uses it. Each change is logged
             # with the word and the length only — a prompt can hold a pasted password.
             revoke = REVOKE.search(typed)
+            chat = hookkit.conversation(payload)
             if reader_approved(typed):
-                set_approval(True)
-                hookkit.record("approval", f"set: the reader's message ({len(typed)} characters) says approve")
+                set_approval(True, chat)
+                hookkit.record("approval", f"set: the reader's message ({len(typed)} characters) says approve "
+                                           f"in chat {chat or '(unknown)'}")
             elif revoke and len(typed) <= REVOKE_MAX_CHARS:
-                set_approval(False)
+                set_approval(False, chat)
                 hookkit.record("approval", f"cleared: `{revoke.group(0)}` in a {len(typed)}-character message")
             elif revoke and hookkit.approval_state().get("approved") is True:
                 hookkit.record("approval", f"kept: `{revoke.group(0)}` in a {len(typed)}-character message is "

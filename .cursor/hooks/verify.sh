@@ -1432,6 +1432,48 @@ printf '{"approved": false}' > "$PG_HOOKS/.approval.json"
 sed_i 's/move the boxes/move the boxes again/' "$PG_STATE"
 pg_code "no fingerprint kept -> allowed, cannot tell" allow
 
+# **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a restart, so
+# `Approved: yes` from 2026-11-28 still matched its plan on 2026-12-01, and a new chat could edit code on it.
+CHATGATE="$PROBE/chatgate"
+command cp -a "$READGATE" "$CHATGATE"
+sed_i 's/^Approved: yes/Approved: no/' "$CHATGATE/.cursor/docs/WORKFLOW.md"
+CG_HOOKS="$CHATGATE/.cursor/hooks"
+CG_STATE="$CHATGATE/.cursor/docs/WORKFLOW.md"
+rm -f "$CG_HOOKS/.approval.json"
+cg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$CHATGATE" "$CHATGATE" > "$CG_HOOKS/reads.log"; }
+cg_code() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"$3\",\"tool_input\":{\"path\":\"$CHATGATE/cart.py\"}}"; }
+cg_line() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"$3\",\"tool_input\":{\"path\":\"$CG_STATE\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"; }
+printf '{"prompt": "approve", "conversation_id": "chat-a"}' | python3 "$CG_HOOKS/remember-prompt.py" >/dev/null 2>&1
+cg_line "approve from chat A cannot set the line in B" deny chat-b
+cg_line "approve from chat A sets the line in A" allow chat-a
+sed_i 's/^Approved: no/Approved: yes/' "$CG_STATE"
+cg_reads
+cg_code "code in chat A, approved in A -> allowed" allow chat-a
+cg_code "code in chat B, approved in A -> refused" deny chat-b
+if grep -q $'\tgate-understanding.py\tapproval\tother chat: chatgate approved in chat chat-a, edit from chat chat-b' \
+     "$CG_HOOKS/decisions.log"; then
+  printf '  PASS  %-46s logged with both chats\n' "the other-chat refusal"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s no "other chat" line\n' "the other-chat refusal"
+  FAIL=$((FAIL + 1))
+fi
+printf '{"prompt": "approve", "conversation_id": "chat-b"}' | python3 "$CG_HOOKS/remember-prompt.py" >/dev/null 2>&1
+cg_reads
+cg_code "approve typed in chat B -> B allowed" allow chat-b
+cg_code "and B's approval now refuses chat A" deny chat-a
+python3 - "$CG_HOOKS/.approval.json" <<'PY'
+import json, sys
+state = json.load(open(sys.argv[1]))
+state.pop("chats", None)
+json.dump(state, open(sys.argv[1], "w"))
+PY
+cg_code "an approval kept with no chat -> refused" deny chat-a
+KITDIR="$CG_HOOKS" check "no chat in the payload -> as before" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CHATGATE/cart.py\"}}"
+
 # **The comparison is by resolved path, not by substring — five bypasses were measured.** Each line below
 # would have satisfied "the drawing was opened" under `short in seen`, so the `Read:` claim cost nothing.
 # A path only counts when it *is* the document.

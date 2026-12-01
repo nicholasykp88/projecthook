@@ -3,6 +3,26 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.72
+
+**An approval counts only in the chat where you typed `approve`.** A new chat needs a new `approve` before the AI
+can change code.
+
+**Why.** The reader reported that a firewall chat did not follow its documents. Reading that chat showed the AI
+skimmed `AGENTS.md`, only searched `ARCHITECTURE.md`, and opened `FLOW.md` only when asked. Worse, the kit
+would have let it change code: the firewall releases with SVN and git, never `systemctl restart`, so the step
+that resets `Approved: yes` after a release never ran there. The plan approved on 2026-11-28 still matched on
+2026-12-01 (`ba0963cd81353ba8` both times), so a new chat that left the plan untouched could have edited code.
+
+**How.** `remember-prompt.py` stores the chat's `conversation_id` with the word, and `gate-understanding.py`
+keeps it per project beside the plan's fingerprint. A code edit from another chat is refused, and the refusal
+logs both chat IDs as `other chat:` in `decisions.log`. An approval kept before this release has no chat, so it
+no longer counts — the firewall's old approval included. When a payload has no `conversation_id` (an older
+Cursor), the gate behaves as before.
+
+**Not known yet:** Cursor's docs do not say whether a helper agent started by the chat sends the chat's ID. If it
+does not, the helper's code edits are refused after an `approve`; the `other chat:` line will show it.
+
 ## 2026-11-25.71
 
 **Replies are in English again, and now a hook checks it.** `.70` changed `rules.mdc` to "reply in the reader's
