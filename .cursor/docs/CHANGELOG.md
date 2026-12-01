@@ -3,6 +3,20 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.71
+
+**Replies are in English again, and now a hook checks it.** `.70` changed `rules.mdc` to "reply in the reader's
+language" — the agent who wrote it misread the reader, who was reporting Chinese replies as the fault, not asking
+for them. The `.70` entry below says "Reported: Chinese readers got English"; that is wrong — the report was the
+reverse. The rule is back to "Always reply in English", and rule 4 step 2 to "translate, show the English back".
+
+**Why a hook this time.** Before `.70` the rule was prose only, and the Mac agent still replied in Chinese.
+`nudge-reply.py` now asks for an English reply when Chinese is 20% or more of the letters outside code
+(`mostly_chinese()`). Measured on 11,488 saved replies: 141 reached 20%, every one a Chinese reply; only 4 fell
+between 5% and 30%; English with a Word Wise gloss stays under 2%. The `.44` check was deleted because it
+called **one** Chinese character a violation; this one judges the share and skips code, and the suite asserts
+both directions — a Chinese reply is nudged, a gloss and a quoted log are not.
+
 ## 2026-11-25.70
 
 **The kit works on a Mac, and a kit file that disappears is named instead of crashing a gate.** Reported from a

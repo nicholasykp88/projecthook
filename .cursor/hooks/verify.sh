@@ -1067,6 +1067,34 @@ check_claim "a denial, then a real claim -> nudge" nudge \
   "TLDR: I did not see the log, but I verified it works." \
   "Read\t/tmp/x.md"
 
+# **Replies are in English; a gloss or a quoted log is not a Chinese reply.** Measured on a Mac: the agent answered
+# a Chinese reader in Chinese. The check of `2026-11-25.44` called one Chinese character a violation and was
+# deleted for it, so both directions are asserted here.
+check_language() {
+  # check_language <label> <want> <reply>
+  local label="$1" want="$2" reply="$3" got
+  got="$( cd "$KIT" && python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('nudge', 'nudge-reply.py')
+module = importlib.util.module_from_spec(spec); sys.modules['nudge'] = module
+spec.loader.exec_module(module)
+print('nudge' if module.mostly_chinese(sys.argv[1]) else 'quiet')
+" "$reply" 2>/dev/null )"
+  if [ "$got" = "$want" ]; then
+    printf '  PASS  %-46s %s\n' "$label" "$got"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$label" "$got" "$want"
+    FAIL=$((FAIL + 1))
+  fi
+}
+check_language "a Chinese reply -> nudge" nudge \
+  "TLDR： 门禁在工作，我这次没有改任何代码。验证脚本跑通了大部分检查，失败的都不是门禁本身。"
+check_language "English with one Chinese gloss -> quiet" quiet \
+  "TLDR: The install is idempotent (再做一次，结果一样), so running it twice changes nothing. The gate refused the edit."
+check_language "English quoting a Chinese log in code -> quiet" quiet \
+  'TLDR: The service logged an error. `错误：数据库连接失败，请检查配置文件和网络设置` is the line, at 10:42.'
+
 # **A plan agreed is not a deploy agreed.** Measured: one `approved` covered the edit *and* the restart, so a
 # plain `proceed` shipped release 185. A `deploy` word fixed that and still let the agent run the restart
 # itself; the release gate now answers `ask`, so shipping is the reader's answer in Cursor, not a chat word.

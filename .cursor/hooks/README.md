@@ -26,7 +26,7 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | `gate-release.py` | after a service restart ran | records the release (and the SVN revision) and resets the task to PLAN |
 | `remember-prompt.py` | when a prompt is sent | `approve` / `approved` / `I approve` sets the approval; a short `stop`, `cancel` or `not approved` clears it |
 | `read-journal.py` | after any tool call | records this turn's `Read`/`Grep`/`Glob`/`Shell` calls, so a claim can be checked against what happened |
-| `nudge-reply.py` | when a reply ends | asks for a corrected reply when it is over 70 lines, has no TLDR, or claims a check with no command run this turn |
+| `nudge-reply.py` | when a reply ends | asks for a corrected reply when it is over 70 lines, has no TLDR, is mostly Chinese (20% of the letters outside code), or claims a check with no command run this turn |
 | `first-run.py` | when a new chat starts | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code; names any kit file in `.kit-manifest` that is gone (a `git checkout` can delete one) with the command that restores it |
 
 | tool | what it does |

@@ -10,11 +10,13 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
 1. **TLDR first** — the reply must start with TLDR.
 2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint.
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
+4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
 
 **Two checks were deleted in `2026-11-25.44`, and this is why.** The ambiguous-prompt check fired on 89 of a
 reader's 169 prompts, was silenced to the log, and then decided nothing; the non-English check fired 4 times
-in every saved session. A check that is wrong most of the time, or almost never fires, costs more than it
-catches.
+in every saved session, because it called **one** Chinese character a violation — a Word Wise gloss, a quoted
+log. A check that is wrong most of the time, or almost never fires, costs more than it catches. The English
+check of `2026-11-25.71` judges the share, not the presence, for that reason.
 """
 
 from __future__ import annotations
@@ -45,6 +47,21 @@ TAIL_MAX = 4 * 1024 * 1024
 # clock. A rule that cannot tell the reader's fault from the agent's analysis costs a turn every time and
 # teaches people to ignore the nudge. Principle 7 still says to read the log; what was wrong was guessing
 # from a time word that the log mattered.
+
+
+# **A reply is English unless Chinese is a real share of its prose.** Measured on 11,488 saved replies: 141 had
+# Chinese as 20% or more of the letters outside code, and all were Chinese replies; English replies carrying a
+# Word Wise gloss stay under 2%. Code — fenced or in backticks — is left out, since quoted logs may be Chinese.
+CHINESE = re.compile(r"[\u4e00-\u9fff]")
+LETTER = re.compile(r"[A-Za-z\u4e00-\u9fff]")
+CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+CHINESE_SHARE = 0.20
+
+
+def mostly_chinese(text: str) -> bool:
+    prose = CODE.sub("", text)
+    letters = len(LETTER.findall(prose))
+    return letters > 0 and len(CHINESE.findall(prose)) / letters >= CHINESE_SHARE
 
 
 def reply_text(payload: dict) -> str:
@@ -271,6 +288,8 @@ def main() -> int:
         problems.append("it does not start with TLDR")
     if text.count("\n") + 1 > MAX_LINES:
         problems.append(f"it is longer than {MAX_LINES} lines")
+    if mostly_chinese(text):
+        problems.append("it is not in English")
     if claims_unverified_check(text, payload):
         # **The failure this kit exists for, committed by the agent that built it.** Measured in one
         # session: "0 mismatches" reported before a prose count was ever compared; a changelog described
