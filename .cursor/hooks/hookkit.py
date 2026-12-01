@@ -166,6 +166,19 @@ def governed(project: Path | None) -> bool:
     return project is not None and state_path(project).is_file()
 
 
+def owning_project(path: Path) -> Path | None:
+    """The nearest folder above `path` that carries a state file, or None when no project owns it.
+
+    **`project_of_path` sees only the workspace.** Outside `ROOT` it returns None by design, so a file in a
+    sibling project looked like a file in no project. Measured in `firewall`: an edit of
+    `/scripts/organization/routers/calendar.py` was allowed by every hook, with no plan and no log line.
+    """
+    for folder in path.parents:
+        if state_path(folder).is_file():
+            return folder
+    return None
+
+
 def field_pairs(text: str) -> list[tuple[str, str]]:
     """Every `Field: value` line in `text`, as (lower-cased name, value), in order.
 

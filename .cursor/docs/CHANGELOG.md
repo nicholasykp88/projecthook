@@ -3,6 +3,22 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.73
+
+**A chat can no longer change code that belongs to another project.** It reports what it found and tells you to
+open that project in its own Cursor window.
+
+**Why.** The firewall chat traced a slow port 8443 to a bug in `organization`'s calendar code, then offered "Type
+`approve` to have me make the fix" there. Measured: the firewall's hooks allowed that edit with no plan, no
+approval and no line in `decisions.log`. The gate judged only files inside its own workspace; a file in a sibling
+project looked like a file in no project.
+
+**How.** `hookkit.owning_project()` finds the nearest folder with `.cursor/docs/WORKFLOW.md` above the edited
+file. If that project is outside the workspace, `gate-understanding.py` refuses the code edit, its `tests/`
+included. Notes (`.md`, `.txt`) stay free; a file in no project, such as one in `/tmp`, is allowed as before; a
+window opened on several projects together still judges each one as before. `rules.mdc` says the same in words.
+A shell command writing another project's file is still out of reach: the gate reads text, not effects.
+
 ## 2026-11-25.72
 
 **An approval counts only in the chat where you typed `approve`.** A new chat needs a new `approve` before the AI

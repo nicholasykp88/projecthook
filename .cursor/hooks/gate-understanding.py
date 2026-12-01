@@ -650,6 +650,22 @@ def main() -> int:
                     "continue. The word is spent when used, so one approval cannot cover a second task.",
                 )
 
+    # **Another project's code is changed from that project's own window.** Measured in `firewall`: the chat
+    # traced a slow port to `organization`'s calendar code and offered to fix it there, and every hook allowed
+    # the edit — that project's plan, approval and documents were never consulted. A workspace that holds
+    # several projects still judges each one below, because they sit inside `ROOT`. Notes stay free.
+    owner = hookkit.owning_project(gated)
+    if owner is not None and owner != hookkit.ROOT and hookkit.ROOT not in owner.parents \
+            and gated.suffix.lower() not in {".md", ".txt", ".rst"}:
+        return hookkit.deny(
+            f"`{gated}` belongs to the project `{owner.name}`, not to this window. Open `{owner}` in its own "
+            "Cursor window to change it.",
+            f"Edit refused: `{gated}` belongs to `{owner}`, a different project from this workspace "
+            f"(`{hookkit.ROOT}`). Its plan, approval and documents live there. Report what you found — the "
+            f"project, the file and the cause — and tell the reader to open `{owner}` in its own Cursor "
+            "window. Do not offer to change it from here.",
+        )
+
     # **The state file is exempt again, but only after the approval guard has looked at it.** Measured:
     # leaving it out of the exemption made a `Write` carrying a real restatement fail, because the file
     # on disk had none yet — the gate could never be satisfied, which is the trap this kit exists to

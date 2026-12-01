@@ -1474,6 +1474,33 @@ cg_code "an approval kept with no chat -> refused" deny chat-a
 KITDIR="$CG_HOOKS" check "no chat in the payload -> as before" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CHATGATE/cart.py\"}}"
 
+# **Another project's code is changed from its own window.** Measured in `firewall`: an edit of
+# `organization`'s calendar code was allowed by every hook. Here `chatgate` is the window; `readgate` is a
+# sibling project with its own state file.
+cg_other() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"chat-b\",\"tool_input\":{\"path\":\"$3\"}}"; }
+cg_other "code in a sibling project -> refused" deny "$READGATE/cart.py"
+cg_other "a sibling project's tests/ -> refused" deny "$READGATE/tests/test_cart.py"
+cg_other "a note in a sibling project -> allowed" allow "$READGATE/notes.md"
+cg_other "a file in no project -> allowed" allow "${TMPDIR:-/tmp}/hookkit-loose-$$.py"
+if grep -q $'\tgate-understanding.py\tdeny\t`'"$READGATE"'/cart.py` belongs to the project `readgate`' \
+     "$CG_HOOKS/decisions.log"; then
+  printf '  PASS  %-46s logged with the owner\n' "the other-project refusal"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s no "belongs to the project" line\n' "the other-project refusal"
+  FAIL=$((FAIL + 1))
+fi
+member_out="$(printf '{"tool_name":"StrReplace","tool_input":{"path":"%s/cart.py"}}' "$READGATE" \
+  | python3 "$KIT/gate-understanding.py" 2>&1)"
+if [[ "$member_out" != *"belongs to the project"* ]]; then
+  printf '  PASS  %-46s judged as before\n' "a workspace of projects edits a member"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a workspace of projects edits a member" "$member_out"
+  FAIL=$((FAIL + 1))
+fi
+
 # **The comparison is by resolved path, not by substring — five bypasses were measured.** Each line below
 # would have satisfied "the drawing was opened" under `short in seen`, so the `Read:` claim cost nothing.
 # A path only counts when it *is* the document.

@@ -98,6 +98,9 @@ part. A project that has no document for a job is not asked for one.
   and these rules are overwritten by the next `install.sh --force`, so a local fix is lost. Tell the reader to
   report it at https://github.com/nicholasykp88/projecthook/issues with the failing lines — never `svn.conf`,
   a key, or `decisions.log` — and do not offer to fix the copy. `guard-hooks.py` refuses the edit and says the same.
+- **A fault in another project is reported, not fixed from this window.** Name the project, the file and the
+  cause, and tell the reader to open that project in its own Cursor window — its plan, approval and documents
+  live there. Do not offer to change it from here. `gate-understanding.py` refuses the code edit.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
 - **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
