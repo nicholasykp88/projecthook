@@ -3,6 +3,14 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.86
+
+**Each feature's trace lists every file it involves.** A trace in `FLOW.md` now ends with
+`Involved: auth.py (since 219), routers/chat.py (since 197), …`. A release is refused while a code file it
+changed is in no trace's `Involved:` line; the file map at the top does not count. Measured: organization's
+permission trace named 3 files while about 25 touch permissions. Only files changed since the last deploy are
+demanded, so existing projects fill their lists as they touch each feature — no full re-read.
+
 ## 2026-11-25.85
 
 **No more false "changed by shell" alarm after a release.** The after-command check compared against the turn's

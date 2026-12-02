@@ -177,6 +177,10 @@ ARCHITECTURE.md and before any feature work.
          1. "Post" pressed -> static/chat.js `send()` -> POST /chat/send
             -> routers/chat.py `send()` -> `_insert()` -> `messages`
             rule: `_insert` writes before the broadcast, or the other client reads nothing.
+            Involved: static/chat.js (since 12), routers/chat.py (since 12), db.py (since 30)
+
+     `Involved:` is every file the feature needs, with the release each joined. A release is refused while
+     a code file it changed is in no trace's `Involved:` line.
 
      Traces are what a change is checked against. If a trace cannot be followed end to end in the code,
      that is a finding worth recording, not a blank. -->

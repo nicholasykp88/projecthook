@@ -284,20 +284,20 @@ def saved_snapshot(project: Path) -> dict[str, str]:
     return found
 
 
-def code_changed_since_deploy(project: Path) -> bool:
-    """Whether any product code is newer than the last deploy recorded in the state file.
+def code_changed_since_deploy(project: Path) -> list[Path]:
+    """The product code files newer than the last deploy recorded in the state file.
 
     Uses file times rather than a second hash store: `Last deploy` is already written by the gate, so this
     adds no state. A project with no recorded deploy is not judged — there is nothing to compare to.
     """
     found = re.search(r"^Last deploy:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", hookkit.state_path(project).read_text(errors="replace"), re.M)
     if not found:
-        return False
+        return []
     try:
         when = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").timestamp()
     except ValueError:
-        return False
-    return bool(hookkit.code_changed_since(project, when))
+        return []
+    return hookkit.code_changed_since(project, when)
 
 
 def stale_documents(project: Path) -> list[str]:
@@ -319,6 +319,35 @@ def stale_documents(project: Path) -> list[str]:
         return []
     now = snapshot(project)
     return [name for name, was in before.items() if now.get(name) == was]
+
+
+# A trace's file list in FLOW.md: `Involved: auth.py (since 219), routers/chat.py (since 197)`.
+INVOLVED_LINE = re.compile(r"^.*\bInvolved:(.*)$", re.M)
+
+
+def files_missing_from_traces(project: Path) -> list[str]:
+    """The code files changed since the last deploy that no `Involved:` line in `FLOW.md` names.
+
+    **The reader asked for one place per feature that lists every file it touches** — "setting a permission,
+    many pages involved and many places edited". Measured in `organization`: trace 10 named 3 files while
+    about 25 code files touch permissions, so the next change had to search them all again. Only the files
+    this release changed are demanded, so a project fills its lists as it touches them, not all at once.
+    The file map at the top of `FLOW.md` does not count: it says what a file is, not which feature needs it.
+    """
+    changed = code_changed_since_deploy(project)
+    if not changed:
+        return []
+    try:
+        flow = hookkit.doc(project, "FLOW.md").read_text(errors="replace")
+    except OSError:
+        return []
+    listed = "\n".join(INVOLVED_LINE.findall(flow))
+    missing: list[str] = []
+    for path in sorted(changed):
+        relative = path.relative_to(project).as_posix()
+        if not re.search(rf"(?<![\w/.-]){re.escape(relative)}(?![\w/])", listed):
+            missing.append(relative)
+    return missing
 
 
 def record_documents(project: Path) -> None:
@@ -639,6 +668,26 @@ def verdict(project: Path) -> dict[str, str]:
                 "changed since then. Update the section this change made inaccurate (and the "
                 "`Last verified against the code` line), or, if nothing in it is now wrong, say so in "
                 f"`{hookkit.STATE_FILE}` under `## What I understood`."
+            ),
+        }
+
+    # **Every file this release changed belongs to a feature's trace.** The reader asked where to find
+    # everything a feature involves — a permission touches many pages — and the trace is that place.
+    unlisted = files_missing_from_traces(project)
+    if unlisted:
+        named = ", ".join(f"`{name}`" for name in unlisted[:10])
+        if len(unlisted) > 10:
+            named += f" and {len(unlisted) - 10} more"
+        return {
+            "permission": "deny",
+            "user_message": (
+                f"{named} changed since the last deploy but is in no trace's `Involved:` line in FLOW.md. "
+                "Add each to the trace of the feature it serves, so the next change finds every file."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {named} changed since the last deploy and no `Involved:` line in "
+                "`FLOW.md` names it. Add it to the trace of the feature it belongs to, as "
+                "`Involved: <path> (since <release>), …` — the file map at the top does not count."
             ),
         }
 

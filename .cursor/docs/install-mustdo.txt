@@ -166,6 +166,8 @@ Then write the documents, replacing every <!-- TODO: -->:
      each. If there are none, say so in one line; that is an answer.
    - "Traces": one numbered trace per user action that matters. Start at the button or the request, name
      every function it passes through, and end at the row it writes. Quote file and function names.
+     End each trace with `Involved: <path> (since <release>), …` — every file the feature needs. A release
+     is refused while a code file it changed is in no trace's `Involved:` line.
      **A module too large to trace in this pass gets an entry, not a blank:**
      `**<module>**: unknown — not traced yet; start at <route or function>`.
 

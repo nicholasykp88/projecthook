@@ -1551,7 +1551,7 @@ mkdir -p "$BASE/templates" "$BASE/.cursor/docs"
 printf 'release: 2026-01-01-1\n' > "$BASE/config.yaml"
 printf '<p class="bugfix-day">1 January 2026</p>\n' > "$BASE/templates/bugfix.html"
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw sum\n' > "$BASE/.cursor/docs/ARCHITECTURE.md"
-printf '# f\n\n## Traces\n\n1. pay -> sum.\n' > "$BASE/.cursor/docs/FLOW.md"
+printf '# f\n\n## Traces\n\n1. pay -> sum.\nInvolved: templates/bugfix.html\n' > "$BASE/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$BASE/.cursor/docs/AGENTS.md"
 cat > "$BASE/.cursor/docs/WORKFLOW.md" <<'EOF'
 # Workflow state
@@ -2099,6 +2099,41 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **Every file a release changed is in some trace's `Involved:` line.** The reader asked for one place per
+# feature listing every file it needs. The file map does not count, a name inside a longer path does not
+# count, and only files changed since the last deploy are demanded.
+INV="$PROBE/involved"
+mkdir -p "$INV/routers" "$INV/static" "$INV/tests" "$INV/.cursor/docs"
+printf 'x = 1\n' > "$INV/routers/chat.py"
+printf 'x = 1\n' > "$INV/chat.py"
+printf 'let x;\n' > "$INV/static/chat.js"
+printf 'x = 1\n' > "$INV/tests/test_chat.py"
+printf '# f\n\n## Every file\n\n- routers/chat.py — the chat routes\n\n## Traces\n\n1. send.\nInvolved: static/chat.js (since 1), src/routers/chat.py (since 1)\n' > "$INV/.cursor/docs/FLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nApproved: yes\nLast deploy: 2026-01-01 10:00\n' > "$INV/.cursor/docs/WORKFLOW.md"
+inv_run() {
+  python3 - "$KIT" "$INV" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+print(",".join(gr.files_missing_from_traces(Path(sys.argv[2]))))
+PY
+}
+check_inv() {
+  if [ "$2" = "$3" ]; then
+    printf '  PASS  %-46s %s\n' "$1" "${2:-none}"; PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$1" "${2:-none}" "${3:-none}"; FAIL=$((FAIL + 1))
+  fi
+}
+check_inv "a changed file only in the file map is demanded" "$(inv_run)" "chat.py,routers/chat.py"
+printf 'Involved: routers/chat.py (since 2), chat.py\n' >> "$INV/.cursor/docs/FLOW.md"
+check_inv "changed files in Involved lines pass" "$(inv_run)" ""
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nApproved: yes\n' > "$INV/.cursor/docs/WORKFLOW.md"
+printf '# f\n' > "$INV/.cursor/docs/FLOW.md"
+check_inv "no recorded deploy is not judged for Involved" "$(inv_run)" ""
+
 # **A release must be findable in the log.** Measured: a successful deploy once left `deploy.log` **absent**,
 # because the gate wrote to another hook's file, so an audit of "what happened at that restart?" found nothing.
 # There is one log now, and a recorded release is a line in it naming the project and the stamp.
@@ -2107,7 +2142,7 @@ mkdir -p "$LOGF/templates" "$LOGF/.cursor/docs"
 printf 'release: 2026-01-01-1\n' > "$LOGF/config.yaml"
 printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LOGF/templates/bugfix.html"
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
-printf '# f\n\n## Traces\n\n1. x\n' > "$LOGF/.cursor/docs/FLOW.md"
+printf '# f\n\n## Traces\n\n1. x\nInvolved: templates/bugfix.html\n' > "$LOGF/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$LOGF/.cursor/docs/AGENTS.md"
 printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$LOGF" >/dev/null 2>&1

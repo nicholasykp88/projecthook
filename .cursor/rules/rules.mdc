@@ -28,7 +28,7 @@ part. A project that has no document for a job is not asked for one.
 | **answer how it works / where a click goes** | `FLOW.md` — traces and file map | that file, if a trace is now wrong |
 | **plan a change** | `AGENTS.md` — where the truth lives, how it is released, what owns what | `AGENTS.md`, if a fact changed |
 | **write or change code** | the design file `AGENTS.md` names (often `ARCHITECTURE.md`) — its `## Contents` first, then the sections it points to, the rules and invariants always; then the file that already does this | that file, the affected section, its `## Contents` line and its stamp |
-| **find where something happens** | the flow file `AGENTS.md` names (often `FLOW.md`) — each file's job, who calls whom, a trace per feature | that file, the matching row |
+| **find where something happens** | the flow file `AGENTS.md` names (often `FLOW.md`) — each file's job, who calls whom, a trace per feature | that file, the matching row, the trace's `Involved:` line |
 | **debug a reported fault** | the journal for the reported window, then the flow file's trace for that feature | the design file's "things that have bitten us" list, if it was a new trap |
 | **add a test** | `AGENTS.md` "Testing" — the safe instance and the exact command | the test file; `WORKFLOW.md` `Tested:` |
 | **instrument an event** | the design file's logging section — which logger, what may be written | the code; `WORKFLOW.md` `Log:` |
