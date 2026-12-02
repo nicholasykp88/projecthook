@@ -86,11 +86,16 @@ def main() -> int:
 
 
 def record_code_written_by_shell() -> None:
-    """Journal each code file changed since this turn's first shell command, in a project that is not approved.
+    """Journal each code file changed since this shell command started, in a project that is not approved.
 
     **Measured, not parsed.** `gate-understanding.py` reads a command's text, and a file name built from pieces
     walks past any text check. A file's modification time cannot be worded around. `nudge-reply.py` then asks
     the reply to name each `ShellWrote` file to the reader.
+
+    **Since this command, not since the turn's first.** Measured in organization: code edited with the editor
+    after `approve`, then a release that reset the plan, then one more shell call — and both edited files were
+    journaled as shell writes. The latest `ShellStart` is this command's; two commands running at once can
+    hide the earlier one's late write, which is the known limit.
     """
     entries = hookkit.journal_entries() or []
     starts: list[float] = []
@@ -109,7 +114,7 @@ def record_code_written_by_shell() -> None:
         word = hookkit.read_state(project).get("approved", "").lower().split()
         if word and word[0] == "yes":
             continue
-        for path in hookkit.code_changed_since(project, min(starts)):
+        for path in hookkit.code_changed_since(project, starts[-1]):
             if "templates" in path.parts or str(path) in already:
                 continue
             hookkit.log_line(hookkit.JOURNAL, f"ShellWrote\t{path}")

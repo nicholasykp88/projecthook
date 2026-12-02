@@ -109,10 +109,12 @@ part. A project that has no document for a job is not asked for one.
   the current task. If they ask how something works or where a click goes, open `FLOW.md`.
   `nudge-reply.py` asks for a correction when those asks are answered without the matching open.
 - **`update projecthook` updates the kit — enforced.** When the reader types it, print `.cursor/hooks/VERSION`,
- run the STEP 1 line from `install-mustdo.txt` with this project's root as the path, then `install.sh --check`,
- and report old → new version and any file kept as a copy. No plan or `approve` is needed. In the kit's own
- source (projectHook) it means: release, then `install.sh --force /scripts` from the local folder.
- `nudge-reply.py` asks again when no `install.sh --force` ran that turn.
+ run this one line with `<root>` = this project's folder, then `install.sh --check <root>`:
+ `rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force <root>`
+ It is STEP 1 of `.cursor/docs/install-mustdo.txt`; never search the disk for it. Report old → new version and
+ any file kept as a copy. No plan or `approve` is needed. Only the bare message counts — a sentence that
+ mentions the phrase is not the command. In the kit's own source (projectHook) it means: release, then
+ `install.sh --force /scripts` from the local folder. `nudge-reply.py` asks again when no `install.sh --force` ran.
 - **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command
   run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
 - **Always reply in English** — even when the reader writes Chinese, and whatever language the code or logs

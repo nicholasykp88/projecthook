@@ -1246,13 +1246,17 @@ journal.write_text("")
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-gaps = mod.ledger_gaps({"reader_words": "please update projecthook now", "transcript_path": ""})
+gaps = mod.ledger_gaps({"reader_words": "Update ProjectHook.", "transcript_path": ""})
 assert any("update projecthook" in g and "install.sh --force" in g for g in gaps), gaps
 journal.write_text("Shell\tbash /tmp/projecthook-main/.cursor/hooks/install.sh --force /p\n")
 assert mod.ledger_gaps({"reader_words": "update projecthook", "transcript_path": ""}) == []
 journal.write_text("Shell\tls\n")
 assert mod.ledger_gaps({"reader_words": "update projecthook", "transcript_path": ""}) != []
 assert mod.ledger_gaps({"reader_words": "update the hook docs", "transcript_path": ""}) == []
+mention = "organization run update projecthook., you check whether is correct"
+assert mod.ledger_gaps({"reader_words": mention, "transcript_path": ""}) == []
+quoted = "Your last reply broke the replying rules: the reader typed `update projecthook` and the update did not run"
+assert mod.ledger_gaps({"reader_words": quoted, "transcript_path": ""}) == []
 summary = {"role": "user", "message": {"content": [{"type": "text", "text": "summary: what has been done"}]}}
 assert mod._user_record_text(summary) == ""
 tagged = {"role": "user", "message": {"content": [{"type": "text", "text": "<user_query>\nhi\n</user_query>"}]}}
@@ -1296,6 +1300,13 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 assert any("m.py" in g for g in mod.shell_write_gaps("TLDR: done.")), "unnamed file must nudge"
 assert mod.shell_write_gaps("TLDR: I changed `lib/m.py` without a plan; undoing it.") == []
+# Changed before this command started (an editor edit, then a release): not this command's write.
+journal.write_text(f"ShellStart\t{time.time() - 30:.3f}\n")
+(probe / "gov3/lib/early.py").write_text("z = 1\n")
+time.sleep(0.05)
+journal.write_text(journal.read_text() + f"ShellStart\t{time.time():.3f}\n")
+subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
+assert not any(l.endswith("gov3/lib/early.py") for l in journal.read_text().splitlines()), journal.read_text()
 journal.write_text("")
 assert mod.shell_write_gaps("TLDR: done.") == []
 print("ok")

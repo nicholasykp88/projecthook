@@ -3,6 +3,16 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.85
+
+**No more false "changed by shell" alarm after a release.** The after-command check compared against the turn's
+first shell command, so code edited with the editor after `approve`, then a release that reset the plan, was
+blamed on the next shell call. It now compares against the command that just ran.
+
+**`update projecthook` runs straight away, and only when it is the whole message.** The rule now holds the exact
+command and names `.cursor/docs/install-mustdo.txt`, so the agent no longer searches the disk for it. A sentence
+that only mentions the phrase — or the hook's own correction quoting it — no longer triggers an update.
+
 ## 2026-11-25.84
 
 **Simple replies pass the reply check.** An option now passes with a short name plus one plain sentence of what

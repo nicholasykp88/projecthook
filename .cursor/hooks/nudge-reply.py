@@ -15,7 +15,7 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
 5. **Ledger docs for history / wiring asks** — when the reader asks what changed or what shipped, this turn
    must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
    `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
-   memory and forgot the last edit and deploy. When the reader types `update projecthook`, this turn must
+   memory and forgot the last edit and deploy. When the reader's message is just `update projecthook`, this turn must
    have run `install.sh --force` (`hookkit.REINSTALL`), not just talked about it. Only the reader's words
    inside `<user_query>` count: a chat summary is a user record too, and it quotes old asks.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
@@ -86,7 +86,10 @@ FLOW_ASK = re.compile(
     re.I,
 )
 
-UPDATE_ASK = re.compile(r"\bupdate\s+projecthook\b", re.I)
+# **The whole message is the command, not a sentence that mentions it.** Measured: "organization run update
+# projecthook., you check whether is correct" demanded a curl install over the kit source, and the nudge — which
+# quotes the phrase — then matched itself on every turn after.
+UPDATE_ASK = re.compile(r"^\s*update\s+projecthook\s*[.!]*\s*$", re.I)
 
 
 def mostly_chinese(text: str) -> bool:
