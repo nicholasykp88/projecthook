@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.74
+
+**Every design file opens with a `## Contents` index.** One line per `##` and `###` heading: the heading, then
+what that section covers. `rules.mdc` tells the AI to read it first, then the sections it points to, rules
+included.
+
+**Why.** No design file had an index. `organization`'s is 3,669 lines with 116 headings, so the AI finds rules by
+searching words — and misses a rule under a heading it did not think to search for. Measured in the firewall chat:
+it opened 15 of its drawing's 177 lines before a code change, never reached the secrets rule, and broke it twice.
+
+**How it stays true.** `check-drift.py` reports a drawing with no `## Contents`, a heading missing from it, or an
+entry for a heading that is gone. A starter drawing, and one with no headings, is skipped. New projects get the
+section in their starter text.
+
+**What you will see:** a project that runs `check-drift.py --check` at release — organization does — is refused
+until its index is written, once. The refusal lists every missing heading. Write it in that project's own window.
+
 ## 2026-11-25.73
 
 **A chat can no longer change code that belongs to another project.** It reports what it found and tells you to

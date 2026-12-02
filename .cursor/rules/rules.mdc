@@ -25,7 +25,7 @@ part. A project that has no document for a job is not asked for one.
 |---|---|---|
 | **understand what is being asked** | `WORKFLOW.md` — task, phase, approval, `## What I understood` | `WORKFLOW.md`, the restatement |
 | **plan a change** | `AGENTS.md` — where the truth lives, how it is released, what owns what | `AGENTS.md`, if a fact changed |
-| **write or change code** | the design file `AGENTS.md` names (often `ARCHITECTURE.md`) — the rules and invariants; then the file that already does this | that file, the affected section and its stamp |
+| **write or change code** | the design file `AGENTS.md` names (often `ARCHITECTURE.md`) — its `## Contents` first, then the sections it points to, the rules and invariants always; then the file that already does this | that file, the affected section, its `## Contents` line and its stamp |
 | **find where something happens** | the flow file `AGENTS.md` names (often `FLOW.md`) — each file's job, who calls whom, a trace per feature | that file, the matching row |
 | **debug a reported fault** | the journal for the reported window, then the flow file's trace for that feature | the design file's "things that have bitten us" list, if it was a new trap |
 | **add a test** | `AGENTS.md` "Testing" — the safe instance and the exact command | the test file; `WORKFLOW.md` `Tested:` |

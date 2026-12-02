@@ -92,6 +92,11 @@ change and refresh the `Last verified against the code` line.
 
 **Last verified against the code:** release `unknown`.
 
+## Contents
+
+<!-- TODO: one line per `##` and `###` heading below, in order: `- <heading> — <what it covers>`. Read this
+     first, then the sections it points to. `check-drift.py --check` refuses a heading missing from it. -->
+
 ## Data
 
 <!-- TODO: the tables or files that hold state, and which module owns each. -->

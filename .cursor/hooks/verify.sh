@@ -1130,7 +1130,7 @@ rm -f "$KIT/.approval.json"
 # The hash now ignores the stamp, so only real content moves it.
 STAMP="$PROBE/stamp"
 mkdir -p "$STAMP/.cursor/docs"
-printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\none rule\n' > "$STAMP/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\none rule\n' > "$STAMP/.cursor/docs/ARCHITECTURE.md"
 staged_before="$( cd "$KIT" && python3 -c "
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('gr', 'gate-release.py')
@@ -1213,7 +1213,7 @@ BASE="$PROBE/baseline"
 mkdir -p "$BASE/templates" "$BASE/.cursor/docs"
 printf 'release: 2026-01-01-1\n' > "$BASE/config.yaml"
 printf '<p class="bugfix-day">1 January 2026</p>\n' > "$BASE/templates/bugfix.html"
-printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw sum\n' > "$BASE/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw sum\n' > "$BASE/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay -> sum.\n' > "$BASE/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$BASE/.cursor/docs/AGENTS.md"
 cat > "$BASE/.cursor/docs/WORKFLOW.md" <<'EOF'
@@ -1257,7 +1257,7 @@ LEDGERGATE="$PROBE/ledgergate"
 mkdir -p "$LEDGERGATE/templates" "$LEDGERGATE/.cursor/docs"
 printf 'release: 2026-01-01-1\n' > "$LEDGERGATE/config.yaml"
 printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LEDGERGATE/templates/bugfix.html"
-printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw sum\n' > "$LEDGERGATE/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw sum\n' > "$LEDGERGATE/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay.\n' > "$LEDGERGATE/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$LEDGERGATE/.cursor/docs/AGENTS.md"
 cat > "$LEDGERGATE/.cursor/docs/WORKFLOW.md" <<'EOF'
@@ -1674,7 +1674,7 @@ LOGF="$PROBE/logfile"
 mkdir -p "$LOGF/templates" "$LOGF/.cursor/docs"
 printf 'release: 2026-01-01-1\n' > "$LOGF/config.yaml"
 printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LOGF/templates/bugfix.html"
-printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$LOGF/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$LOGF/.cursor/docs/AGENTS.md"
 printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
@@ -2678,6 +2678,34 @@ else
   printf '  FAIL  %-46s reported\n' "a name found twice is not reported missing"
   FAIL=$((FAIL + 1))
 fi
+
+# **The drawing opens with an index of its headings.** Measured: no design file had one, `organization`'s is
+# 3,669 lines, and the firewall chat opened 15 of its drawing's 177 lines before a code change.
+INDEXED="$PROBE/indexed"
+mkdir -p "$INDEXED/.cursor/docs"
+idx_doc="$INDEXED/.cursor/docs/ARCHITECTURE.md"
+idx_run() { python3 "$KIT/check-drift.py" --check "$INDEXED" 2>&1; }
+idx_case() {  # name, want (pass|fail), text the output must hold when failing
+  local out rc
+  out="$(idx_run)"; rc=$?
+  if { [ "$2" = pass ] && [ $rc -eq 0 ]; } || { [ "$2" = fail ] && [ $rc -eq 1 ] && printf '%s' "$out" | grep -qF "$3"; }; then
+    printf '  PASS  %-46s %s\n' "$1" "$2"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s rc=%s %s\n' "$1" "$rc" "$(printf '%s' "$out" | head -1)"
+    FAIL=$((FAIL + 1))
+  fi
+}
+printf '# a\n\n## Data\n\nrows\n\n## Invariants — do not break these\n\n### Tasks\n\nx\n' > "$idx_doc"
+idx_case "a drawing with no Contents is reported" fail 'has no `## Contents`'
+printf '# a\n\n## Contents\n\n- Data — the rows\n- Invariants — do not break these — the rules\n- Tasks\n\n## Data\n\nrows\n\n## Invariants — do not break these\n\n### Tasks\n\nx\n' > "$idx_doc"
+idx_case "a complete Contents passes" pass
+printf '\n## Logging\n\nlines\n' >> "$idx_doc"
+idx_case "a heading missing from Contents is reported" fail 'does not list the heading `Logging`'
+printf '# a\n\n## Contents\n\n- Data — the rows\n- Reports — gone\n\n## Data\n\nrows\n' > "$idx_doc"
+idx_case "a Contents entry with no heading is reported" fail 'lists `Reports — gone`, which is no heading'
+printf '# a\n\n## Data\n\n<!-- TODO: fill -->\n' > "$idx_doc"
+idx_case "a starter drawing is skipped" pass
 
 # **A project with no design document must not be failed for having none.** That is the opt-in rule the
 # whole kit uses, and a check that demanded a document would be removed rather than adopted.

@@ -32,7 +32,7 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | tool | what it does |
 |---|---|
 | `svn.py` | `check`, `checkout`, `status`, `commit`, `log`, `diff`, `revert` for this project, from `.cursor/svn.conf`; `commit` refuses data and secret files by name and secret-shaped added lines (key, token, password); with no `svn` installed it names the install command for the machine (`brew`, `apt` or `dnf`) |
-| `check-drift.py` | checks a design document's file-map line counts and `file.py:123` citations against the files |
+| `check-drift.py` | checks a design document's file-map line counts and `file.py:123` citations against the files, and that the drawing's `## Contents` lists every `##` and `###` heading |
 
 `hookkit.py` is what the hooks share. Change it, not seven copies.
 
