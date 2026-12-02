@@ -52,6 +52,7 @@ import hashlib
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 import hookkit
@@ -71,6 +72,48 @@ CODE_SUFFIXES = {
     # unapproved, because the suffix was not in this set and the approval check skipped it.
     ".ipynb",
 }
+
+# **Which files a shell command writes, read from its text.** The destination decides, as in `guard-hooks.py`:
+# a program that writes (`write_text`, `open(…, 'w')`, `sed -i`) is taken to write every code path it names,
+# while a redirect, `tee`, `cp`, `mv` or `install` writes only its destination — so `python3 x.py > /tmp/out`
+# and `cp routers/chat.py /tmp/` stay free. A name built from variables is out of reach here;
+# `read-journal.py` measures file times after the command for that.
+PROGRAM_WRITE = re.compile(
+    r"\.write_text\(|\.write_bytes\(|open\([^)]*['\"][wa]\+?b?['\"]|writeFileSync|File\.write"
+    r"|\bsed\s+-i|\bperl\s+-pi",
+    re.I,
+)
+CODE_PATH = re.compile(r"[\w./~-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|sql|ya?ml|ipynb)\b")
+# `>` and `>>` to a file; not `2>&1`, not `>=`, not `->`.
+REDIRECT_TO = re.compile(r"(?<![\d&>-])>>?(?![=&>])\s*['\"]?([^\s'\"|&;<>()]+)")
+TEE_TO = re.compile(r"\btee\s+(?:-a\s+)?['\"]?([^\s'\"|&;<>()]+)")
+COPY_TO = re.compile(r"\b(?:cp|mv|install)\b([^|&;\n]*)$", re.M)
+CHANGE_DIR = re.compile(r"(?:^|[;&|]\s*)\s*cd\s+['\"]?([^\s'\";&|]+)", re.M)
+
+
+def shell_code_targets(command: str, payload: dict) -> list[Path]:
+    """The code files this shell command writes, resolved against its last `cd` (else the payload's cwd)."""
+    named: list[str] = []
+    if PROGRAM_WRITE.search(command):
+        named += CODE_PATH.findall(command)
+    named += REDIRECT_TO.findall(command) + TEE_TO.findall(command)
+    for found in COPY_TO.finditer(command):
+        words = found.group(1).split()
+        if words:
+            named.append(words[-1].strip("'\""))
+    cwd = payload.get("cwd")
+    start = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
+    moves = CHANGE_DIR.findall(command)
+    base = start / moves[-1] if moves else start
+    targets: list[Path] = []
+    for name in named:
+        path = Path(name).expanduser()
+        if not path.is_absolute():
+            path = base / path
+        if path.suffix.lower() in CODE_SUFFIXES and path not in targets:
+            targets.append(path)
+    return targets
+
 
 def exempt(target: str) -> bool:
     """Whether this path is one the gate must let through.
@@ -659,10 +702,29 @@ def main() -> int:
             "ask the reader to type `approve`; then set the line with an edit to the state file.",
         )
 
-    if hookkit.tool_name(payload) not in EDITING:
-        return hookkit.allow()
+    if hookkit.tool_name(payload) in EDITING:
+        refused = judge_edit(payload, hookkit.edited_path(payload), chat)
+        return refused if refused is not None else hookkit.allow()
 
-    target = hookkit.edited_path(payload)
+    # **A shell command that writes code passes the same chain as an editor edit.** The start time goes into the
+    # turn journal first, so `read-journal.py` can measure afterwards what the command really changed — the
+    # part of a write that its text hides.
+    if isinstance(command, str):
+        hookkit.log_line(hookkit.JOURNAL, f"ShellStart\t{time.time():.3f}")
+        for written in shell_code_targets(command, payload):
+            refused = judge_edit(payload, str(written), chat)
+            if refused is not None:
+                return refused
+    return hookkit.allow()
+
+
+def judge_edit(payload: dict, target: str, chat: str) -> int | None:
+    """The plan gate for one written file: a refusal (already printed), or None when the write may go ahead.
+
+    **An editor edit and a shell write are one decision.** Measured in organization release 215: 30 code
+    changes went through `python3 - <<PY … write_text` and 3 through the editor, and only the 3 were judged —
+    this chain ran for edit tools alone.
+    """
 
     # **A path this gate cannot resolve must be refused, not allowed.** Measured: a `tool_input.path`
     # containing a null byte made `Path(target).resolve()` raise, the hook printed a traceback and no
@@ -746,24 +808,24 @@ def main() -> int:
             # Fall through to the restatement checks below, exactly as a code file does.
             pass
         else:
-            return hookkit.allow()
+            return None
     elif gated.suffix.lower() in {".md", ".txt", ".rst"} \
             or "tests" in gated.parts or "templates" in gated.parts:
-        return hookkit.allow()
+        return None
 
     if exempt(target):
-        return hookkit.allow()
+        return None
     if project_of_edit is not None and gated.name == hookkit.STATE_FILE:
-        return hookkit.allow()
+        return None
     # **The SVN login is setup, not code.** The agent writes it from what the reader gives in chat (install-mustdo
     # STEP 4); gating it behind a plan would stop the one step the reader cannot finish without the agent.
     if project_of_edit is not None and gated == (project_of_edit / ".cursor" / "svn.conf").resolve():
-        return hookkit.allow()
+        return None
 
     project = project_of_edit
     # Not governed — either no project owns the path, or the project did not enrol.
     if not hookkit.governed(project):
-        return hookkit.allow()
+        return None
 
     # **No documents, no code.** The reader: "prompt not set up → cannot proceed". A missing design document was
     # skipped by every check here, while `install.sh --check` showed bot with no FLOW.md and diagram and newbot with
@@ -1037,7 +1099,7 @@ def main() -> int:
                     "them to type `approve`; then retry. Never ask the reader to edit the file.",
                 )
 
-    return hookkit.allow()
+    return None
 
 
 if __name__ == "__main__":

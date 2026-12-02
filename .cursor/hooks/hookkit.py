@@ -482,6 +482,29 @@ def record(decision: str, text: str) -> None:
     log_line(DECISIONS, f"{datetime.now():%Y-%m-%d %H:%M:%S}\t{hook}\t{decision}\t{sentence}")
 
 
+# **What counts as product code when a hook scans a project, and the folders it never scans.** One walker, shared:
+# `gate-release.py` asks "did code change since the last deploy", `read-journal.py` asks "did this shell command
+# change code". Two loops would drift on which folders they skip.
+CODE_SCAN_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css", ".sh"}
+CODE_SCAN_SKIP = {"__pycache__", "node_modules", ".git", ".venv", "venv", ".cursor", "tests"}
+
+
+def code_changed_since(project: Path, when: float) -> list[Path]:
+    """The product code files under `project` whose modification time is after `when` (epoch seconds)."""
+    changed: list[Path] = []
+    for path in project.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in CODE_SCAN_SUFFIXES:
+            continue
+        if any(part in CODE_SCAN_SKIP for part in path.parts):
+            continue
+        try:
+            if path.stat().st_mtime > when:
+                changed.append(path)
+        except OSError:
+            continue
+    return changed
+
+
 # **The turn journal, shared by the hooks that read it.**
 #
 # The transcript was the obvious place to check "what did this turn do", and it is wrong: measured on a

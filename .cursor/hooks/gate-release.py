@@ -242,10 +242,6 @@ def _set_line(text: str, label: str, value: str) -> str:
 # prove the document moved — and it needs no git, which none of the projects here has.
 DOC_STATE = ".cursor/hooks/.doc-hashes"
 
-# What counts as product code, for "did anything that the drawing describes actually change".
-CODE_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css", ".sh"}
-SKIP_DIRS = {"__pycache__", "node_modules", ".git", ".venv", "venv", ".cursor", "tests"}
-
 
 # **The stamp line is the one line a release is required to change.** `gate-release.py` refuses a deploy
 # whose `ARCHITECTURE.md` stamp does not match the release, so every deploy touches that line — and that
@@ -301,17 +297,7 @@ def code_changed_since_deploy(project: Path) -> bool:
         when = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").timestamp()
     except ValueError:
         return False
-    for path in project.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in CODE_SUFFIXES:
-            continue
-        if any(part in SKIP_DIRS for part in path.parts):
-            continue
-        try:
-            if path.stat().st_mtime > when:
-                return True
-        except OSError:
-            continue
-    return False
+    return bool(hookkit.code_changed_since(project, when))
 
 
 def stale_documents(project: Path) -> list[str]:

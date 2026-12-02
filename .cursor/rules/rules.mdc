@@ -130,6 +130,13 @@ part. A project that has no document for a job is not asked for one.
   (same fixed-place idea as TLDR). Short hi/acks exempt. Lettered `A.`/`B.` each still need when→what.
   Never bury examples mid-quiz. `nudge-reply.py` checks the opening. Limit: AskQuestion form widgets are not
   in the reply text.
+- **Every choice comes with a recommendation — enforced.** A reply with `A.`/`B.` choices says which one and
+  why: `My pick: B, because …`. In an AskQuestion form, put the recommended option first, marked
+  `(Recommended)`. `nudge-reply.py` asks again when a reply with choices has no `My pick:`.
+- **Code changes go through the plan, whatever the tool — enforced.** A shell command that writes a code file
+  (`write_text`, `sed -i`, `> file`, `cp` onto it) meets the same gate as an editor edit. After every command
+  `read-journal.py` measures which code files changed; with no approved plan, the reply must name each one
+  and say whether it is undone. Measured: organization release 215 made 30 code changes by shell, unchecked.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
 - **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
   (The plan's `Security:` line stays too.)

@@ -80,7 +80,40 @@ def main() -> int:
     pattern = tool_input.get("pattern") if isinstance(tool_input, dict) else None
     if tool == "Grep" and isinstance(pattern, str) and pattern:
         hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " ")[:400])
+    if tool == "Shell":
+        record_code_written_by_shell()
     return hookkit.allow()
+
+
+def record_code_written_by_shell() -> None:
+    """Journal each code file changed since this turn's first shell command, in a project that is not approved.
+
+    **Measured, not parsed.** `gate-understanding.py` reads a command's text, and a file name built from pieces
+    walks past any text check. A file's modification time cannot be worded around. `nudge-reply.py` then asks
+    the reply to name each `ShellWrote` file to the reader.
+    """
+    entries = hookkit.journal_entries() or []
+    starts: list[float] = []
+    for tool, detail_text in entries:
+        if tool == "ShellStart":
+            try:
+                starts.append(float(detail_text))
+            except ValueError:
+                continue
+    if not starts:
+        return
+    already = {detail_text for tool, detail_text in entries if tool == "ShellWrote"}
+    root = hookkit.ROOT
+    projects = [root] if hookkit.governed(root) else [p for p in root.iterdir() if p.is_dir() and hookkit.governed(p)]
+    for project in projects:
+        word = hookkit.read_state(project).get("approved", "").lower().split()
+        if word and word[0] == "yes":
+            continue
+        for path in hookkit.code_changed_since(project, min(starts)):
+            if "templates" in path.parts or str(path) in already:
+                continue
+            hookkit.log_line(hookkit.JOURNAL, f"ShellWrote\t{path}")
+            hookkit.record("shell-wrote", f"{path} changed by a shell command while {project.name} has no approved plan")
 
 
 if __name__ == "__main__":

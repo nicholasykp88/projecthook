@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.83
+
+**Code written through a shell script now meets the same plan gate as an editor edit.** Organization release
+215 made 30 code changes with `python3 - <<PY … write_text` and 3 with the editor, and only the 3 were checked.
+Now a shell command that writes a code file (a program write, `sed -i`, a redirect, `cp`/`mv` onto it) needs the
+same plan, `Read:` lines and `approve`. Running a script, or copying code out as a backup, stays free.
+
+**What the text hides is measured.** After every shell command, `read-journal.py` lists the code files changed
+since the turn's first command. In a project with no approved plan the reply must name each one, and
+`nudge-reply.py` asks again until it does. A file name built from pieces cannot hide from a file time.
+
+**A reply that offers A/B choices says which one it recommends.** No `My pick:` line → the hook asks again.
+
 ## 2026-11-25.82
 
 **Type `update projecthook` in a project's chat to update the kit there.** The AI runs the STEP 1 line from

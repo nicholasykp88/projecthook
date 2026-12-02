@@ -113,6 +113,19 @@ check "project with no WORKFLOW.md -> allowed" allow gate-understanding.py \
 check "a read is never gated -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Read\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
+# **A shell command that writes code meets the same gate as an editor edit.** Measured in organization release
+# 215: 30 code changes went through `python3 - <<PY … write_text` and 3 through the editor; only the 3 were judged.
+check "shell heredoc writing code, no plan -> refused" deny gate-understanding.py \
+  "{\"command\":\"cd $PROBE/gov && python3 - <<PY\\nfrom pathlib import Path\\nPath('sub/x.py').write_text('x')\\nPY\"}"
+check "shell cp onto code, no plan -> refused" deny gate-understanding.py \
+  "{\"command\":\"cp /tmp/x.py $PROBE/gov/sub/x.py\"}"
+check "shell run with output to /tmp -> allowed" allow gate-understanding.py \
+  "{\"command\":\"python3 $PROBE/gov/sub/x.py > /tmp/out.txt 2>&1\"}"
+check "shell copy of code to a backup -> allowed" allow gate-understanding.py \
+  "{\"command\":\"cp $PROBE/gov/sub/x.py /tmp/bak.txt\"}"
+check "shell read of code -> allowed" allow gate-understanding.py \
+  "{\"command\":\"grep -n def $PROBE/gov/sub/x.py\"}"
+
 # Fill the restatement in; the gate must let go — once the work is approved, because the gate now
 # checks approval too. Measured in a real project: fifteen edits went in while the state said
 # `Approved: no`, because only the deploy gate looked at that line.
@@ -1255,6 +1268,47 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **What a shell command really changed is measured, not parsed.** A file name built from pieces walks past any
+# text check; its modification time does not. An unapproved project's changed code is journaled as `ShellWrote`,
+# and the reply must name it. An approved project stays quiet.
+echo
+echo "8c. Shell-written code is measured and must be named"
+mkdir -p "$PROBE/gov2/.cursor/docs" "$PROBE/gov2/lib" "$PROBE/gov3/.cursor/docs" "$PROBE/gov3/lib"
+printf '# Workflow state\n\nPhase: BUILD\nTask: t\nApproved: yes\nNext: n\n' > "$PROBE/gov2/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov3/.cursor/docs/WORKFLOW.md"
+if ( cd "$KIT" && python3 - "$PROBE" <<'PY'
+import importlib.util, json, subprocess, sys, time
+from pathlib import Path
+probe = Path(sys.argv[1])
+journal = Path("reads.log")
+journal.write_text(f"ShellStart\t{time.time() - 1:.3f}\n")
+(probe / "gov3/lib/m.py").write_text("x = 1\n")
+(probe / "gov2/lib/n.py").write_text("y = 1\n")
+payload = {"tool_name": "Shell", "tool_input": {"command": "python3 build.py"}}
+subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
+lines = journal.read_text().splitlines()
+assert any(l.startswith("ShellWrote\t") and l.endswith("gov3/lib/m.py") for l in lines), lines
+assert not any(l.endswith("gov2/lib/n.py") for l in lines), lines
+subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
+assert sum(l.endswith("gov3/lib/m.py") for l in journal.read_text().splitlines()) == 1
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert any("m.py" in g for g in mod.shell_write_gaps("TLDR: done.")), "unnamed file must nudge"
+assert mod.shell_write_gaps("TLDR: I changed `lib/m.py` without a plan; undoing it.") == []
+journal.write_text("")
+assert mod.shell_write_gaps("TLDR: done.") == []
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s measured\n' "shell-written code named; approved quiet"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "shell-written code named; approved quiet"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$PROBE/gov2" "$PROBE/gov3"
+
 # **Example right under TLDR (same fixed place as TLDR).** `.80` let Example labels hide mid-quiz.
 echo
 echo "8d. Example: on the line after TLDR; A/B still need when→what"
@@ -1277,7 +1331,14 @@ assert not mod.choice_scenario_gaps(
     "TLDR: pick.\nExample: Mina → ok\n\n"
     "A. Fast — when you need speed → ships today\n"
     "B. Slow — when you need care → ships Friday\n"
+    "My pick: A, because speed matters this week.\n"
 )
+no_pick = mod.choice_scenario_gaps(
+    "TLDR: pick.\nExample: Mina → ok\n\n"
+    "A. Fast — when you need speed → ships today\n"
+    "B. Slow — when you need care → ships Friday\n"
+)
+assert any("recommend" in gap for gap in no_pick), no_pick
 print("ok")
 PY
 ); then
@@ -1323,6 +1384,7 @@ sys.stdout.write(json.dumps({
     'Example: Mina ticks Finance → she gets companyA_finance\n\n'
     'A. Fast — when you need speed → ships today\n'
     'B. Slow — when you need care → ships Friday\n'
+    'My pick: A, because speed matters this week.\n'
   ),
   'transcript_path': '',
 }))

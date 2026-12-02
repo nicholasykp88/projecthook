@@ -20,8 +20,10 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    inside `<user_query>` count: a chat summary is a user record too, and it quotes old asks.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
    and carry a when→what case (same fixed-place idea as TLDR). Short hi/acks exempt. Lettered `A.`/`B.` still
-   need when→what each. Measured: `.80` let agents bury Example labels inside a quiz; the reader still saw
-   no clean picture.
+   need when→what each, and a reply with choices names the one it recommends (`My pick:`). Measured: `.80`
+   let agents bury Example labels inside a quiz; the reader still saw no clean picture.
+7. **Shell-written code is named** — a code file a shell command changed while the plan was not approved
+   (`ShellWrote` in the journal, measured by `read-journal.py`) must be named in the reply.
 
 **Two checks were deleted in `2026-11-25.44`, and this is why.** The ambiguous-prompt check fired on 89 of a
 reader's 169 prompts, was silenced to the log, and then decided nothing; the non-English check fired 4 times
@@ -331,6 +333,7 @@ def reply_from_transcript(path: str) -> str:
 # approved while confused.
 OPTION_LINE = re.compile(r"^[ \t]*(?:\*\*|__)?([A-Z])\.\s+(\S.+)$", re.M)
 SCENARIO_SHAPE = re.compile(r"\bwhen\b|\bif you\b|\bpick when\b|\bpick for\b|→|->", re.I)
+RECOMMENDATION = re.compile(r"\bmy pick\b|\brecommend", re.I)
 
 
 def stripped_content_lines(text: str) -> list[str]:
@@ -353,12 +356,28 @@ def choice_scenario_gaps(text: str) -> list[str]:
     if len(letters) < 2:
         return []
     options = [m.group(0).strip() for m in OPTION_LINE.finditer(prose)]
-    missing = [o for o in options if not SCENARIO_SHAPE.search(o)]
-    if not missing:
+    gaps: list[str] = []
+    if any(not SCENARIO_SHAPE.search(o) for o in options):
+        gaps.append(
+            "it offers lettered choices without a when→what scenario on each option — "
+            "rewrite each as: when you pick it → what happens next"
+        )
+    if not RECOMMENDATION.search(prose):
+        gaps.append("it offers lettered choices without saying which one you recommend — add `My pick: <letter>, because …`")
+    return gaps
+
+
+def shell_write_gaps(text: str) -> list[str]:
+    """Code files a shell command changed while the plan was not approved, that the reply does not name."""
+    journaled = hookkit.journal_entries() or []
+    written = sorted({Path(detail).name for tool, detail in journaled if tool == "ShellWrote"})
+    unnamed = [name for name in written if name not in text]
+    if not unnamed:
         return []
+    listed = ", ".join(f"`{name}`" for name in unnamed)
     return [
-        "it offers lettered choices without a when→what scenario on each option — "
-        "rewrite each as: when you pick it → what happens next"
+        f"this turn changed {listed} through a shell command while the plan is not approved — name each file "
+        "to the reader, then undo it or write the plan and ask for approve"
     ]
 
 
@@ -433,6 +452,7 @@ def main() -> int:
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
     problems.extend(example_opening_gaps(text))
+    problems.extend(shell_write_gaps(text))
 
 
     if not problems:
