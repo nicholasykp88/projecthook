@@ -46,7 +46,11 @@ part. A project that has no document for a job is not asked for one.
    behaviour. When a fix is deployed, prove it arrived. If you were wrong, say so plainly.
 4. **Ask, then act.** Show what you understood: structure, root cause, plan, files, risks — and a
    `Security:` line saying what the change exposes and how it is handled, or `Security: none because …`.
-   Then stop for approval.
+   And `Edge:` lines, one per risky case, the case in backticks: `` Edge: `save fails` → the form keeps what was
+   typed ``. Think of a save that fails, an empty input, a refused user, the second run — or write `Edge: none
+   because …`. A code edit is refused without the line, and a restart until each case is in a `Tested:` line —
+   measured: organization release 211 noted a failing save as a risk, tested only saves that work, and shipped
+   the bug. Then stop for approval.
    **When the request is unclear** (prose — no hook):
    1. Ambiguous English, or anything that needs a guess → ask them to be specific. Do not guess.
    2. They wrote in another language → translate, show the English back, wait for confirm.

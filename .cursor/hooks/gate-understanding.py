@@ -331,13 +331,13 @@ def reused_or_new(project: Path) -> str:
 # **The plan says what the change risks, before the reader approves it.** Measured: no restatement in five
 # projects named a security consequence, and `svn.py commit` judged file names only, so a key pasted into code
 # would have shipped. One line, read like `Reused:` — the gate checks that it is there, not that it is right.
-def security_stated(project: Path) -> bool:
-    """Whether the restatement has a `Security:` line (a risk and its handling, or `none because …`)."""
+def plan_line_stated(project: Path, label: str) -> bool:
+    """Whether the restatement has a `<label>:` line — `Security:` or `Edge:`, each a case or `none because …`."""
     try:
         text = hookkit.state_path(project).read_text(errors="replace")
     except OSError:
         return True
-    return "security:" in hookkit.section(text, "## What I understood").lower()
+    return f"{label}:" in hookkit.section(text, "## What I understood").lower()
 
 
 def design_file(project: Path) -> Path | None:
@@ -795,16 +795,17 @@ def main() -> int:
     if not hookkit.understood(project):
         where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         return hookkit.deny(
-            f"Fill in `## What I understood` in `{where}` first. Paste these six lines and change the "
+            f"Fill in `## What I understood` in `{where}` first. Paste these seven lines and change the "
             "words after each colon:\n"
             "    Asked: what the reader wants, in plain words\n"
             "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
             "    Security: <what the change exposes and how it is handled>, or Security: none because <reason>\n"
+            "    Edge: `<a risky case>` → <what must happen>, one line each, or Edge: none because <reason>\n"
             "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
             "    Searched: `<the words this change touches>` → <every file holding them>, or → nothing else\n"
             "    Docs: <the document this change writes>, or Docs unchanged because: <reason>",
             f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
-            "placeholder. It needs six lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Read:` "
+            "placeholder. It needs seven lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Edge:`, `Read:` "
             "naming a section of each design document, `Searched:` naming the words you searched for, and "
             "`Docs:` saying what you wrote there (or "
             "`Docs unchanged because: <reason>`). Write them, then retry. Their English may be uncertain "
@@ -949,7 +950,7 @@ def main() -> int:
             "missed when the other three were fixed.",
         )
 
-    if not security_stated(project):
+    if not plan_line_stated(project, "security"):
         where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         return hookkit.deny(
             f"`{where}` does not say what this change risks. The AI must add a `Security:` line to the plan "
@@ -958,6 +959,22 @@ def main() -> int:
             "change exposes and how it is handled — input checked, permission enforced, no secret in code — "
             "or `Security: none because <reason>`. Show the reader the updated plan; a changed plan needs "
             "their `approve` again.",
+        )
+
+    # **The plan names its risky cases, and `gate-release.py` holds the restart until each is tested.**
+    # Measured in organization release 211: its AI noted "a re-rendered form after an error may not show
+    # Outsider as selected", tested 20 paths where the save works and none where it fails, and the first real
+    # save that failed stored a staff record with no login.
+    if not plan_line_stated(project, "edge"):
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"`{where}` does not name the risky cases this change must survive. The AI must add `Edge:` lines "
+            "to the plan and show them to you before you approve.",
+            f"Edit blocked: the restatement in {where} has no `Edge:` line. Add one per risky case, the case in "
+            "backticks — `Edge: `save fails` → the form keeps what was typed` — thinking of a save that fails, "
+            "an empty input, a refused user, the second run; or `Edge: none because <reason>`. A restart waits "
+            "until each backticked case appears in a `Tested:` line. Show the reader the updated plan; a changed "
+            "plan needs their `approve` again.",
         )
 
     # **Approval before code, at the edit and not only at the deploy.** Measured: fifteen edits went into

@@ -484,6 +484,29 @@ def log_pattern(project: Path) -> str:
     return ""
 
 
+# A case is the backticked words just before an arrow, so `save fails` → the form keeps `login_username` names one
+# case and not two. A template placeholder (`<…>`) is no case.
+EDGE_CASE = re.compile(r"`([^`<]+)`\s*(?:→|->)")
+
+
+def untested_edges(project: Path) -> list[str]:
+    """Each `Edge:` case that no `Tested:` line names, or `no case: <line>` for an Edge line that names none.
+
+    `Edge: none because …` names no case on purpose and passes. A case counts as tested when its words appear,
+    in any case, in a `Tested:` line — a claim of shape, like the rest of the plan.
+    """
+    tested = " ".join(hookkit.state_fields(project, "tested")).lower()
+    problems: list[str] = []
+    for claim in hookkit.state_fields(project, "edge"):
+        if claim.lower().startswith("none because"):
+            continue
+        cases = EDGE_CASE.findall(claim)
+        if not cases:
+            problems.append(f"no case: {claim}")
+        problems.extend(case for case in cases if case.strip().lower() not in tested)
+    return problems
+
+
 def verdict(project: Path) -> dict[str, str]:
     """Allow or deny, with a sentence saying what is missing."""
     where = project.name + "/" + hookkit.STATE_FILE
@@ -666,6 +689,32 @@ def verdict(project: Path) -> dict[str, str]:
                 "the change was verified, so name the check you ran and its outcome — a browser test, a "
                 "test file, a curl of the pages — as `Tested: <command> -> <result>`. Write the line only "
                 "after running it."
+            ),
+        }
+
+    # **Was each risky case tested?** Measured in organization release 211: 20 tested paths, all where the save
+    # works; the case its AI had noticed — a save that fails — shipped untested and stored a staff record with
+    # no login on its first real use. The plan names the cases; this holds the restart until each is tested.
+    untested = untested_edges(project)
+    unnamed = [problem[len("no case: "):] for problem in untested if problem.startswith("no case: ")]
+    if unnamed:
+        return {
+            "permission": "deny",
+            "user_message": f"{where} has an `Edge:` line that names no case in backticks.",
+            "agent_message": (
+                f"Deploy blocked: `Edge: {unnamed[0]}` names no case. Write it as `Edge: `<case>` → <what must "
+                "happen>` — the case in backticks, then an arrow — or `Edge: none because <reason>`."
+            ),
+        }
+    if untested:
+        listed = ", ".join(f"`{case}`" for case in untested)
+        return {
+            "permission": "deny",
+            "user_message": f"{where} names risky cases that were not tested: {listed}.",
+            "agent_message": (
+                f"Deploy blocked: the plan's `Edge:` cases {listed} appear in no `Tested:` line. Test each one — "
+                "make the save fail, send the empty input, sign in as the refused user — and record it as "
+                "`Tested: <case>: <command> -> <result>`. Write the line only after running it."
             ),
         }
 

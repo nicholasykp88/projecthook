@@ -3,6 +3,21 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.78
+
+**The plan names its risky cases, and a restart waits until each is tested.** Every plan in `WORKFLOW.md` now
+needs `Edge:` lines — `` Edge: `save fails` → the form keeps what was typed `` — or `Edge: none because <why>`.
+Without one, code edits are refused. Before a restart, every backticked case must appear in a `Tested:` line, or
+the restart is refused naming the untested case. You see the cases before you type `approve`.
+
+**Why.** organization release 211 shipped a staff-form bug its own AI had noticed while planning ("a re-rendered
+form after an error may not show Outsider as selected"). It tested 20 saves that work and none that fail; the
+first real failing save stored Mina with no login. The reader picked this fix from three options.
+
+**Limits.** A project that releases without a restart (firewall, projectHook) gets only the plan-line check.
+A case nobody writes down is never checked. A plan approved before this release has no `Edge:` line: its next code
+edit is refused until the line is added, and that is a changed plan, so the reader types `approve` again.
+
 ## 2026-11-25.77
 
 **Every option and every explanation comes with a scenario.** When the AI asks you to choose, each option says
