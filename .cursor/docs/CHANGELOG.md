@@ -3,6 +3,11 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.93
+
+**Test release, no code change.** Published so that a project on `.92` sees the newer-kit note open its
+"Restart?" question, and its agent repeat it under "What you do next:".
+
 ## 2026-11-25.92
 
 **The newer-kit note is now seen.** In organization the note was the last sentence of the "Restart?" question;
