@@ -2359,6 +2359,29 @@ for hook in gate-release.py gate-understanding.py guard-hooks.py remember-prompt
   fi
 done
 
+# **"updated" means changed.** Measured: every install printed "10 updated" though nothing changed, and agents
+# told the reader to restart after a plain update.
+second="$("$KIT/install.sh" "$inst" 2>&1 | grep 'hooks.json:')"
+python3 - "$inst/.cursor/hooks.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+config = json.load(open(path))
+entry = config["hooks"]["stop"][0]
+entry["timeout"] = entry["timeout"] + 7
+entry["firmNote"] = "kept"
+json.dump(config, open(path, "w"), indent=2)
+PY
+third="$("$KIT/install.sh" "$inst" 2>&1 | grep 'hooks.json:')"
+kept="$(grep -c '"firmNote": "kept"' "$inst/.cursor/hooks.json")"
+if printf '%s' "$second" | grep -q ' 0 added, 0 updated' && printf '%s' "$third" | grep -q ' 0 added, 1 updated' \
+   && [ "$kept" = "1" ]; then
+  printf '  PASS  %-46s %s\n' "hooks.json counts only changed entries" "0, then 1"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s | %s | kept=%s\n' "hooks.json counts only changed entries" "$second" "$third" "$kept"
+  FAIL=$((FAIL + 1))
+fi
+
 # **The release is recorded after the restart, by the same gate.** `ask` means the run before the command
 # never learns the reader's answer, so `gate-release.py` must be registered on both shell events.
 if python3 - "$inst/.cursor/hooks.json" <<'PY'

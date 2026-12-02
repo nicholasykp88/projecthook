@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.91
+
+**No more false "restart the agent" after an update.** The installer printed "hooks.json: 10 updated" on every
+run, even when nothing in that file changed, right beside "a changed entry … restart the agent". Organization's
+agent advised a restart after `.89` and `.90`, neither of which changed an entry. It now counts an entry only when
+its settings changed, so a normal update prints "0 updated". The file it writes is the same as before.
+
 ## 2026-11-25.90
 
 **A release tells you when a newer kit is on GitHub.** The "Restart?" question now ends with

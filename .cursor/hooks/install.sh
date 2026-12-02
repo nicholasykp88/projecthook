@@ -675,8 +675,12 @@ for event, script, fail_closed, matcher, timeout, loop in rows:
         bucket.append(entry)
         added += 1
     else:
+        # Counted only when it changed: "10 updated" on every run, beside "restart the agent after a changed
+        # entry", made agents advise a restart after updates that changed no entry.
+        before = dict(found)
         found.update(entry)
-        updated += 1
+        if found != before:
+            updated += 1
 
 config.parent.mkdir(parents=True, exist_ok=True)
 config.write_text(json.dumps(existing, indent=2) + "\n")
