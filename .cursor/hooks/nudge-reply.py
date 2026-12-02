@@ -328,11 +328,15 @@ def reply_from_transcript(path: str) -> str:
     return ""
 
 
-# **Letter options must carry when→what.** Numbered step lists are not choices (1. do X). Only `A.`/`B.`…
+# **Letter options must say what happens.** Numbered step lists are not choices (1. do X). Only `A.`/`B.`…
 # lines. Measured: organization offered defaults without "when you pick → what happens" and the reader
 # approved while confused.
 OPTION_LINE = re.compile(r"^[ \t]*(?:\*\*|__)?([A-Z])\.\s+(\S.+)$", re.M)
 SCENARIO_SHAPE = re.compile(r"\bwhen\b|\bif you\b|\bpick when\b|\bpick for\b|→|->", re.I)
+# **A name plus one plain sentence is a scenario too.** Measured in organization: after "simple explanation
+# please", `A. Same groups. Mina and John are both in cust123_sourcing.` was the clearest reply of the session,
+# and requiring the words "when" or "→" refused it and forced "When you pick it → … What happens next: …" back.
+OPTION_SENTENCE = re.compile(r"[.:!?](?:\*\*|__)?\s+\S+\s+\S+")
 RECOMMENDATION = re.compile(r"\bmy pick\b|\brecommend", re.I)
 
 
@@ -350,17 +354,17 @@ def after_setup(lines: list[str]) -> list[str]:
 
 
 def choice_scenario_gaps(text: str) -> list[str]:
-    """Lettered A./B. choices without a when→what shape on each line."""
+    """Lettered A./B. choices where an option does not say what happens, or none is recommended."""
     prose = CODE.sub("", text)
     letters = {m.group(1) for m in OPTION_LINE.finditer(prose)}
     if len(letters) < 2:
         return []
-    options = [m.group(0).strip() for m in OPTION_LINE.finditer(prose)]
+    options = [m.group(2).strip() for m in OPTION_LINE.finditer(prose)]
     gaps: list[str] = []
-    if any(not SCENARIO_SHAPE.search(o) for o in options):
+    if any(not (SCENARIO_SHAPE.search(o) or OPTION_SENTENCE.search(o)) for o in options):
         gaps.append(
-            "it offers lettered choices without a when→what scenario on each option — "
-            "rewrite each as: when you pick it → what happens next"
+            "an option does not say what happens — give each option a short name and one plain sentence "
+            "of what happens (e.g. A. Same groups. Mina and John both see the Sourcing chat.)"
         )
     if not RECOMMENDATION.search(prose):
         gaps.append("it offers lettered choices without saying which one you recommend — add `My pick: <letter>, because …`")
@@ -404,7 +408,8 @@ def example_opening_gaps(text: str) -> list[str]:
             "it does not put Example: on the line right after TLDR — "
             "open with TLDR then Example: who → what happens"
         ]
-    if not SCENARIO_SHAPE.search(rest[0]):
+    # A setup line is enough when lettered options follow: they finish the case.
+    if not SCENARIO_SHAPE.search(rest[0]) and len(letters) < 2:
         return [
             "its Example: line has no when→what — write one short concrete case "
             "(e.g. Example: Mina ticks Finance → she gets companyA_finance)"

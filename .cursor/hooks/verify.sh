@@ -1339,6 +1339,16 @@ no_pick = mod.choice_scenario_gaps(
     "B. Slow — when you need care → ships Friday\n"
 )
 assert any("recommend" in gap for gap in no_pick), no_pick
+simple = (
+    "TLDR: one choice left.\nExample: cust123 sends Mina and John.\n\n"
+    "**A. Same groups.** Mina and John are both in `cust123_sourcing`.\n\n"
+    "**B. Separate groups.** John gets his own prefix and his own groups.\n\n"
+    "My pick: **A**.\n"
+)
+assert mod.choice_scenario_gaps(simple) == [], mod.choice_scenario_gaps(simple)
+assert mod.example_opening_gaps(simple) == [], mod.example_opening_gaps(simple)
+assert mod.choice_scenario_gaps("TLDR: x.\nExample: Mina → ok\n\nA. Fast\nB. Slow\nMy pick: A\n")
+assert mod.example_opening_gaps("TLDR: plan\nExample: it works fine today really\n\nbody\nline\nline\n")
 print("ok")
 PY
 ); then
@@ -1369,7 +1379,7 @@ sys.stdout.write(json.dumps({
   'transcript_path': '',
 }))
 " | python3 nudge-reply.py 2>/dev/null )"
-if printf '%s' "$spoken" | grep -q 'when'; then
+if printf '%s' "$spoken" | grep -q 'what happens'; then
   printf '  PASS  %-46s spoken\n' "A/B without scenario -> nudge"
   PASS=$((PASS + 1))
 else

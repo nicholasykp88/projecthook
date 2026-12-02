@@ -3,6 +3,16 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.84
+
+**Simple replies pass the reply check.** An option now passes with a short name plus one plain sentence of what
+happens — `A. Same groups. Mina and John both see the Sourcing chat.` The words "when" or "→" are no longer
+required, so agents stop writing "When you pick it → … What happens next: …" on every option. An `Example:` line
+may just set the case up when A/B options follow. Measured: organization's clearest reply was refused by `.83`.
+
+**Rules: My pick is advice, and choices use the reader's words.** Nothing is built until the reader types the
+letter (an organization agent built its own pick). When asking the reader to decide, no function or file names.
+
 ## 2026-11-25.83
 
 **Code written through a shell script now meets the same plan gate as an editor edit.** Organization release
