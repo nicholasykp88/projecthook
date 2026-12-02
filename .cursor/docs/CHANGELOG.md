@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.80
+
+**Choices and design explanations need scenarios / one Example — enforced.** `.77` left this as prose; agents
+still opened with defaults/`B`/`share` and the reader said they were confused (organization outsider-chat plan).
+`nudge-reply.py` now checks shape: lettered `A.`/`B.` options each need when→what; a multi-part design settle
+needs an Example with named people first. Hook cannot see AskQuestion form widgets — named limit.
+
 ## 2026-11-25.79
 
 **History and wiring answers must open the ledger docs — enforced.** When the reader asks what changed / what

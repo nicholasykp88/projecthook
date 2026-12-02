@@ -120,11 +120,12 @@ part. A project that has no document for a job is not asked for one.
   cause, and tell the reader to open that project in its own Cursor window — its plan, approval and documents
   live there. Do not offer to change it from here. `gate-understanding.py` refuses the code edit.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
-- **Options and explanations come with a scenario.** Every option — in a question form or a list — says when to
-  pick it and what happens next, e.g. `B. Only warn — you forget svn.conf, the restart still runs, every reply
-  warns until it is set`. Every explanation gives one real example, not only the rule. The reader asked for it:
-  "when asking question and ask to choose option, need to give scenario. explaination also need scenarios".
-  Prose — no hook checks it: a hook sees the reply text, not a form's options, and no pattern can tell a scenario.
+- **Options and explanations come with a scenario — enforced.** Every lettered option (`A.`/`B.`) says when to
+  pick it and what happens next, e.g. `B. Only warn — when you forget svn.conf → the restart still runs, every
+  reply warns until it is set`. A multi-part design or "what we will build" opens with one concrete **Example**
+  (named people) before any defaults or option letters. Never lead with unexplained `B` / `share`. The reader:
+  complicated replies without examples make wrong apps. `nudge-reply.py` checks the shape (when→what / Example).
+  Limit: AskQuestion form widgets are not in the reply text, so the hook cannot see them.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
 - **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
   (The plan's `Security:` line stays too.)

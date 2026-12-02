@@ -1219,6 +1219,83 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **Choices / design need scenarios and one Example.** Measured: organization outsider-chat plan led with
+# defaults/`B`/`share` and the reader stayed confused. `.77` was prose only.
+echo
+echo "8d. Lettered choices need when→what; design settles need an Example"
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.choice_scenario_gaps("TLDR: pick.\n\nA. Fast\nB. Slow\n")
+assert not mod.choice_scenario_gaps(
+    "TLDR: pick.\n\nA. Fast — when you need speed → ships today\n"
+    "B. Slow — when you need care → ships Friday\n"
+)
+assert mod.design_example_gaps("TLDR: x\n\n### What we will build\n- rooms\n")
+assert not mod.design_example_gaps(
+    "TLDR: x\n\n### Example people\n- Mina\n- Steven\n\n### What we will build\n- rooms\n"
+)
+assert not mod.choice_scenario_gaps("TLDR: hi")
+assert not mod.design_example_gaps("TLDR: hello only")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s detectors\n' "choice/example shape gaps"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "choice/example shape gaps"
+  FAIL=$((FAIL + 1))
+fi
+spoken="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: pick one.\\n\\nA. Fast\\nB. Slow\\n',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if printf '%s' "$spoken" | grep -q 'when'; then
+  printf '  PASS  %-46s spoken\n' "A/B without scenario -> nudge"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "A/B without scenario -> nudge" "${spoken:-quiet}"
+  FAIL=$((FAIL + 1))
+fi
+spoken="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: plan.\\n\\n### What we will build\\n- rooms\\n',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if printf '%s' "$spoken" | grep -qi 'example'; then
+  printf '  PASS  %-46s spoken\n' "design without Example -> nudge"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "design without Example -> nudge" "${spoken:-quiet}"
+  FAIL=$((FAIL + 1))
+fi
+quiet="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': (
+    'TLDR: plan.\\n\\n### Example people\\n- Mina\\n- Steven\\n\\n'
+    '### What we will build\\n- rooms\\n\\n'
+    'A. Fast — when you need speed → ships today\\n'
+    'B. Slow — when you need care → ships Friday\\n'
+  ),
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if [ -z "$quiet" ]; then
+  printf '  PASS  %-46s quiet\n' "Example + when→what choices -> quiet"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "Example + when→what choices -> quiet" "$quiet"
+  FAIL=$((FAIL + 1))
+fi
+
 # **A plan agreed is not a deploy agreed.** Measured: one `approved` covered the edit *and* the restart, so a
 # plain `proceed` shipped release 185. A `deploy` word fixed that and still let the agent run the restart
 # itself; the release gate now answers `ask`, so shipping is the reader's answer in Cursor, not a chat word.

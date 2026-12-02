@@ -16,6 +16,10 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
    `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
    memory and forgot the last edit and deploy.
+6. **Choices and design explanations need scenarios / one Example** — lettered options (`A.`/`B.`) each need
+   a when→what shape; a multi-part design settle needs one concrete Example with named people first.
+   Measured: organization outsider-chat plan opened with defaults/`B`/`share` and the reader said they were
+   still confused. Shape only — a hook cannot see AskQuestion form widgets.
 
 **Two checks were deleted in `2026-11-25.44`, and this is why.** The ambiguous-prompt check fired on 89 of a
 reader's 169 prompts, was silenced to the log, and then decided nothing; the non-English check fired 4 times
@@ -306,6 +310,69 @@ def reply_from_transcript(path: str) -> str:
     return ""
 
 
+# **Letter options must carry when→what.** Numbered step lists are not choices (1. do X). Only `A.`/`B.`…
+# lines. Measured: organization offered defaults without "when you pick → what happens" and the reader
+# approved while confused.
+OPTION_LINE = re.compile(r"^[ \t]*(?:\*\*|__)?([A-Z])\.\s+(\S.+)$", re.M)
+SCENARIO_SHAPE = re.compile(r"\bwhen\b|\bif you\b|\bpick when\b|\bpick for\b|→|->", re.I)
+
+# **Design settles need one Example first.** Catches "what we will build" / defaults locked without a picture.
+DESIGN_MARK = re.compile(
+    r"what we will build|settled so far|defaults (?:are |i )?locked|defaults confirmed|"
+    r"three defaults|my default|ready to plan the build|design \(what we",
+    re.I,
+)
+EXAMPLE_MARK = re.compile(
+    r"(?im)^#{1,3}\s*example\b|\bexample people\b|\bexample:\s|\be\.g\.\s",
+)
+# Two Title-case names (Mina, Steven) — weak but enough to refuse empty Example headers.
+PERSON_NAME = re.compile(r"\b([A-Z][a-z]{2,})\b")
+COMMON_WORD = {
+    "The", "This", "That", "When", "What", "With", "From", "Into", "Only", "Also", "Then",
+    "After", "Before", "Under", "Over", "Each", "Every", "Same", "Next", "Risk", "None",
+    "Open", "Type", "True", "False", "Null", "User", "Staff", "Group", "Chat", "Room",
+    "Finance", "Sourcing", "Outsider", "Example", "Options", "Released", "Github", "English",
+}
+
+
+def choice_scenario_gaps(text: str) -> list[str]:
+    """Lettered A./B. choices without a when→what shape on each line."""
+    prose = CODE.sub("", text)
+    options = [m.group(0).strip() for m in OPTION_LINE.finditer(prose)]
+    # Need at least two distinct letters
+    letters = {m.group(1) for m in OPTION_LINE.finditer(prose)}
+    if len(letters) < 2:
+        return []
+    missing = [o for o in options if not SCENARIO_SHAPE.search(o)]
+    if not missing:
+        return []
+    return [
+        "it offers lettered choices without a when→what scenario on each option — "
+        "rewrite each as: when you pick it → what happens next"
+    ]
+
+
+def design_example_gaps(text: str) -> list[str]:
+    """Multi-part design / defaults settle without one concrete Example (named people)."""
+    prose = CODE.sub("", text)
+    if not DESIGN_MARK.search(prose):
+        return []
+    if not EXAMPLE_MARK.search(prose):
+        return [
+            "it settles or explains a multi-part design without one concrete Example — "
+            "put an Example with named people first, then options if needed"
+        ]
+    # Example present: require two distinct person-like names somewhere in the reply
+    names = {n for n in PERSON_NAME.findall(prose) if n not in COMMON_WORD}
+    if len(names) < 2:
+        return [
+            "its Example has no named people — use at least two names (e.g. Mina, Steven) so the reader "
+            "can picture the rooms"
+        ]
+    return []
+
+
+
 def main() -> int:
     raw = sys.stdin.read()
     try:
@@ -343,6 +410,8 @@ def main() -> int:
             "it claims a check was run or a result was verified, and no tool call in this turn supports it"
         )
     problems.extend(ledger_gaps(payload))
+    problems.extend(choice_scenario_gaps(text))
+    problems.extend(design_example_gaps(text))
 
     if not problems:
         return 0
