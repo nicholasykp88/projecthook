@@ -2254,12 +2254,25 @@ nudge.hookkit.JOURNAL = journal
 gaps = nudge.kit_note_gaps("TLDR: released.\nWhat you do next:\n- nothing — it is finished")
 assert gaps and "2026-11-25.91" in gaps[0], gaps
 assert nudge.kit_note_gaps("TLDR: released.\n- Kit .91 is out: type update projecthook") == []
+# The after-tool hook tells the agent once, before it replies.
+import json, subprocess, sys
+journal.write_text("KitNote\tKit 2026-11-25.80; GitHub has 2026-11-25.91 — type `update projecthook` after this release. \n")
+def after_tool():
+    done = subprocess.run([sys.executable, "-c",
+        "import sys, runpy, hookkit; hookkit.JOURNAL = __import__('pathlib').Path(sys.argv[1]); "
+        "sys.argv = ['read-journal.py']; runpy.run_path('read-journal.py', run_name='__main__')", str(journal)],
+        input=json.dumps({"tool_name": "Read", "tool_input": {"path": "/tmp/x"}}), text=True, capture_output=True)
+    return json.loads(done.stdout)
+told = after_tool()
+assert "2026-11-25.91" in told.get("additional_context", "") and "update projecthook" in told["additional_context"], told
+assert "additional_context" not in after_tool(), "sent twice"
 journal.write_text("")
+assert "additional_context" not in after_tool(), "sent with no note"
 assert nudge.kit_note_gaps("TLDR: released.") == []
 print("ok")
 PY
 ); then
-  printf '  PASS  %-46s first; journaled; reply nudged\n' "kit note leads the release question"
+  printf '  PASS  %-46s first; told once; reply nudged\n' "kit note leads the release question"
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s unit\n' "kit note leads the release question"

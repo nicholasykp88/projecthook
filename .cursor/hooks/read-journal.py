@@ -31,6 +31,7 @@ swallowed — a journal that cannot be written must not fail a turn that did its
 
 from __future__ import annotations
 
+import json
 import sys
 
 import hookkit
@@ -87,7 +88,29 @@ def main() -> int:
         hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
         record_code_written_by_shell()
+    told = kit_note_for_agent()
+    if told:
+        print(json.dumps({"permission": "allow", "additional_context": told}))
+        return 0
     return hookkit.allow()
+
+
+def kit_note_for_agent() -> str:
+    """Once per turn, the newer-kit note a release journaled, worded for the agent; otherwise "".
+
+    **Before the reply, not after it.** Measured in organization release 227: the agent heard of the note only
+    from `nudge-reply.py`, after it had replied, so every such release cost the reader a correction turn.
+    `postToolUse`'s `additional_context` is injected after the tool result, while the agent is still working.
+    If Cursor runs this before the release's after-run writes `KitNote`, the next recorded call sends it.
+    """
+    entries = hookkit.journal_entries() or []
+    notes = [detail_text for tool, detail_text in entries if tool == "KitNote"]
+    if not notes or any(tool == "KitNoteSent" for tool, _ in entries):
+        return ""
+    hookkit.log_line(hookkit.JOURNAL, "KitNoteSent\t")
+    found = notes[-1].split(" — ")[0]
+    return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
+            "the reader updates the kit; do not run the update yourself.")
 
 
 def record_code_written_by_shell() -> None:

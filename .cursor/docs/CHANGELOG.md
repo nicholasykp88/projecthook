@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.96
+
+**No more correction turn for the newer-kit note.** In organization release 227 the agent learned of the note only
+from the reply check, after replying, so you saw "Your last reply broke the replying rules…" every time. Now the
+agent is told right after the restart, once, and ends its reply with `- type update projecthook` by itself. The
+reply check stays as a backstop.
+
 ## 2026-11-25.95
 
 **Test release, no code change.** Published so that a project on `.94` sees the newer-kit note open its
