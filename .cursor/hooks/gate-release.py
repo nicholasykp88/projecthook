@@ -824,7 +824,7 @@ def newer_kit_note() -> str:
         return ""
     if (theirs.group(1), int(theirs.group(2))) <= (mine.group(1), int(mine.group(2))):
         return ""
-    return f" Kit {local}; GitHub has {remote} — type `update projecthook` after this release."
+    return f"Kit {local}; GitHub has {remote} — type `update projecthook` after this release. "
 
 
 def restart_segments(command: str) -> list[str]:
@@ -912,12 +912,18 @@ def main() -> int:
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
     committed = " Everything on disk is committed to SVN." if svn.configured(project) else ""
+    # **The kit note goes first, and to the agent too.** Measured in organization: as the last sentence of
+    # this question it was allowed in 8 seconds and never read, and the agent's reply never repeated it.
+    note = newer_kit_note()
+    tell_reader = ""
+    if note:
+        tell_reader = (f" After the restart, add under `What you do next:` the line "
+                       f"`- {note.split(' — ')[0]} — type update projecthook`.")
     return hookkit.ask(
-        f"Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test and log "
-        f"line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}"
-        f"{newer_kit_note()}",
+        f"{note}Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test and log "
+        f"line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",
         "The release checks passed; the restart is now the reader's decision. It is recorded only if they "
-        "allow it and it runs.",
+        "allow it and it runs." + tell_reader,
     )
 
 

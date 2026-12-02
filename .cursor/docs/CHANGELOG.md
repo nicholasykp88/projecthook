@@ -3,6 +3,14 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.92
+
+**The newer-kit note is now seen.** In organization the note was the last sentence of the "Restart?" question;
+it was allowed in 8 seconds and the agent's reply never mentioned it. The note now opens the question, and the
+agent is told to add `- Kit … GitHub has … — type update projecthook` under "What you do next:".
+**New projects list `Involved:` files too.** The first-session task and PROMPT B (new, empty project) now ask
+each FLOW trace to end with an `Involved:` line, as PROMPT A and the FLOW template already did.
+
 ## 2026-11-25.91
 
 **No more false "restart the agent" after an update.** The installer printed "hooks.json: 10 updated" on every

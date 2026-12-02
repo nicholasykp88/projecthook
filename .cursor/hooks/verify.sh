@@ -2210,6 +2210,42 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **The kit note leads the release question and reaches the agent.** Measured in organization: as the last
+# sentence it was allowed in 8 seconds and never read, and the agent never repeated it.
+if ( cd "$KIT" && python3 - <<'PY'
+import contextlib, importlib.util, io, json
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("gr", "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+gr.hookkit.read_payload = lambda: {"command": "systemctl restart demo", "hook_event_name": "beforeShellExecution"}
+gr.named_project = lambda segments: Path("/tmp/demo")
+gr.verdict = lambda project: {"permission": "allow"}
+gr.read_config_release = lambda project: "7"
+gr.svn.configured = lambda project: False
+gr.hookkit.record = lambda decision, text: None
+def run():
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        gr.main()
+    return json.loads(out.getvalue())
+gr.newer_kit_note = lambda: "Kit 2026-11-25.80; GitHub has 2026-11-25.91 — type `update projecthook` after this release. "
+asked = run()
+assert asked["user_message"].startswith("Kit 2026-11-25.80; GitHub has 2026-11-25.91"), asked["user_message"]
+assert "What you do next" in asked["agent_message"] and "2026-11-25.91" in asked["agent_message"], asked["agent_message"]
+gr.newer_kit_note = lambda: ""
+asked = run()
+assert asked["user_message"].startswith("Restart demo as release 7?"), asked["user_message"]
+assert "What you do next" not in asked["agent_message"], asked["agent_message"]
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s first, and to the agent\n' "kit note leads the release question"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "kit note leads the release question"
+  FAIL=$((FAIL + 1))
+fi
+
 # **A release must be findable in the log.** Measured: a successful deploy once left `deploy.log` **absent**,
 # because the gate wrote to another hook's file, so an audit of "what happened at that restart?" found nothing.
 # There is one log now, and a recorded release is a line in it naming the project and the stamp.

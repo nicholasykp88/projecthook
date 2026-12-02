@@ -211,7 +211,9 @@ Then:
   code proves. It does **not** hold the file map. It opens with `## Contents`: write it last, one line per `##`
   and `###` heading you kept — `- <heading> — <what it covers>` — and never delete it.
 - **FLOW.md** — the file map (one line per file and what calls it), the events and background processes, and
-  one numbered trace per action that matters: button or request → every function → the row it writes.
+  one numbered trace per action that matters: button or request → every function → the row it writes. Each
+  trace ends with `Involved: <path> (since <release>), …` — every file the feature needs; a release is
+  refused while a changed code file is in no trace's `Involved:` line.
 - **AGENTS.md** — where the truth lives, how a release ships, how to test without real data, and the rules
   that keep repeating.
 

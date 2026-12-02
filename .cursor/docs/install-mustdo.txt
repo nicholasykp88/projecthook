@@ -203,7 +203,9 @@ This project is new. Fill in three documents in .cursor/docs/ with what you can 
 "unknown — decided when written":
 
   ARCHITECTURE.md   the stack you are about to use, the layout you plan, the invariants you intend to keep
-  FLOW.md           the files you expect, and the traces the main action will take
+  FLOW.md           the files you expect, and the traces the main action will take; end each trace
+                    with `Involved: <path> (since <release>), …` — a release is refused while a changed
+                    code file is in no trace's `Involved:` line
   AGENTS.md         where the truth will live, how a change will ship, and how it will be tested
 
 Replace every <!-- TODO: --> in each. Delete a heading you cannot answer rather than guessing — but never
