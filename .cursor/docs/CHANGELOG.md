@@ -3,6 +3,16 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.82
+
+**Type `update projecthook` in a project's chat to update the kit there.** The AI runs the STEP 1 line from
+`install-mustdo.txt` for that project, then `install.sh --check`, and reports old → new version. No terminal,
+no pasting. `nudge-reply.py` asks again when the phrase was typed and no `install.sh --force` ran. Projects
+on an older kit need one manual STEP 1 run first, so their rules know the phrase.
+
+**A chat summary no longer counts as the reader's words.** After a summary, the CHANGELOG/FLOW nudges fired
+on "what has been done" quoted inside it. Only text inside `<user_query>` is read now.
+
 ## 2026-11-25.81
 
 **Example sits on the line after TLDR — like TLDR itself.** `.80` checked soft keywords anywhere; agents buried

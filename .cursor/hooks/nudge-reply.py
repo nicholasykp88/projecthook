@@ -15,7 +15,9 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
 5. **Ledger docs for history / wiring asks** — when the reader asks what changed or what shipped, this turn
    must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
    `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
-   memory and forgot the last edit and deploy.
+   memory and forgot the last edit and deploy. When the reader types `update projecthook`, this turn must
+   have run `install.sh --force` (`hookkit.REINSTALL`), not just talked about it. Only the reader's words
+   inside `<user_query>` count: a chat summary is a user record too, and it quotes old asks.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
    and carry a when→what case (same fixed-place idea as TLDR). Short hi/acks exempt. Lettered `A.`/`B.` still
    need when→what each. Measured: `.80` let agents bury Example labels inside a quiz; the reader still saw
@@ -81,6 +83,8 @@ FLOW_ASK = re.compile(
     r")",
     re.I,
 )
+
+UPDATE_ASK = re.compile(r"\bupdate\s+projecthook\b", re.I)
 
 
 def mostly_chinese(text: str) -> bool:
@@ -164,6 +168,13 @@ def asks_about_flow(text: str) -> bool:
     return bool(text and FLOW_ASK.search(text))
 
 
+def ran_kit_install() -> bool | None:
+    journaled = hookkit.journal_entries()
+    if journaled is None:
+        return None
+    return any(tool == "Shell" and "install.sh --force" in detail for tool, detail in journaled)
+
+
 def _user_record_text(record: dict) -> str:
     content = (record.get("message") or {}).get("content")
     if isinstance(content, str):
@@ -177,7 +188,7 @@ def _user_record_text(record: dict) -> str:
     else:
         raw = ""
     found = USER_ASK.search(raw)
-    return (found.group(1) if found else raw).strip()
+    return found.group(1).strip() if found else ""
 
 
 def reader_words_from_transcript(path: str) -> str:
@@ -246,6 +257,11 @@ def ledger_gaps(payload: dict) -> list[str]:
                 "the reader asked how something works / where a click goes, and FLOW.md was not opened "
                 "this turn — open it and answer from the traces"
             )
+    if UPDATE_ASK.search(ask) and ran_kit_install() is False:
+        gaps.append(
+            "the reader typed `update projecthook` and the update did not run — run "
+            f"`{hookkit.REINSTALL.format(project=project)}`, then `install.sh --check`, and report old → new VERSION"
+        )
     return gaps
 
 

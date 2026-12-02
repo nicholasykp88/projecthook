@@ -1222,6 +1222,39 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **`update projecthook` must run the install, and only the reader's tagged words count.** Measured: after a
+# chat summary the newest user record was the summary itself, with no `<user_query>`; its "what has been done"
+# fired the CHANGELOG nudge on a question nobody asked.
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util
+from pathlib import Path
+journal = Path("reads.log")
+journal.write_text("")
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+gaps = mod.ledger_gaps({"reader_words": "please update projecthook now", "transcript_path": ""})
+assert any("update projecthook" in g and "install.sh --force" in g for g in gaps), gaps
+journal.write_text("Shell\tbash /tmp/projecthook-main/.cursor/hooks/install.sh --force /p\n")
+assert mod.ledger_gaps({"reader_words": "update projecthook", "transcript_path": ""}) == []
+journal.write_text("Shell\tls\n")
+assert mod.ledger_gaps({"reader_words": "update projecthook", "transcript_path": ""}) != []
+assert mod.ledger_gaps({"reader_words": "update the hook docs", "transcript_path": ""}) == []
+summary = {"role": "user", "message": {"content": [{"type": "text", "text": "summary: what has been done"}]}}
+assert mod._user_record_text(summary) == ""
+tagged = {"role": "user", "message": {"content": [{"type": "text", "text": "<user_query>\nhi\n</user_query>"}]}}
+assert mod._user_record_text(tagged) == "hi"
+journal.write_text("")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s unit\n' "update projecthook must run install; tag only"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "update projecthook must run install; tag only"
+  FAIL=$((FAIL + 1))
+fi
+
 # **Example right under TLDR (same fixed place as TLDR).** `.80` let Example labels hide mid-quiz.
 echo
 echo "8d. Example: on the line after TLDR; A/B still need when→what"

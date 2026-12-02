@@ -12,6 +12,9 @@ STEP 1 — INSTALL (and every update)
 
     rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force /path/to/workspace
 
+   Later updates: type  update projecthook  in the project's Cursor chat — the AI runs this line for
+   that project and tells you the old and new version. Click Allow when Cursor asks.
+
 2. Only if the install printed `ERROR nginx` (your project is inside a website folder, so anyone
    could download .cursor/svn.conf): add this line inside that site's `server { }` block:
 
