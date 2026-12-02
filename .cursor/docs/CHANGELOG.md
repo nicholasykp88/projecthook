@@ -3,6 +3,11 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.97
+
+**Test release, no code change.** Published so that a project on `.96` sees its agent told of the newer kit
+right after the restart, and end its reply with `- type update projecthook` without a correction turn.
+
 ## 2026-11-25.96
 
 **No more correction turn for the newer-kit note.** In organization release 227 the agent learned of the note only
