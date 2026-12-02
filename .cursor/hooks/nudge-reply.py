@@ -390,6 +390,19 @@ def shell_write_gaps(text: str) -> list[str]:
     ]
 
 
+def kit_note_gaps(text: str) -> list[str]:
+    """A release this turn found a newer kit on GitHub (`KitNote` in the journal), and the reply does not say so."""
+    journaled = hookkit.journal_entries() or []
+    notes = [detail for tool, detail in journaled if tool == "KitNote"]
+    if not notes or "update projecthook" in text:
+        return []
+    found = notes[-1].split(" — ")[0]
+    return [
+        f"the release found a newer kit ({found}) and the reply does not tell the reader — add under "
+        "`What you do next:` the line `- type update projecthook`"
+    ]
+
+
 def example_opening_gaps(text: str) -> list[str]:
     """Like TLDR: the line right after TLDR must be `Example:`. The place is checked, not the wording.
 
@@ -457,6 +470,7 @@ def main() -> int:
     problems.extend(choice_scenario_gaps(text))
     problems.extend(example_opening_gaps(text))
     problems.extend(shell_write_gaps(text))
+    problems.extend(kit_note_gaps(text))
 
 
     if not problems:

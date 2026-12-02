@@ -881,6 +881,12 @@ def main() -> int:
         reset_for_next_task(project)
         committed = f" svn r{revision}" if revision else ""
         hookkit.record("released", f"{project.name} {stamp or '(no stamp)'}{committed} recorded; the task in {hookkit.STATE_FILE} is reset")
+        # **The agent learns of a newer kit from the reply check, not from this hook's answer.** Measured in
+        # organization release 226: an allowed restart shows the agent only the command's output, so `.92`'s
+        # request in `agent_message` never arrived. `nudge-reply.py` reads this line.
+        note = newer_kit_note()
+        if note:
+            hookkit.log_line(hookkit.JOURNAL, f"KitNote\t{note}")
         return hookkit.allow()
 
     if project is None:
@@ -912,18 +918,13 @@ def main() -> int:
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
     committed = " Everything on disk is committed to SVN." if svn.configured(project) else ""
-    # **The kit note goes first, and to the agent too.** Measured in organization: as the last sentence of
-    # this question it was allowed in 8 seconds and never read, and the agent's reply never repeated it.
-    note = newer_kit_note()
-    tell_reader = ""
-    if note:
-        tell_reader = (f" After the restart, add under `What you do next:` the line "
-                       f"`- {note.split(' — ')[0]} — type update projecthook`.")
+    # **The kit note goes first.** Measured in organization: as the last sentence of this question it was
+    # allowed in 8 seconds and never read.
     return hookkit.ask(
-        f"{note}Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test and log "
-        f"line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",
+        f"{newer_kit_note()}Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test "
+        f"and log line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",
         "The release checks passed; the restart is now the reader's decision. It is recorded only if they "
-        "allow it and it runs." + tell_reader,
+        "allow it and it runs.",
     )
 
 

@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.94
+
+**The agent now passes the newer-kit note on.** In organization release 226 the note opened the question, but
+the agent's reply ended "nothing — it is finished": `.92` asked it in the hook's answer, which an allowed restart
+never shows the agent. Now the release records the note, and the reply check asks the agent to add
+`- type update projecthook` under "What you do next:" when it did not.
+
 ## 2026-11-25.93
 
 **Test release, no code change.** Published so that a project on `.92` sees the newer-kit note open its

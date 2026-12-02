@@ -2210,8 +2210,9 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-# **The kit note leads the release question and reaches the agent.** Measured in organization: as the last
-# sentence it was allowed in 8 seconds and never read, and the agent never repeated it.
+# **The kit note leads the release question; the reply check makes the agent repeat it.** Measured in
+# organization: as the last sentence it was allowed in 8 seconds and never read (`.92` moved it first), and an
+# allowed restart never shows the agent `agent_message` (release 226), so the after-run journals `KitNote`.
 if ( cd "$KIT" && python3 - <<'PY'
 import contextlib, importlib.util, io, json
 from pathlib import Path
@@ -2231,15 +2232,34 @@ def run():
 gr.newer_kit_note = lambda: "Kit 2026-11-25.80; GitHub has 2026-11-25.91 — type `update projecthook` after this release. "
 asked = run()
 assert asked["user_message"].startswith("Kit 2026-11-25.80; GitHub has 2026-11-25.91"), asked["user_message"]
-assert "What you do next" in asked["agent_message"] and "2026-11-25.91" in asked["agent_message"], asked["agent_message"]
 gr.newer_kit_note = lambda: ""
 asked = run()
 assert asked["user_message"].startswith("Restart demo as release 7?"), asked["user_message"]
-assert "What you do next" not in asked["agent_message"], asked["agent_message"]
+# The after-run journals the note; nothing when the kit is current.
+import tempfile
+journal = Path(tempfile.mkdtemp()) / "reads.log"
+journal.write_text("")
+gr.hookkit.JOURNAL = journal
+gr.hookkit.read_payload = lambda: {"command": "systemctl restart demo", "hook_event_name": "afterShellExecution"}
+gr.svn.revision = lambda project: None
+gr.record_deploy = gr.record_documents = gr.reset_for_next_task = lambda *a: None
+run()
+assert "KitNote" not in journal.read_text(), journal.read_text()
+gr.newer_kit_note = lambda: "Kit 2026-11-25.80; GitHub has 2026-11-25.91 — type `update projecthook` after this release. "
+run()
+assert journal.read_text().startswith("KitNote\tKit 2026-11-25.80; GitHub has 2026-11-25.91"), journal.read_text()
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+nudge = importlib.util.module_from_spec(spec); spec.loader.exec_module(nudge)
+nudge.hookkit.JOURNAL = journal
+gaps = nudge.kit_note_gaps("TLDR: released.\nWhat you do next:\n- nothing — it is finished")
+assert gaps and "2026-11-25.91" in gaps[0], gaps
+assert nudge.kit_note_gaps("TLDR: released.\n- Kit .91 is out: type update projecthook") == []
+journal.write_text("")
+assert nudge.kit_note_gaps("TLDR: released.") == []
 print("ok")
 PY
 ); then
-  printf '  PASS  %-46s first, and to the agent\n' "kit note leads the release question"
+  printf '  PASS  %-46s first; journaled; reply nudged\n' "kit note leads the release question"
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s unit\n' "kit note leads the release question"
