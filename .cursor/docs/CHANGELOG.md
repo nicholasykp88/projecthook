@@ -3,6 +3,21 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.76
+
+**A missing design document now stops code.** While the drawing (`ARCHITECTURE.md` or `AGENT_MEMORY.md`),
+`FLOW.md` or `AGENTS.md` is missing from `.cursor/docs/`, every code edit is refused with the install-mustdo STEP 2
+line and `Type Generate Architecture`. Writing the documents still needs no `approve`. SVN not set stays a warning
+and blocks nothing.
+
+**Why.** The reader: "if user not set up prompt. it will not able to proceed right?", then "you cant say mostly
+yes. you need to make sure". `.75` refused a template and a missing index, but not a missing file — the suite's
+new tests show the `.75` gate allowing code with each of the three documents removed.
+
+**Who is affected.** On 2026-12-02 `install.sh --check` showed STEP 2 undone in bot (no `FLOW.md`), diagram and
+newbot (no `ARCHITECTURE.md`, no `FLOW.md`). Their code edits wait until `Generate Architecture` is done in each
+project's own window.
+
 ## 2026-11-25.75
 
 **Every reply opens with a warning while setup is unfinished.** While an `install-mustdo.txt` step is undone —

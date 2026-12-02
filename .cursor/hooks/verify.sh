@@ -82,6 +82,10 @@ cp "$HERE/../docs/install-mustdo.txt" "$PROBE/.cursor/docs/install-mustdo.txt" 2
 
 # A workspace with one enrolled project and one that is not.
 mkdir -p "$PROBE/gov/sub" "$PROBE/gov/.cursor/docs" "$PROBE/plain"
+# Every document install-mustdo STEP 2 asks for, or every code edit here is refused for that and no other rule.
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. one\n' > "$PROBE/gov/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. one\n' > "$PROBE/gov/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$PROBE/gov/.cursor/docs/AGENTS.md"
 cat > "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'EOF'
 # Workflow state
 
@@ -116,7 +120,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Searched: `fixture` → nothing else")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
 path.write_text(text)
 PY
 # **The approval line is the reader's.** Measured: a session asked to *discuss* a ticket wrote
@@ -126,7 +130,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Searched: `fixture` → nothing else")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
 path.write_text(text)
 PY
 check "the agent setting Approved: yes -> refused" deny gate-understanding.py \
@@ -342,7 +346,7 @@ path = Path(sys.argv[1])
 path.write_text(path.read_text().replace("Approved: no", "Approved: yes"))
 PY
 # The prompts above emptied the journal, as a real prompt does; the `Searched:` term needs its search in it.
-printf 'Search\tfixture\n' > "$KIT/reads.log"
+printf 'Read\t%s/gov/.cursor/docs/ARCHITECTURE.md\nRead\t%s/gov/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$PROBE" "$PROBE" > "$KIT/reads.log"
 check "enrolled project, restatement filled -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
@@ -1576,6 +1580,29 @@ KITDIR="$READGATE/.cursor/hooks" check "a Grep pattern is not a read -> refused"
 printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$READGATE" "$READGATE" > "$JOURNAL"
 KITDIR="$READGATE/.cursor/hooks" check "the real documents still allow" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# **No documents, no code.** The reader: "if user not set up prompt … cannot proceed", then "you cant say mostly
+# yes. you need to make sure". Measured: a missing design document was refused by no rule. Each is taken away
+# from the edit just allowed above, so only this rule can refuse it; SVN is a warning and never blocks.
+for gone in ARCHITECTURE.md FLOW.md AGENTS.md; do
+  mv "$READGATE/.cursor/docs/$gone" "$READGATE/.cursor/docs/$gone.away"
+  nd_out="$(printf '{"tool_name":"StrReplace","tool_input":{"path":"%s/cart.py"}}' "$READGATE" \
+    | python3 "$READGATE/.cursor/hooks/gate-understanding.py" 2>&1)"
+  mv "$READGATE/.cursor/docs/$gone.away" "$READGATE/.cursor/docs/$gone"
+  if grep -q '"permission": "deny"' <<< "$nd_out" && grep -q "STEP 2 .u2014 $gone" <<< "$nd_out" \
+     && grep -q 'Generate Architecture' <<< "$nd_out"; then
+    printf '  PASS  %-46s refused, phrase named\n' "no $gone: code waits"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "no $gone: code waits" "$(head -c 200 <<< "$nd_out")"
+    FAIL=$((FAIL + 1))
+  fi
+done
+[ -f "$READGATE/.cursor/svn.conf" ] && mv "$READGATE/.cursor/svn.conf" "$READGATE/.cursor/svn.conf.kept"
+printf '# no url yet\n' > "$READGATE/.cursor/svn.conf"
+KITDIR="$READGATE/.cursor/hooks" check "SVN not set: a warning, code allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+rm -f "$READGATE/.cursor/svn.conf"
+[ -f "$READGATE/.cursor/svn.conf.kept" ] && mv "$READGATE/.cursor/svn.conf.kept" "$READGATE/.cursor/svn.conf"
 KITDIR=""
 rm -f "$JOURNAL"
 
@@ -1859,7 +1886,11 @@ KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated"
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""
 printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf -- '- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' >> "$AWAY/.cursor/docs/WORKFLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. one\n' > "$AWAY/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. one\n' > "$AWAY/.cursor/docs/FLOW.md"
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$AWAY" "$AWAY" > "$AWAY/.cursor/hooks/reads.log"
 KITDIR="$AWAY/.cursor/hooks" check "the same project, once filled in -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""

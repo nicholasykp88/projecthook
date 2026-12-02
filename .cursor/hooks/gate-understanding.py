@@ -765,6 +765,20 @@ def main() -> int:
     if not hookkit.governed(project):
         return hookkit.allow()
 
+    # **No documents, no code.** The reader: "prompt not set up → cannot proceed". A missing design document was
+    # skipped by every check here, while `install.sh --check` showed bot with no FLOW.md and diagram and newbot with
+    # no ARCHITECTURE.md or FLOW.md (2026-12-02). The line is `mustdo_problems()`'s own, so the warning, `install.sh`
+    # and this agree.
+    missing = [line for line in hookkit.mustdo_problems(project, with_svn=False) if line.startswith("STEP 2")]
+    if missing:
+        return hookkit.deny(
+            f"This project's design documents are not all written, so code waits. Type `{hookkit.GENERATE}` and "
+            "the AI writes them.",
+            f"Edit blocked: install-mustdo {missing[0]} Do not start the task. Ask the reader to type "
+            f"`{hookkit.GENERATE}`; on that phrase follow PROMPT A (the project has code) or B (it is empty) in "
+            f"`{hookkit.DOCS}/install-mustdo.txt` — writing the documents needs no `approve` while this is undone.",
+        )
+
     # **No index, no code.** The reader: "Warning and cannot proceed". A drawing without a complete `## Contents`
     # is read by searching words, and a rule under a heading nobody searched for is missed — measured in firewall.
     unindexed = unindexed_drawing(project)
