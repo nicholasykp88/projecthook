@@ -3,6 +3,14 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.79
+
+**History and wiring answers must open the ledger docs — enforced.** When the reader asks what changed / what
+shipped / last release or deploy, `nudge-reply.py` requires a `Read`/`Grep`/`Glob` of `CHANGELOG.md` this turn.
+When they ask how something works or where a click goes, it requires `FLOW.md`. `WORKFLOW.md` is current-task
+state only — never history. Measured: organization agents answered from chat memory and forgot the last edit
+and deploy. `hi` / `approve` stay quiet. Rules table + reply rule updated the same way.
+
 ## 2026-11-25.78
 
 **The plan names its risky cases, and a restart waits until each is tested.** Every plan in `WORKFLOW.md` now

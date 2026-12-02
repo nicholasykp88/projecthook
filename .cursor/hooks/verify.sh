@@ -1135,6 +1135,90 @@ check_language "English with one Chinese gloss -> quiet" quiet \
 check_language "English quoting a Chinese log in code -> quiet" quiet \
   'TLDR: The service logged an error. `错误：数据库连接失败，请检查配置文件和网络设置` is the line, at 10:42.'
 
+# **History / wiring asks need the ledger docs open.** Measured: organization agents answered "what has been
+# done" from chat memory while CHANGELOG held the releases. WORKFLOW is not history. `hi` must stay quiet.
+echo
+echo "8c. History and wiring asks require CHANGELOG / FLOW opens"
+# The probe's ROOT is `$PROBE`; ledger_gaps looks under `.cursor/docs/` there (same as a real project).
+mkdir -p "$PROBE/.cursor/docs"
+printf '# changelog\n\n## 1\n\nok\n' > "$PROBE/.cursor/docs/CHANGELOG.md"
+printf '# flow\n\n## Traces\n\n1. one\n' > "$PROBE/.cursor/docs/FLOW.md"
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util
+from pathlib import Path
+Path("reads.log").write_text("")
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.asks_about_history("what has been done")
+assert not mod.asks_about_history("hi")
+assert not mod.asks_about_history("please change the outsider form")
+assert mod.asks_about_flow("how does the request nudge work")
+gaps = mod.ledger_gaps({"reader_words": "what has been done", "transcript_path": ""})
+assert any("CHANGELOG.md" in g for g in gaps), gaps
+Path("reads.log").write_text("Read\t/tmp/probe/CHANGELOG.md\n")
+assert mod.ledger_gaps({"reader_words": "what has been done", "transcript_path": ""}) == []
+Path("reads.log").write_text("")
+assert any("FLOW.md" in g for g in mod.ledger_gaps({"reader_words": "how does the gate work", "transcript_path": ""}))
+assert mod.ledger_gaps({"reader_words": "hi", "transcript_path": ""}) == []
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s detectors+gaps\n' "history/wiring ask without open -> gap"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "history/wiring ask without open -> gap"
+  FAIL=$((FAIL + 1))
+fi
+: > "$KIT/reads.log"
+spoken="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: last release was fine.',
+  'reader_words': 'what has been done',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if printf '%s' "$spoken" | grep -q 'CHANGELOG.md'; then
+  printf '  PASS  %-46s spoken\n' "history ask without CHANGELOG -> nudge"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "history ask without CHANGELOG -> nudge" "${spoken:-quiet}"
+  FAIL=$((FAIL + 1))
+fi
+printf 'Read\t/tmp/x/CHANGELOG.md\n' > "$KIT/reads.log"
+quiet="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: last release was fine.',
+  'reader_words': 'what has been done',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if [ -z "$quiet" ]; then
+  printf '  PASS  %-46s quiet\n' "history ask with CHANGELOG open -> quiet"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "history ask with CHANGELOG open -> quiet" "$quiet"
+  FAIL=$((FAIL + 1))
+fi
+: > "$KIT/reads.log"
+quiet="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: hello.',
+  'reader_words': 'hi',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if [ -z "$quiet" ]; then
+  printf '  PASS  %-46s quiet\n' "hi does not require CHANGELOG"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "hi does not require CHANGELOG" "$quiet"
+  FAIL=$((FAIL + 1))
+fi
+
 # **A plan agreed is not a deploy agreed.** Measured: one `approved` covered the edit *and* the restart, so a
 # plain `proceed` shipped release 185. A `deploy` word fixed that and still let the agent run the restart
 # itself; the release gate now answers `ask`, so shipping is the reader's answer in Cursor, not a chat word.

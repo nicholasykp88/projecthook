@@ -24,6 +24,8 @@ part. A project that has no document for a job is not asked for one.
 | the job you are about to do | read first | update in the same change |
 |---|---|---|
 | **understand what is being asked** | `WORKFLOW.md` — task, phase, approval, `## What I understood` | `WORKFLOW.md`, the restatement |
+| **answer what changed / last ship / history** | `CHANGELOG.md` — newest entries (never treat `WORKFLOW.md` as history) | nothing unless you are writing a release entry |
+| **answer how it works / where a click goes** | `FLOW.md` — traces and file map | that file, if a trace is now wrong |
 | **plan a change** | `AGENTS.md` — where the truth lives, how it is released, what owns what | `AGENTS.md`, if a fact changed |
 | **write or change code** | the design file `AGENTS.md` names (often `ARCHITECTURE.md`) — its `## Contents` first, then the sections it points to, the rules and invariants always; then the file that already does this | that file, the affected section, its `## Contents` line and its stamp |
 | **find where something happens** | the flow file `AGENTS.md` names (often `FLOW.md`) — each file's job, who calls whom, a trace per feature | that file, the matching row |
@@ -101,6 +103,10 @@ part. A project that has no document for a job is not asked for one.
   or pem path, and write `.cursor/svn.conf` yourself.
 - **Keep it under 70 lines.** `nudge-reply.py` asks for a shorter reply after a longer one is sent — a whole
   turn spent on length. Answer in the short form first; detail only when asked for it.
+- **History and wiring answers open the ledger docs.** If the reader asks what changed, what shipped, or
+  the last release/deploy/edit, open `CHANGELOG.md` this turn and answer from it — `WORKFLOW.md` is only
+  the current task. If they ask how something works or where a click goes, open `FLOW.md`.
+  `nudge-reply.py` asks for a correction when those asks are answered without the matching open.
 - **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command
   run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
 - **Always reply in English** — even when the reader writes Chinese, and whatever language the code or logs

@@ -12,6 +12,10 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
 2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint.
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
 4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
+5. **Ledger docs for history / wiring asks** — when the reader asks what changed or what shipped, this turn
+   must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
+   `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
+   memory and forgot the last edit and deploy.
 
 **Two checks were deleted in `2026-11-25.44`, and this is why.** The ambiguous-prompt check fired on 89 of a
 reader's 169 prompts, was silenced to the log, and then decided nothing; the non-English check fired 4 times
@@ -26,37 +30,53 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 
 import hookkit
 
 MAX_LINES = 70
-# **Why 70 and not 45, measured on 52 real replies from one project.** At 45, ten replies were refused —
-# 19% — and four of those were 46 to 50 lines, answers that had to show a fix, a test result and a caveat.
-# At 70, six are refused (11%) and every one is genuinely long: 78, 81, 83, 99, 137, 339 lines. The 45
-# figure was enforcing tidiness rather than readability, and the cost was two turns per false refusal — the
-# complaint, then a rewrite that was also 50 lines.
-# How far back to look in the transcript for the reply: start at 64 KB and grow. A turn's final
-# reply is at the end of the file, and the hook must not load 34 MB to find it.
 TAIL_START = 64 * 1024
 TAIL_MAX = 4 * 1024 * 1024
 
-# **The journal check is gone, and this note is why.** It fired whenever a reply held a time phrase ("an hour
-# ago", "just now") near a fault word. Measured on 417 real replies across two projects: it fired 24 times,
-# and eight of the nine remaining after the word list was tightened were the agent describing its own work —
-# `I measured two gaps just now`, `every bug yesterday was caught by you`. It never once fired on a real bug
-# report, because a reader describes a symptom ("it turned orange", "the keyboard slides down") rather than a
-# clock. A rule that cannot tell the reader's fault from the agent's analysis costs a turn every time and
-# teaches people to ignore the nudge. Principle 7 still says to read the log; what was wrong was guessing
-# from a time word that the log mattered.
+# **The old time-phrase fault nudge is gone, and this note is why.** It fired whenever a reply held a time
+# phrase ("an hour ago", "just now") near a fault word. Measured on 417 real replies across two projects: it
+# fired 24 times, and eight of the nine remaining after the word list was tightened were the agent describing
+# its own work. Principle 7 still says to read the log; what was wrong was guessing from a time word.
 
-
-# **A reply is English unless Chinese is a real share of its prose.** Measured on 11,488 saved replies: 141 had
-# Chinese as 20% or more of the letters outside code, and all were Chinese replies; English replies carrying a
-# Word Wise gloss stay under 2%. Code — fenced or in backticks — is left out, since quoted logs may be Chinese.
 CHINESE = re.compile(r"[\u4e00-\u9fff]")
 LETTER = re.compile(r"[A-Za-z\u4e00-\u9fff]")
 CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 CHINESE_SHARE = 0.20
+
+USER_ASK = re.compile(r"<user_query>\s*(.*?)\s*</user_query>", re.S | re.I)
+
+HISTORY_ASK = re.compile(
+    r"(?:"
+    r"what\s+(?:has\s+been|was|have\s+we|did\s+we)\s+done"
+    r"|what\s+(?:changed|shipped|was\s+released|was\s+deployed)"
+    r"|last\s+(?:release|deploy|deployment|edit|change|ship)"
+    r"|previous\s+release"
+    r"|changelog"
+    r"|release\s+history"
+    r"|what\s+was\s+(?:the\s+)?last"
+    r"|check\s+(?:the\s+)?(?:org(?:anization)?|project)\s+(?:last\s+)?(?:conversation|chat)"
+    r"|上次|改了什么|发布了什么|上个版本|最近发布"
+    r")",
+    re.I,
+)
+
+FLOW_ASK = re.compile(
+    r"(?:"
+    r"how\s+(?:does|do|is)\s+.+\s+work"
+    r"|where\s+does\s+.+\s+go"
+    r"|who\s+calls\s+whom"
+    r"|flow\s+of\b"
+    r"|event\s+order"
+    r"|where\s+does\s+a\s+click"
+    r"|怎么走|谁调用谁|流程"
+    r")",
+    re.I,
+)
 
 
 def mostly_chinese(text: str) -> bool:
@@ -66,7 +86,6 @@ def mostly_chinese(text: str) -> bool:
 
 
 def reply_text(payload: dict) -> str:
-    """The finished reply, whatever the payload calls it."""
     for key in ("response", "text", "message", "content", "output", "agent_response"):
         value = payload.get(key)
         if isinstance(value, str) and value.strip():
@@ -84,46 +103,20 @@ CLAIM_VERIFIED = re.compile(
     r"(\b\d+\s+passed\b|\b0\s+failed\b|\b0\s+(?:mismatches|failures|drift)\b|\ball\s+pass(?:ed)?\b"
     r"|\bi\s+(?:verified|confirmed|measured|checked)\b"
     r"|\bverified\s+(?:it|that|the|all|everything)\b"
-    # **`confirmed the <something>` is a report, not a claim to have checked the work.** Measured on a real
-    # reply: "they finished successfully and only confirmed what I already reported: the transcript stayed at
-    # 84 records" was nudged. The subject of `confirmed` there is a background job, and the sentence reports
-    # its output — the opposite of claiming a check. `confirmed it` and `confirmed that` still fire, because
-    # those point back at the work itself; a determiner does not.
     r"|\bconfirmed\s+(?:it|that)\b"
     r"|\bno\s+(?:failures|mismatches|drift)\b)",
     re.I,
 )
 
-# **A denial is not a claim.** Measured on 2026-11-28: "these numbers are my rough feeling, not something I
-# measured" was nudged as a claim of verification, and so was the correction, because Cursor stores the
-# agent's reasoning inside the same record as the reply. Only the three words before a claim, within its own
-# clause, are read: "I did not see the log, but I verified it" is still a claim.
 DENIAL = re.compile(r"\b(?:not|no|never|nothing|without)\b|n['’]t\b", re.I)
 
 
 def denied(text: str, start: int) -> bool:
-    """Whether the claim starting at `start` is negated by one of the three words before it in its clause."""
     clause = re.split(r"[.,;:!?\n]", text[:start])[-1]
     return bool(DENIAL.search(" ".join(clause.split()[-3:])))
 
 
 def claims_unverified_check(text: str, payload: dict) -> bool:
-    """Whether the reply claims a verification this turn never performed.
-
-    **Why this exists, in the agent's own record.** In one session: "0 mismatches" was reported before the
-    prose line counts had ever been compared; a changelog was described as written before it existed; five
-    hook files changed and "232 passed" was reported while the blueprint describing them was left stale. Each
-    was a claim about *what had been done*, and the transcript records what was done — a `Shell` call, a
-    `Read`, a `Write` — so the claim is checkable.
-
-    **Deliberately narrow, because a false accusation is worse than a missed one.** It fires only when the
-    reply makes an explicit claim of verification — `verified`, `confirmed`, `measured`, `N passed`,
-    `0 failed`, `all pass`, `checked and clean` — and the turn contains **no** `Shell` call at all. A turn
-    that ran anything can have run the check; one that ran nothing cannot have verified anything.
-
-    It cannot judge whether the command that ran was the right one. That is the honest limit: it catches the
-    reply written from memory, which is the failure that actually happened.
-    """
     if not text:
         return False
     claim = next((found for found in CLAIM_VERIFIED.finditer(text) if not denied(text, found.start())), None)
@@ -132,49 +125,58 @@ def claims_unverified_check(text: str, payload: dict) -> bool:
     path = payload.get("transcript_path")
     ran = ran_any_command(path if isinstance(path, str) else "")
     if ran is None:
-        return False  # cannot tell — never accuse on a transcript we could not read
+        return False
     return not ran
 
 
-# **A claim of verification, not a use of the word.** Measured: matching `verified` alone fired on
-# "the gate verifies the read" — a description, not a claim. These forms all say *what this turn did*:
-# a number that passed, or a past-tense first person that measured something.
 def ran_any_command(path: str) -> bool | None:
-    """Whether this turn ran a `Shell` command. `None` when that cannot be told.
-
-    **The journal answers this, and the transcript cannot.** Measured: the transcript is written when a turn
-    ends, so during the turn it does not yet hold that turn's `Shell` calls — this hook could accuse a reply of
-    claiming a check while the command it had just run was simply not yet on disk. `read-journal.py` writes as
-    each call completes, so it knows. `path` is kept for the callers that still pass one; nothing here reads it.
-    """
     journaled = hookkit.journal_entries()
     if journaled is None:
         return None
     return any(tool == "Shell" for tool, _ in journaled)
 
 
-def reply_from_transcript(path: str) -> str:
-    """The last reply text from the session transcript, or "" when it cannot be read.
+def named_doc_opened(filename: str) -> bool | None:
+    journaled = hookkit.journal_entries()
+    if journaled is None:
+        return None
+    wanted = filename.lower()
+    for tool, detail in journaled:
+        if tool not in ("Read", "Grep", "Glob"):
+            continue
+        try:
+            if Path(detail).name.lower() == wanted:
+                return True
+        except (OSError, ValueError, TypeError):
+            continue
+    return False
 
-    **This is the only way the rules ever see a real reply.** The `stop` payload carries no text —
-    its keys are ids, token counts and a `transcript_path` — so `reply_text()` returns "" for every
-    genuine payload and the script used to exit before checking anything. Measured on this machine:
-    323 of 349 logged payloads yielded no text, and only the 26 synthetic ones ever reached a rule.
 
-    The transcript is newline-delimited JSON, one record per line, as:
-    ``{"role": "assistant", "message": {"content": [{"type": "text", "text": "…"}, …]}}``.
-    A turn ends with ``{"type": "turn_ended", "status": "success"}``, and **the reply is the
-    assistant record immediately before that marker** — not simply the last assistant line.
+def asks_about_history(text: str) -> bool:
+    return bool(text and HISTORY_ASK.search(text))
 
-    That distinction is not academic. An assistant record holds the words written *before* its tool
-    calls as well as the final answer, so taking the last assistant line picks up working notes:
-    measured, it returned "Let me look at the hooks before answering…" instead of the reply. Reading
-    from `turn_ended` is what makes this the answer the reader actually saw.
 
-    Read from the end, never the whole file: this transcript is 34 MB and the hook runs on every
-    stop. The window grows from `TAIL_START` to `TAIL_MAX` and then gives up — a reply far enough
-    back is not the reply that was just shown.
-    """
+def asks_about_flow(text: str) -> bool:
+    return bool(text and FLOW_ASK.search(text))
+
+
+def _user_record_text(record: dict) -> str:
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, str):
+        raw = content
+    elif isinstance(content, list):
+        raw = "\n".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    else:
+        raw = ""
+    found = USER_ASK.search(raw)
+    return (found.group(1) if found else raw).strip()
+
+
+def reader_words_from_transcript(path: str) -> str:
     if not path:
         return ""
     window = TAIL_START
@@ -189,13 +191,77 @@ def reply_from_transcript(path: str) -> str:
         except OSError:
             return ""
         lines = chunk.split(b"\n")
-        # The first line is almost always a fragment of a longer line; dropping it keeps a partial
-        # JSON object from being parsed as a broken message.
         if start > 0:
             lines = lines[1:]
-        # Only look once a `turn_ended` has been passed, so a reply from an earlier turn cannot be
-        # mistaken for this one. Track that separately, because a transcript whose marker is not
-        # written yet would otherwise look empty and leave the rules unenforced again.
+        ended = False
+        for raw in reversed(lines):
+            if not raw.strip():
+                continue
+            try:
+                record = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            if record.get("type") == "turn_ended":
+                ended = True
+                continue
+            if record.get("role") == "user":
+                text = _user_record_text(record)
+                if ended or text:
+                    return text
+                return ""
+        if start == 0:
+            return ""
+        window *= 4
+    return ""
+
+
+def ledger_gaps(payload: dict) -> list[str]:
+    path = payload.get("transcript_path")
+    ask = reader_words_from_transcript(path if isinstance(path, str) else "")
+    if not ask:
+        injected = payload.get("reader_words")
+        if isinstance(injected, str):
+            ask = injected.strip()
+    if not ask:
+        return []
+    gaps: list[str] = []
+    project = hookkit.ROOT
+    if asks_about_history(ask) and hookkit.doc(project, "CHANGELOG.md").is_file():
+        opened = named_doc_opened("CHANGELOG.md")
+        if opened is False:
+            gaps.append(
+                "the reader asked what changed / what shipped, and CHANGELOG.md was not opened this turn — "
+                "open it and answer from the newest entries (WORKFLOW.md is not history)"
+            )
+    if asks_about_flow(ask) and hookkit.doc(project, "FLOW.md").is_file():
+        opened = named_doc_opened("FLOW.md")
+        if opened is False:
+            gaps.append(
+                "the reader asked how something works / where a click goes, and FLOW.md was not opened "
+                "this turn — open it and answer from the traces"
+            )
+    return gaps
+
+
+def reply_from_transcript(path: str) -> str:
+    if not path:
+        return ""
+    window = TAIL_START
+    while window <= TAIL_MAX:
+        try:
+            with open(path, "rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                size = handle.tell()
+                start = max(0, size - window)
+                handle.seek(start)
+                chunk = handle.read()
+        except OSError:
+            return ""
+        lines = chunk.split(b"\n")
+        if start > 0:
+            lines = lines[1:]
         ended = False
         fallback = ""
         for raw in reversed(lines):
@@ -211,22 +277,12 @@ def reply_from_transcript(path: str) -> str:
                 ended = True
                 continue
             if record.get("role") == "user":
-                # A user record starts the current turn. Once the scan reaches it without a
-                # `turn_ended`, the assistant text collected so far belongs to THIS turn and the
-                # ones beyond it are an earlier turn's — measured: without this, a clean reply was
-                # nudged for the Chinese reply of the turn before it.
                 return fallback
             if record.get("role") != "assistant":
                 continue
             content = (record.get("message") or {}).get("content")
             if not isinstance(content, list):
                 continue
-            # **A record holding a tool call is working notes, never the reply.** Measured on a real
-            # transcript: the final answer is a text-only record, while the record before it holds the
-            # agent's reasoning *and* a `Shell` call. Taking the first text found returned the reasoning —
-            # so the hook judged a private thought, found "just now" and "fails" inside it, and nudged a
-            # reply the reader had already read. The reasoning then *described* the nudge, which read as a
-            # fresh fault report, so it nudged itself on every turn after that.
             if any(isinstance(block, dict) and block.get("type") == "tool_use" for block in content):
                 continue
             text = "\n".join(
@@ -238,21 +294,13 @@ def reply_from_transcript(path: str) -> str:
                 continue
             if ended:
                 return text
-            # No marker anywhere in this window: the turn may still be being written. Keep the
-            # first assistant text seen (the last in the file) and use it only if the whole window
-            # is read without finding a marker. A working note read as the reply costs one extra
-            # turn; returning nothing costs the rule entirely, which is the bug this fixes.
             if not fallback:
                 fallback = text
         if ended:
-            # A turn that ended with no text-only assistant record: there is no reply in this window.
-            # Returning "" is honest — the rules then say nothing, rather than judging private reasoning,
-            # which is what the older code did and why it nudged itself.
             return ""
         if fallback:
             return fallback
         if start == 0:
-            # The whole file has been read and holds no assistant text.
             return ""
         window *= 4
     return ""
@@ -269,24 +317,13 @@ def main() -> int:
         return 0
     text = reply_text(payload)
     if not text:
-        # The real `stop` payload has no reply in it — see `reply_from_transcript`. This is the
-        # branch that used to return silently and leave every rule unenforced.
         path = payload.get("transcript_path")
         text = reply_from_transcript(path if isinstance(path, str) else "")
     if not text:
-        # Still nothing: say so once in the log, so a hook that has stopped working is visible
-        # rather than looking like a session where every reply happened to be fine.
         hookkit.record("no reply found", "transcript " + str(payload.get("transcript_path"))[:200])
         return 0
 
     problems: list[str] = []
-    # **Markdown must not hide the TLDR.** Every reply here opens `**TLDR:** …`, which starts with
-    # an asterisk, not a letter — so the plain test failed every correctly-formatted reply and
-    # would have nudged on all of them. The leading emphasis and any heading marks are stripped
-    # before the check, never the words.
-    #
-    # **The setup warning comes before the TLDR.** While `install-mustdo.txt` has a step a file shows is undone,
-    # the reply opens with those lines; the TLDR is judged on the first line after them.
     warning = hookkit.setup_warning(hookkit.ROOT)
     lines = [line.lstrip("*_# \t") for line in text.strip().splitlines()]
     warned = 0
@@ -302,14 +339,10 @@ def main() -> int:
     if mostly_chinese(text):
         problems.append("it is not in English")
     if claims_unverified_check(text, payload):
-        # **The failure this kit exists for, committed by the agent that built it.** Measured in one
-        # session: "0 mismatches" reported before a prose count was ever compared; a changelog described
-        # as written before it existed; five hooks changed and "232 passed" reported while the blueprint
-        # that describes them was never touched. A claim of verification is a fact about the turn, and the
-        # transcript records whether the command ran — so the claim can be checked instead of believed.
         problems.append(
             "it claims a check was run or a result was verified, and no tool call in this turn supports it"
         )
+    problems.extend(ledger_gaps(payload))
 
     if not problems:
         return 0
