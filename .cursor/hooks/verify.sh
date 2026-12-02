@@ -998,22 +998,25 @@ sys.stdout.write(json.dumps({'response': sys.argv[1]}))
     FAIL=$((FAIL + 1))
   fi
 }
-BARE_REPLY="TLDR: a short answer.
-$(printf 'line %s\n' 1 2 3 4 5 6 7 8 9 10 11 12)"
+BARE_REPLY="TLDR: a short answer."
 silence_probe "a short reply with TLDR -> silent" silent "$BARE_REPLY"
 silence_probe "no TLDR -> still spoken" spoken "a long reply with no heading at all"
 silence_probe "too long -> still spoken" spoken \
-  "TLDR: $BARE_REPLY
-$(printf 'more %s\n' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60)"
+  "TLDR: long answer.
+Example: Mina saves → form keeps the ticks.
+$(printf 'more %s\n' $(seq 1 69))"
 # **The ceiling is 70, and both sides of it are measured.** Across 52 real replies a 45-line ceiling refused
 # 19% of them, including four answers of 46-50 lines that had to show a change, its test and a caveat. The
 # boundary is asserted from both directions, or raising the number would silently disable the rule.
+# Length probes include Example: after TLDR so they measure the 70-line rule only.
 silence_probe "a 60-line reply -> allowed" silent \
   "TLDR: sixty lines.
-$(printf 'line %s\n' $(seq 1 59))"
+Example: Mina ticks Finance → companyA_finance opens.
+$(printf 'line %s\n' $(seq 1 57))"
 silence_probe "a 75-line reply -> refused" spoken \
   "TLDR: seventy-five lines.
-$(printf 'line %s\n' $(seq 1 74))"
+Example: Mina ticks Finance → companyA_finance opens.
+$(printf 'line %s\n' $(seq 1 72))"
 if grep -q $'\tnudge-reply.py\tnudge\tit does not start with TLDR' "$KIT/decisions.log" 2>/dev/null; then
   printf '  PASS  %-46s recorded\n' "a spoken nudge is logged"
   PASS=$((PASS + 1))
@@ -1219,39 +1222,56 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-# **Choices / design need scenarios and one Example.** Measured: organization outsider-chat plan led with
-# defaults/`B`/`share` and the reader stayed confused. `.77` was prose only.
+# **Example right under TLDR (same fixed place as TLDR).** `.80` let Example labels hide mid-quiz.
 echo
-echo "8d. Lettered choices need when→what; design settles need an Example"
+echo "8d. Example: on the line after TLDR; A/B still need when→what"
 if ( cd "$KIT" && python3 - <<'PY'
 import importlib.util
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-assert mod.choice_scenario_gaps("TLDR: pick.\n\nA. Fast\nB. Slow\n")
+assert mod.example_opening_gaps("TLDR: plan\n\n### body\nline2\nline3\nline4\n")
+assert not mod.example_opening_gaps(
+    "TLDR: plan\nExample: Mina ticks Finance → she gets companyA_finance\n\nbody\nline\nline\n"
+)
+assert mod.example_opening_gaps(
+    "TLDR: plan\nExample: it works fine today really\n\nbody\nline\nline\n"
+)
+assert not mod.example_opening_gaps("TLDR: hi\n")
+assert not mod.example_opening_gaps("TLDR: hi\nok\n")
+assert mod.choice_scenario_gaps("TLDR: pick.\nExample: Mina → ok\n\nA. Fast\nB. Slow\n")
 assert not mod.choice_scenario_gaps(
-    "TLDR: pick.\n\nA. Fast — when you need speed → ships today\n"
+    "TLDR: pick.\nExample: Mina → ok\n\n"
+    "A. Fast — when you need speed → ships today\n"
     "B. Slow — when you need care → ships Friday\n"
 )
-assert mod.design_example_gaps("TLDR: x\n\n### What we will build\n- rooms\n")
-assert not mod.design_example_gaps(
-    "TLDR: x\n\n### Example people\n- Mina\n- Steven\n\n### What we will build\n- rooms\n"
-)
-assert not mod.choice_scenario_gaps("TLDR: hi")
-assert not mod.design_example_gaps("TLDR: hello only")
 print("ok")
 PY
 ); then
-  printf '  PASS  %-46s detectors\n' "choice/example shape gaps"
+  printf '  PASS  %-46s detectors\n' "Example-after-TLDR + A/B gaps"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s unit\n' "choice/example shape gaps"
+  printf '  FAIL  %-46s unit\n' "Example-after-TLDR + A/B gaps"
   FAIL=$((FAIL + 1))
 fi
 spoken="$( cd "$KIT" && python3 -c "
 import json, sys
 sys.stdout.write(json.dumps({
-  'response': 'TLDR: pick one.\\n\\nA. Fast\\nB. Slow\\n',
+  'response': 'TLDR: plan.\n\n### body\nline2\nline3\nline4\n',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if printf '%s' "$spoken" | grep -q 'Example:'; then
+  printf '  PASS  %-46s spoken\n' "no Example after TLDR -> nudge"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "no Example after TLDR -> nudge" "${spoken:-quiet}"
+  FAIL=$((FAIL + 1))
+fi
+spoken="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: pick one.\nExample: Mina → ok\n\nA. Fast\nB. Slow\n',
   'transcript_path': '',
 }))
 " | python3 nudge-reply.py 2>/dev/null )"
@@ -1262,37 +1282,37 @@ else
   printf '  FAIL  %-46s %s\n' "A/B without scenario -> nudge" "${spoken:-quiet}"
   FAIL=$((FAIL + 1))
 fi
-spoken="$( cd "$KIT" && python3 -c "
-import json, sys
-sys.stdout.write(json.dumps({
-  'response': 'TLDR: plan.\\n\\n### What we will build\\n- rooms\\n',
-  'transcript_path': '',
-}))
-" | python3 nudge-reply.py 2>/dev/null )"
-if printf '%s' "$spoken" | grep -qi 'example'; then
-  printf '  PASS  %-46s spoken\n' "design without Example -> nudge"
-  PASS=$((PASS + 1))
-else
-  printf '  FAIL  %-46s %s\n' "design without Example -> nudge" "${spoken:-quiet}"
-  FAIL=$((FAIL + 1))
-fi
 quiet="$( cd "$KIT" && python3 -c "
 import json, sys
 sys.stdout.write(json.dumps({
   'response': (
-    'TLDR: plan.\\n\\n### Example people\\n- Mina\\n- Steven\\n\\n'
-    '### What we will build\\n- rooms\\n\\n'
-    'A. Fast — when you need speed → ships today\\n'
-    'B. Slow — when you need care → ships Friday\\n'
+    'TLDR: plan.\n'
+    'Example: Mina ticks Finance → she gets companyA_finance\n\n'
+    'A. Fast — when you need speed → ships today\n'
+    'B. Slow — when you need care → ships Friday\n'
   ),
   'transcript_path': '',
 }))
 " | python3 nudge-reply.py 2>/dev/null )"
 if [ -z "$quiet" ]; then
-  printf '  PASS  %-46s quiet\n' "Example + when→what choices -> quiet"
+  printf '  PASS  %-46s quiet\n' "TLDR+Example+when→what A/B -> quiet"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s %s\n' "Example + when→what choices -> quiet" "$quiet"
+  printf '  FAIL  %-46s %s\n' "TLDR+Example+when→what A/B -> quiet" "$quiet"
+  FAIL=$((FAIL + 1))
+fi
+quiet="$( cd "$KIT" && python3 -c "
+import json, sys
+sys.stdout.write(json.dumps({
+  'response': 'TLDR: hi',
+  'transcript_path': '',
+}))
+" | python3 nudge-reply.py 2>/dev/null )"
+if [ -z "$quiet" ]; then
+  printf '  PASS  %-46s quiet\n' "short hi needs no Example"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "short hi needs no Example" "$quiet"
   FAIL=$((FAIL + 1))
 fi
 

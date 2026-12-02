@@ -16,10 +16,10 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
    `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
    memory and forgot the last edit and deploy.
-6. **Choices and design explanations need scenarios / one Example** — lettered options (`A.`/`B.`) each need
-   a when→what shape; a multi-part design settle needs one concrete Example with named people first.
-   Measured: organization outsider-chat plan opened with defaults/`B`/`share` and the reader said they were
-   still confused. Shape only — a hook cannot see AskQuestion form widgets.
+6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
+   and carry a when→what case (same fixed-place idea as TLDR). Short hi/acks exempt. Lettered `A.`/`B.` still
+   need when→what each. Measured: `.80` let agents bury Example labels inside a quiz; the reader still saw
+   no clean picture.
 
 **Two checks were deleted in `2026-11-25.44`, and this is why.** The ambiguous-prompt check fired on 89 of a
 reader's 169 prompts, was silenced to the log, and then decided nothing; the non-English check fired 4 times
@@ -316,33 +316,27 @@ def reply_from_transcript(path: str) -> str:
 OPTION_LINE = re.compile(r"^[ \t]*(?:\*\*|__)?([A-Z])\.\s+(\S.+)$", re.M)
 SCENARIO_SHAPE = re.compile(r"\bwhen\b|\bif you\b|\bpick when\b|\bpick for\b|→|->", re.I)
 
-# **Design settles need one Example first.** Catches "what we will build" / defaults locked without a picture.
-DESIGN_MARK = re.compile(
-    r"what we will build|settled so far|defaults (?:are |i )?locked|defaults confirmed|"
-    r"three defaults|my default|ready to plan the build|design \(what we",
-    re.I,
-)
-EXAMPLE_MARK = re.compile(
-    r"(?im)^#{1,3}\s*example\b|\bexample people\b|\bexample:\s|\be\.g\.\s",
-)
-# Two Title-case names (Mina, Steven) — weak but enough to refuse empty Example headers.
-PERSON_NAME = re.compile(r"\b([A-Z][a-z]{2,})\b")
-COMMON_WORD = {
-    "The", "This", "That", "When", "What", "With", "From", "Into", "Only", "Also", "Then",
-    "After", "Before", "Under", "Over", "Each", "Every", "Same", "Next", "Risk", "None",
-    "Open", "Type", "True", "False", "Null", "User", "Staff", "Group", "Chat", "Room",
-    "Finance", "Sourcing", "Outsider", "Example", "Options", "Released", "Github", "English",
-}
+
+def stripped_content_lines(text: str) -> list[str]:
+    """Reply lines with leading markdown emphasis stripped — same as the TLDR opening check."""
+    return [line.lstrip("*_# \t") for line in text.strip().splitlines()]
+
+
+def after_setup(lines: list[str]) -> list[str]:
+    """Drop leading setup-warning lines so TLDR/Example are judged on the real opening."""
+    warned = 0
+    while warned < len(lines) and (lines[warned].startswith("⚠") or (warned and not lines[warned].strip())):
+        warned += 1
+    return lines[warned:]
 
 
 def choice_scenario_gaps(text: str) -> list[str]:
     """Lettered A./B. choices without a when→what shape on each line."""
     prose = CODE.sub("", text)
-    options = [m.group(0).strip() for m in OPTION_LINE.finditer(prose)]
-    # Need at least two distinct letters
     letters = {m.group(1) for m in OPTION_LINE.finditer(prose)}
     if len(letters) < 2:
         return []
+    options = [m.group(0).strip() for m in OPTION_LINE.finditer(prose)]
     missing = [o for o in options if not SCENARIO_SHAPE.search(o)]
     if not missing:
         return []
@@ -352,22 +346,33 @@ def choice_scenario_gaps(text: str) -> list[str]:
     ]
 
 
-def design_example_gaps(text: str) -> list[str]:
-    """Multi-part design / defaults settle without one concrete Example (named people)."""
-    prose = CODE.sub("", text)
-    if not DESIGN_MARK.search(prose):
+def example_opening_gaps(text: str) -> list[str]:
+    """Like TLDR: the line right after TLDR must be `Example:` with a when→what case.
+
+    **Why fixed place.** `.80` accepted Example labels buried in a four-question quiz. TLDR works because
+    it is the first content line; Example must be the second. Short hi/acks (under 3 non-empty lines after
+    TLDR, and no lettered choices) stay exempt.
+    """
+    lines = after_setup(stripped_content_lines(text))
+    body = [ln for ln in lines if ln.strip()]
+    if not body or not body[0].lower().startswith("tldr"):
+        return []  # missing TLDR is a separate problem
+    rest = body[1:]
+    if not rest:
         return []
-    if not EXAMPLE_MARK.search(prose):
+    prose = CODE.sub("", text)
+    letters = {m.group(1) for m in OPTION_LINE.finditer(prose)}
+    if len(rest) < 3 and len(letters) < 2:
+        return []
+    if not rest[0].lower().startswith("example:"):
         return [
-            "it settles or explains a multi-part design without one concrete Example — "
-            "put an Example with named people first, then options if needed"
+            "it does not put Example: on the line right after TLDR — "
+            "open with TLDR then Example: who → what happens"
         ]
-    # Example present: require two distinct person-like names somewhere in the reply
-    names = {n for n in PERSON_NAME.findall(prose) if n not in COMMON_WORD}
-    if len(names) < 2:
+    if not SCENARIO_SHAPE.search(rest[0]):
         return [
-            "its Example has no named people — use at least two names (e.g. Mina, Steven) so the reader "
-            "can picture the rooms"
+            "its Example: line has no when→what — write one short concrete case "
+            "(e.g. Example: Mina ticks Finance → she gets companyA_finance)"
         ]
     return []
 
@@ -411,7 +416,8 @@ def main() -> int:
         )
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
-    problems.extend(design_example_gaps(text))
+    problems.extend(example_opening_gaps(text))
+
 
     if not problems:
         return 0
@@ -419,7 +425,7 @@ def main() -> int:
     hookkit.record("nudge", "; ".join(problems))
     message = (
         "Your last reply broke the replying rules: " + "; ".join(problems) + ". "
-        "Correct it now in a short reply, in English, starting with TLDR — the reader found "
+        "Correct it now in a short reply, in English, starting with TLDR then Example: — the reader found "
         "that one hard to read."
     )
     if warning:

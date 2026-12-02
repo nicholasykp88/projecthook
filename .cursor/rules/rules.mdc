@@ -96,8 +96,9 @@ part. A project that has no document for a job is not asked for one.
 
 ## Replying
 
-- **Start every reply with TLDR.** One exception: while a setup step is undone, the reply opens with the
-  `⚠ SETUP NOT FINISHED:` lines the session was given, then the TLDR. `nudge-reply.py` asks for both. While a
+- **Start every reply with TLDR, then `Example:`.** One exception: while a setup step is undone, the reply opens
+  with the `⚠ SETUP NOT FINISHED:` lines the session was given, then the TLDR (and Example). Short hi/acks may
+  omit Example. `nudge-reply.py` asks when the opening is wrong. While a
   document step (STEP 2 or 3) is undone, do not start the task: ask the reader to type `Generate Architecture`,
   then follow PROMPT A, B or C in `install-mustdo.txt` yourself. For SVN, ask for the url, username and password
   or pem path, and write `.cursor/svn.conf` yourself.
@@ -120,12 +121,10 @@ part. A project that has no document for a job is not asked for one.
   cause, and tell the reader to open that project in its own Cursor window — its plan, approval and documents
   live there. Do not offer to change it from here. `gate-understanding.py` refuses the code edit.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
-- **Options and explanations come with a scenario — enforced.** Every lettered option (`A.`/`B.`) says when to
-  pick it and what happens next, e.g. `B. Only warn — when you forget svn.conf → the restart still runs, every
-  reply warns until it is set`. A multi-part design or "what we will build" opens with one concrete **Example**
-  (named people) before any defaults or option letters. Never lead with unexplained `B` / `share`. The reader:
-  complicated replies without examples make wrong apps. `nudge-reply.py` checks the shape (when→what / Example).
-  Limit: AskQuestion form widgets are not in the reply text, so the hook cannot see them.
+- **Example right under TLDR — enforced.** After TLDR, the next content line must be `Example: who → what`
+  (same fixed-place idea as TLDR). Short hi/acks exempt. Lettered `A.`/`B.` each still need when→what.
+  Never bury examples mid-quiz. `nudge-reply.py` checks the opening. Limit: AskQuestion form widgets are not
+  in the reply text.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
 - **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
   (The plan's `Security:` line stays too.)

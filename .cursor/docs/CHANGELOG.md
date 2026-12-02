@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.81
+
+**Example sits on the line after TLDR — like TLDR itself.** `.80` checked soft keywords anywhere; agents buried
+`Example:` inside a four-question quiz and the reader still saw no clean picture. Now the next content line
+after TLDR must start with `Example:` and carry when→what. Short hi/acks exempt. Lettered A/B when→what kept.
+AskQuestion form widgets remain invisible to the hook.
+
 ## 2026-11-25.80
 
 **Choices and design explanations need scenarios / one Example — enforced.** `.77` left this as prose; agents
