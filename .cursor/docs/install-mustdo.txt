@@ -40,6 +40,10 @@ STEP 3 — WAIT FOR THE AI
 STEP 4 — CONNECT SVN
 --------------------
 
+Shortcut: give the AI the url, username and password (or pem path) in the project's chat. It fills svn.conf
+and runs point 4. A password typed in chat stays in the chat history; a pem path does not. Point 3 (creating
+the repository with an admin's sudo) stays yours.
+
 1. ONLY IF YOU USE A PEM KEY TO ACCESS SVN (skip if you use a password). Paste. Change <key>:
 
     mkdir -p /root/pem && chmod 700 /root/pem && mv <key>.pem /root/pem/ && chmod 400 /root/pem/<key>.pem
@@ -93,15 +97,24 @@ STEP 5 — CHECK
 2. Each ERROR line says which step to redo:
 
     ERROR  STEP 1 ...        paste the STEP 1 line again
-    ERROR  STEP 2 ...        do STEP 2
-    ERROR  STEP 3 ...        open a new chat and paste PROMPT A (has code) or PROMPT B (empty) below
-    ERROR  STEP 4 (SVN) ...  do STEP 4
+    ERROR  STEP 2 or 3 ...   in the project's Cursor chat type  Generate Architecture  — the AI picks
+                             PROMPT A, B or C below and writes the documents; code waits until it is done
+    ERROR  STEP 4 (SVN) ...  do STEP 4, or give the AI the url, username and password or pem path in chat
     ERROR  nginx ...         do STEP 1, point 2
 
+3. Until STEP 1 to 4 are done, every AI reply in the project starts with lines like this, before the TLDR:
+
+    ⚠ SETUP NOT FINISHED: STEP 4 (SVN) — .cursor/svn.conf has no url ...
+
+   They are the same lines as the ERROR lines above. Do the step; the line goes away by itself.
+
 
 ====================================================================================================
-PROMPTS (only for ERROR STEP 3)
+PROMPTS (only for ERROR STEP 2 or 3)
 ====================================================================================================
+
+You do not need to paste these: type  Generate Architecture  in the project's chat and the AI reads the right
+one. They are here for a chat that does not offer it, and so you can see what the AI is told.
 
 
 PROMPT A — THE PROJECT ALREADY HAS CODE
@@ -139,6 +152,9 @@ Then write the documents, replacing every <!-- TODO: -->:
    - "Logging": which logger is actually configured — search for logging.getLogger.
    - "Things that have bitten us": only what the code proves (a retry, a workaround, a comment saying
      something used to break). Do not invent history.
+   - "## Contents": write it last, under the title — one line per `##` and `###` heading you kept, in
+     order: `- <heading> — <what it covers>`. Never delete it; `check-drift.py --check` refuses a release
+     whose index misses a heading.
 
 2. **FLOW.md** from the same survey:
    - "Every file, and what it is for": one line per file, and what calls it. Use the imports to find
@@ -164,7 +180,9 @@ Then write the documents, replacing every <!-- TODO: -->:
 4. Fill "## What I understood" in WORKFLOW.md:
    Asked: build the architecture, flow and facts documents for this project
    Reused: .cursor/hooks/README.md — it documents how the kit itself works
+   Security: none because only documents are written
    Read: ARCHITECTURE.md — the sections I wrote; FLOW.md — the traces I wrote
+   Searched: `<a word the next change touches>` → <every file holding it>, or → nothing else
    Docs: ARCHITECTURE.md and FLOW.md — these documents, written now
 
 5. Stop and show me what you wrote, in plain words. Do not code.
@@ -182,13 +200,35 @@ This project is new. Fill in three documents in .cursor/docs/ with what you can 
   FLOW.md           the files you expect, and the traces the main action will take
   AGENTS.md         where the truth will live, how a change will ship, and how it will be tested
 
-Replace every <!-- TODO: --> in each. Delete a heading you cannot answer rather than guessing.
+Replace every <!-- TODO: --> in each. Delete a heading you cannot answer rather than guessing — but never
+"## Contents" in ARCHITECTURE.md: write it last, one line per `##` and `###` heading you kept,
+`- <heading> — <what it covers>`.
 
 Then fill "## What I understood" in WORKFLOW.md:
   Asked: start this project
   New because: nothing exists yet
+  Security: none because only documents are written
   Read: ARCHITECTURE.md — the sections I wrote; FLOW.md — the traces I wrote
+  Searched: `<a word the next change touches>` → <every file holding it>, or → nothing else
   Docs: ARCHITECTURE.md and FLOW.md — these documents, written now
 
 Stop and show me what you wrote, so I can correct the plan before any code exists.
+=========================================== COPY TO HERE ==============================================
+
+
+PROMPT C — THE DESIGN DOCUMENT HAS NO ## Contents INDEX
+PASTE THIS INTO THE CURSOR CHAT when STEP 5 shows "ERROR STEP 3 ... ## Contents index".
+You do nothing else: the AI reads it and writes the index.
+========================================== COPY FROM HERE ==========================================
+The design document in .cursor/docs/ (ARCHITECTURE.md, or AGENT_MEMORY.md if that is the one) has no complete
+"## Contents" index. Add it, and change nothing else in the file:
+
+1. List every `##` and `###` heading in the file, in order, skipping lines inside ``` code blocks. Use
+   Grep for `^#{2,3} ` on the file — do not read it end to end.
+2. Under the title, write "## Contents" and one line per heading: `- <heading> — <what it covers>`, the
+   heading's words exactly as written, then a few words on what a reader finds there.
+3. Run: python3 .cursor/hooks/check-drift.py --check .
+   Fix each line it reports about Contents until it says nothing about Contents.
+
+Stop and show me the index you wrote. Do not change code.
 =========================================== COPY TO HERE ==============================================

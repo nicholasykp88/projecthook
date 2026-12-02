@@ -3,6 +3,47 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.75
+
+**Every reply opens with a warning while setup is unfinished.** While an `install-mustdo.txt` step is undone —
+documents, the `## Contents` index, the drift line, SVN — every AI reply starts with `⚠ SETUP NOT FINISHED:`
+lines, then the TLDR. They are the same lines `install.sh --check` prints. Do the step and the line goes away.
+
+**Why.** The reader: "user might not setup SVN or PROMPT … we need to INFORM user like the TLDR, a warning style
+everytime". Measured on 2026-12-02: bot, diagram and newbot each had STEP 2 and STEP 4 undone, and only someone
+running `install.sh --check` could see it.
+
+**How.** `hookkit.mustdo_problems()` is now the one list (it was embedded in `install.sh`). `first-run.py` gives
+the lines to every new chat; `nudge-reply.py` asks for a corrected reply when they are missing. SVN is judged from
+files only, never the server.
+
+**You type `Generate Architecture`; the AI does the document step.** While documents are missing, still
+templates, or the design file has no complete `## Contents`, the AI starts nothing else: it asks you to type
+`Generate Architecture`, then follows PROMPT A, B or C from `install-mustdo.txt` itself. Code is refused until
+the index is complete; writing the documents needs no `approve` meanwhile. For SVN, give the AI the url, username
+and password or pem path in chat; it writes `.cursor/svn.conf` and runs `svn.py check` and `checkout`. A password
+typed in chat stays in the chat history; a pem path does not.
+
+**Why.** The reader: "you already have install-mustdo.txt and you found out user not set up prompt. Warning and
+cannot proceed. ask user … type Generate Architecture", and for SVN "user can provide info and ai set it".
+
+**A code edit needs a `Searched:` line.** Rule 8, "search before you write", was prose. Now `WORKFLOW.md` must say
+`Searched:` `` `<term>` `` → where it was found (or → nothing else), and a `Grep` or `rg`/`grep` this turn must
+have looked for that term. `read-journal.py` records each `Grep` pattern as its own `Search` line for this.
+
+**Why.** `.74` added the index to the template and the check, and missed two other copies of the same
+instructions — `install-mustdo.txt`'s prompts and `first-run.py`'s study task — until the reader asked. One
+search for the words being changed finds every copy.
+
+**The index reaches every set of instructions.** PROMPT A and B write `## Contents` last and never delete it; the
+new PROMPT C writes it for a design document that exists without one; `install.sh` reports a missing index as
+STEP 3 and points to PROMPT C. The study task says the same.
+
+**What you will see after upgrading** (measured on 2026-12-02): firewall and bot get "STEP 3 … no complete
+## Contents index", and code there waits, until `Generate Architecture` is typed in their own windows; bot, diagram and newbot keep their STEP 2 and
+STEP 4 lines; organization and projectHook have nothing undone. Every project's next code edit asks for
+`Searched:`.
+
 ## 2026-11-25.74
 
 **Every design file opens with a `## Contents` index.** One line per `##` and `###` heading: the heading, then

@@ -116,7 +116,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Searched: `fixture` → nothing else")
 path.write_text(text)
 PY
 # **The approval line is the reader's.** Measured: a session asked to *discuss* a ticket wrote
@@ -126,7 +126,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Searched: `fixture` → nothing else")
 path.write_text(text)
 PY
 check "the agent setting Approved: yes -> refused" deny gate-understanding.py \
@@ -341,6 +341,8 @@ from pathlib import Path
 path = Path(sys.argv[1])
 path.write_text(path.read_text().replace("Approved: no", "Approved: yes"))
 PY
+# The prompts above emptied the journal, as a real prompt does; the `Searched:` term needs its search in it.
+printf 'Search\tfixture\n' > "$KIT/reads.log"
 check "enrolled project, restatement filled -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
@@ -1233,6 +1235,7 @@ Release: 2026-01-01-1
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 - Tested: fixture -> ok
@@ -1275,6 +1278,7 @@ Next: -
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 - Tested: fixture -> ok
@@ -1345,7 +1349,7 @@ READGATE="$PROBE/readgate"
 mkdir -p "$READGATE/templates" "$READGATE/.cursor/docs"
 printf 'release: 2026-01-01-1\n' > "$READGATE/config.yaml"
 printf '<p class="bugfix-day">1 January 2026</p>\n' > "$READGATE/templates/bugfix.html"
-printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw sum\n' > "$READGATE/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw sum\n' > "$READGATE/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay.\n' > "$READGATE/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$READGATE/.cursor/docs/AGENTS.md"
 printf 'x = 1\n' > "$READGATE/cart.py"
@@ -1364,6 +1368,7 @@ Next: -
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 EOF
@@ -1374,7 +1379,7 @@ JOURNAL="$READGATE/.cursor/hooks/reads.log"
 KITDIR="$READGATE/.cursor/hooks" check "no Read journalled this turn -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 # Both documents read this turn.
-printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$READGATE" "$READGATE" > "$JOURNAL"
 KITDIR="$READGATE/.cursor/hooks" check "both documents read this turn -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 # No journal at all: an install from before the journal existed must not be jailed.
@@ -1383,7 +1388,7 @@ KITDIR="$READGATE/.cursor/hooks" check "no journal at all -> allowed, cannot tel
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 # **The nudge case.** A hook's complaint arrives as a reader prompt; `remember-prompt.py` must not treat it as
 # one, or it empties the journal and the reads before it are lost — measured as the cause of the deadlock.
-printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$READGATE" "$READGATE" > "$JOURNAL"
 printf '{"prompt":"Your last reply broke the replying rules: it is longer than 70 lines."}' \
   | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
 KITDIR="$READGATE/.cursor/hooks" check "a nudge does not erase the turn's reads" allow gate-understanding.py \
@@ -1393,6 +1398,52 @@ printf "{\"prompt\":\"now change the code\"}" \
   | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
 KITDIR="$READGATE/.cursor/hooks" check "a real prompt starts a new turn -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+
+# **Rule 8, checked.** Measured in `2026-11-25.74`: two copies of the index instructions were missed, and a
+# search for the words being changed would have found both. The term in `Searched:` must be in a `Grep`
+# pattern (journalled as `Search`) or an `rg`/`grep` command this turn; an `echo` of it proves nothing.
+command cp "$READGATE/.cursor/docs/WORKFLOW.md" "$PROBE/readgate-workflow.md"
+sr_journal() {
+  printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+  [ $# -gt 0 ] && printf '%s\n' "$@" >> "$JOURNAL"
+}
+sed_i 's/^- Searched: .*$/- Searched: `cartTotal` → cart.py/' "$READGATE/.cursor/docs/WORKFLOW.md"
+sr_journal
+KITDIR="$READGATE/.cursor/hooks" check "a Searched term no search looked for -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sr_journal $'Shell\techo cartTotal'
+KITDIR="$READGATE/.cursor/hooks" check "an echo of the term is no search -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sr_journal $'Search\tcartTotal|grandTotal'
+KITDIR="$READGATE/.cursor/hooks" check "a Grep pattern holding the term -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sr_journal $'Shell\tcd /x && rg -n "cartTotal" .'
+KITDIR="$READGATE/.cursor/hooks" check "an rg command holding the term -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sed_i 's/^- Searched: .*$/- Searched: `<the words this change touches>` → <every file>/' "$READGATE/.cursor/docs/WORKFLOW.md"
+KITDIR="$READGATE/.cursor/hooks" check "the template's placeholder is no term -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sed_i '/^- Searched: /d' "$READGATE/.cursor/docs/WORKFLOW.md"
+sr_journal $'Search\tcartTotal'
+KITDIR="$READGATE/.cursor/hooks" check "no Searched line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
+# The journal: a `Grep` writes its path as before and its pattern on a separate `Search` line — and a `Search`
+# line naming a document is not a read of it, or the bypass `read-journal.py` closed would be back.
+: > "$JOURNAL"
+printf '{"tool_name":"Grep","tool_input":{"pattern":"cartTotal","path":"%s/cart.py"}}' "$READGATE" \
+  | python3 "$READGATE/.cursor/hooks/read-journal.py" >/dev/null 2>&1
+if [ "$(cat "$JOURNAL")" = "$(printf 'Grep\t%s/cart.py\nSearch\tcartTotal' "$READGATE")" ]; then
+  printf '  PASS  %-46s path, then pattern\n' "a Grep journals its pattern as a Search line"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a Grep journals its pattern as a Search line" "$(tr '\t\n' ' |' < "$JOURNAL")"
+  FAIL=$((FAIL + 1))
+fi
+printf 'Search\t%s/.cursor/docs/ARCHITECTURE.md\nSearch\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$READGATE" "$READGATE" > "$JOURNAL"
+KITDIR="$READGATE/.cursor/hooks" check "a Search line is not a read of a document" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+: > "$JOURNAL"
 
 # **An approval covers the plan the reader saw.** Measured in `organization`: the work grew to moving boxes in
 # a diagram after a form choice, under an `approve` given for the plan before it. Five cases: the approved plan
@@ -1404,7 +1455,7 @@ sed_i 's/^Approved: yes/Approved: no/' "$PLANGATE/.cursor/docs/WORKFLOW.md"
 PG_HOOKS="$PLANGATE/.cursor/hooks"
 PG_STATE="$PLANGATE/.cursor/docs/WORKFLOW.md"
 rm -f "$PG_HOOKS/.approval.json"
-pg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$PLANGATE" "$PLANGATE" > "$PG_HOOKS/reads.log"; }
+pg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$PLANGATE" "$PLANGATE" > "$PG_HOOKS/reads.log"; }
 pg_code() { KITDIR="$PG_HOOKS" check "$1" "$2" gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PLANGATE/cart.py\"}}"; }
 printf '{"prompt": "approve"}' | python3 "$PG_HOOKS/remember-prompt.py" >/dev/null 2>&1
@@ -1440,7 +1491,7 @@ sed_i 's/^Approved: yes/Approved: no/' "$CHATGATE/.cursor/docs/WORKFLOW.md"
 CG_HOOKS="$CHATGATE/.cursor/hooks"
 CG_STATE="$CHATGATE/.cursor/docs/WORKFLOW.md"
 rm -f "$CG_HOOKS/.approval.json"
-cg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$CHATGATE" "$CHATGATE" > "$CG_HOOKS/reads.log"; }
+cg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$CHATGATE" "$CHATGATE" > "$CG_HOOKS/reads.log"; }
 cg_code() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"$3\",\"tool_input\":{\"path\":\"$CHATGATE/cart.py\"}}"; }
 cg_line() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
@@ -1522,7 +1573,7 @@ printf '{\"tool_name\":\"Grep\",\"tool_input\":{\"pattern\":\"ARCHITECTURE.md\"}
 KITDIR="$READGATE/.cursor/hooks" check "a Grep pattern is not a read -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 # And the real thing still passes, so the fix refuses the fake without blocking honest work.
-printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$READGATE" "$READGATE" > "$JOURNAL"
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$READGATE" "$READGATE" > "$JOURNAL"
 KITDIR="$READGATE/.cursor/hooks" check "the real documents still allow" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 KITDIR=""
@@ -1536,7 +1587,7 @@ rm -f "$JOURNAL"
 DGATE="$PROBE/dgate"
 mkdir -p "$DGATE/.cursor/docs"
 printf 'x = 1\n' > "$DGATE/app.py"
-printf '# a\n\n## Invariants\n\n1. raw sum\n' > "$DGATE/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw sum\n' > "$DGATE/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay.\n' > "$DGATE/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$DGATE/.cursor/docs/AGENTS.md"
 printf '# Read me\n\nsome notes\n' > "$DGATE/README.md"
@@ -1549,6 +1600,26 @@ KITDIR="$DGATE/.cursor/hooks" check "an unfilled restatement, edit a README -> a
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DGATE/README.md\"}}"
 KITDIR="$DGATE/.cursor/hooks" check "an unfilled restatement, edit a TODO doc -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DGATE/TEMPLATE.md\"}}"
+# **`Generate Architecture`: the document step needs no plan, and code waits for it.** The reader: "Warning and
+# cannot proceed. ask user … type Generate Architecture". With the index missing, writing the drawing is the
+# setup itself; code is refused with the phrase to type. The SVN login is setup too, written from the chat.
+printf '# a\n\n## Invariants\n\n1. raw sum\n' > "$DGATE/.cursor/docs/ARCHITECTURE.md"
+KITDIR="$DGATE/.cursor/hooks" check "no index: the drawing may be written, no plan" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DGATE/.cursor/docs/ARCHITECTURE.md\"}}"
+dg_out="$(printf '{"tool_name":"StrReplace","tool_input":{"path":"%s/app.py"}}' "$DGATE" \
+  | python3 "$DGATE/.cursor/hooks/gate-understanding.py" 2>&1)"
+if grep -q '"permission": "deny"' <<< "$dg_out" && grep -q 'Generate Architecture' <<< "$dg_out"; then
+  printf '  PASS  %-46s refused, phrase named\n' "no index: code waits for Generate Architecture"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "no index: code waits for Generate Architecture" "$(head -c 200 <<< "$dg_out")"
+  FAIL=$((FAIL + 1))
+fi
+KITDIR="$DGATE/.cursor/hooks" check "the SVN login may be written, no plan" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$DGATE/.cursor/svn.conf\"}}"
+KITDIR="$DGATE/.cursor/hooks" check "another .conf is still gated" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$DGATE/.cursor/other.conf\"}}"
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw sum\n' > "$DGATE/.cursor/docs/ARCHITECTURE.md"
 KITDIR=""
 
 # **The changelog is part of the read requirement, where a project keeps one.** Measured in the kit's own
@@ -1559,11 +1630,11 @@ KITDIR=""
 CGR="$PROBE/cgr"
 mkdir -p "$CGR/.cursor/docs"
 printf 'x = 1\n' > "$CGR/app.py"
-printf '# a\n\n## Invariants\n\n1. x\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. x\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$CGR/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$CGR/.cursor/docs/AGENTS.md"
 printf '# Changelog\n\n## 2026-01-01.1\n\n- something\n' > "$CGR/.cursor/docs/CHANGELOG.md"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$CGR" >/dev/null 2>&1
 KITDIR="$CGR/.cursor/hooks" check "a changelog kept, not named in Read: -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
@@ -1576,7 +1647,7 @@ KITDIR="$CGR/.cursor/hooks" check "a changelog quoting the marker, not in Read: 
 rm -f "$CGR/.cursor/docs/CHANGELOG.md"
 KITDIR="$CGR/.cursor/hooks" check "no changelog kept -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
-printf '# a\n\n## Invariants\n\n1. a document holding `<!-- TODO:` is a template\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. a document holding `<!-- TODO:` is a template\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
 KITDIR="$CGR/.cursor/hooks" check "a drawing quoting the marker is no template -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
 printf '# a\n\n## Invariants\n\n<!-- TODO: fill me -->\n' > "$CGR/.cursor/docs/ARCHITECTURE.md"
@@ -1591,7 +1662,7 @@ KITDIR=""
 # for one.
 HARD="$PROBE/hard"
 mkdir -p "$HARD/.cursor/docs"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$HARD/.cursor/docs/FLOW.md"
 mkdir -p "$HARD/.cursor/docs/ARCHITECTURE.md"
 "$KIT/install.sh" "$HARD" >/dev/null 2>&1
@@ -1787,7 +1858,7 @@ printf 'x = 1\n' > "$AWAY/app.py"
 KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""
-printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
 KITDIR="$AWAY/.cursor/hooks" check "the same project, once filled in -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
@@ -2046,14 +2117,14 @@ from pathlib import Path
 path = Path(sys.argv[1])
 path.write_text(path.read_text()
                 .replace("- (not written yet)",
-                         "- the job\n- Reused: nothing\n- Security: none because test\n"
+                         "- the job\n- Reused: nothing\n- Security: none because test\n- Searched: `fixture` → nothing else\n"
                          "- Read: ARCHITECTURE.md — layout; FLOW.md — traces\n"
                          "- Docs: ARCHITECTURE.md — the layout section")
                 .replace("Approved: no", "Approved: yes"))
 PY
 KITDIR="$FIRST/.cursor/hooks" check "a TODO drawing -> code refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$FIRST/app.py\"}}"
-printf '# filled\n\n## Layout\n\napp.py owns everything.\n' > "$FIRST/.cursor/docs/ARCHITECTURE.md"
+printf '# filled\n\n## Contents\n\n- Layout\n\n## Layout\n\napp.py owns everything.\n' > "$FIRST/.cursor/docs/ARCHITECTURE.md"
 # **A TODO flow file blocks too, and it was the gap.** `first-run.py` writes `FLOW.md`, but the gate named
 # only the drawing — so with the drawing filled, code landed while the flow file was still a skeleton, and
 # the file the kit had just created was never read. Measured: allowed before this check existed.
@@ -2945,6 +3016,7 @@ Next: -
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
 - Tested: fixture -> ok
@@ -2985,6 +3057,106 @@ else
   FAIL=$((FAIL + 1))
 fi
 "$KIT/install.sh" "$SV" >/dev/null 2>&1
+
+# **A drawing with no index is a setup step, and PROMPT C writes it.** Measured: `2026-11-25.74` made the
+# release refuse a drawing with no `## Contents`, and `install.sh --check` said nothing about it.
+printf '# a\n\n## Data\n\nrows\n' > "$SV/.cursor/docs/ARCHITECTURE.md"
+sv_check="$("$KIT/install.sh" --check "$SV" 2>&1)"
+if grep -q '^  ERROR  STEP 3 — .cursor/docs/ARCHITECTURE.md has no complete `## Contents` index.*PROMPT C' <<< "$sv_check"; then
+  printf '  PASS  %-46s STEP 3, PROMPT C\n' "a drawing with no index is an install error"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a drawing with no index is an install error" "$(grep -m1 'STEP 3' <<< "$sv_check")"
+  FAIL=$((FAIL + 1))
+fi
+# **The hooks warn with the installer's own lines.** One list in `hookkit.mustdo_problems`, so a step the
+# installer reports and the reply warning cannot disagree.
+sv_warn="$(cd "$SV/.cursor/hooks" && python3 -c '
+import sys
+from pathlib import Path
+import hookkit
+print("\n".join(hookkit.setup_warning(Path(sys.argv[1]))))' "$SV" 2>&1)"
+sv_same=yes
+while IFS= read -r line; do
+  case "$line" in "⚠ SETUP NOT FINISHED: "*) ;; *) sv_same=no ;; esac
+  # The hooks' SVN lines add the chat offer, which a terminal has no use for; the rest is the same text.
+  line="${line#⚠ SETUP NOT FINISHED: }"
+  grep -qF "  ERROR  ${line%% Or give the AI*}" <<< "$sv_check" || sv_same=no
+done <<< "$sv_warn"
+if [ "$sv_same" = yes ] && grep -q 'STEP 3' <<< "$sv_warn" && grep -q 'STEP 4 (SVN)' <<< "$sv_warn"; then
+  printf '  PASS  %-46s %s lines\n' "the reply warning is the installer's lines" "$(wc -l <<< "$sv_warn" | tr -d ' ')"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the reply warning is the installer's lines" "$(tr '\n' '|' <<< "$sv_warn")"
+  FAIL=$((FAIL + 1))
+fi
+sv_first="$(printf '{"workspace_roots":["%s"]}' "$SV" | python3 "$SV/.cursor/hooks/first-run.py" 2>&1)"
+if grep -q 'additional_context' <<< "$sv_first" && grep -q 'SETUP NOT FINISHED: STEP 3' <<< "$sv_first" \
+   && grep -q 'before the TLDR' <<< "$sv_first" && grep -q 'type `Generate Architecture`' <<< "$sv_first" \
+   && grep -q 'svn.py checkout' <<< "$sv_first"; then
+  printf '  PASS  %-46s given\n' "a new chat is told to open with the warning"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a new chat is told to open with the warning" "$(head -c 200 <<< "$sv_first")"
+  FAIL=$((FAIL + 1))
+fi
+sv_nudge() { python3 -c 'import json, sys; print(json.dumps({"response": sys.argv[1]}))' "$1" \
+  | python3 "$SV/.cursor/hooks/nudge-reply.py" 2>&1; }
+sv_reply="$(sv_nudge 'TLDR: the plan is ready.')"
+if grep -q 'it does not open with the setup warning' <<< "$sv_reply" && grep -q 'SETUP NOT FINISHED: STEP 3' <<< "$sv_reply"; then
+  printf '  PASS  %-46s nudged, lines given\n' "a reply without the warning is nudged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a reply without the warning is nudged" "${sv_reply:-quiet}"
+  FAIL=$((FAIL + 1))
+fi
+sv_reply="$(sv_nudge $'⚠ SETUP NOT FINISHED: STEP 3 — index\n\n**TLDR:** the plan is ready.')"
+if [ -z "$sv_reply" ]; then
+  printf '  PASS  %-46s quiet\n' "the warning, then TLDR -> quiet"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the warning, then TLDR -> quiet" "$sv_reply"
+  FAIL=$((FAIL + 1))
+fi
+sv_reply="$(sv_nudge $'⚠ SETUP NOT FINISHED: STEP 3 — index\n\nThe plan is ready.')"
+if grep -q 'it does not start with TLDR after the setup warning' <<< "$sv_reply" && ! grep -q 'open with the setup' <<< "$sv_reply"; then
+  printf '  PASS  %-46s nudged\n' "the warning with no TLDR after it is nudged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the warning with no TLDR after it is nudged" "${sv_reply:-quiet}"
+  FAIL=$((FAIL + 1))
+fi
+printf '# a\n\n## Contents\n\n- Data — the rows\n\n## Data\n\nrows\n' > "$SV/.cursor/docs/ARCHITECTURE.md"
+sv_check="$("$KIT/install.sh" --check "$SV" 2>&1)"
+if ! grep -q 'STEP 3' <<< "$sv_check"; then
+  printf '  PASS  %-46s quiet\n' "an indexed drawing is no install error"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "an indexed drawing is no install error" "$(grep -m1 'STEP 3' <<< "$sv_check")"
+  FAIL=$((FAIL + 1))
+fi
+# **Every copy of the index instructions names it.** Measured: `2026-11-25.74` changed the template and the gate,
+# and the two prompts in `install-mustdo.txt` and the study task in `first-run.py` still said nothing of it.
+mustdo_sheet="$HERE/../docs/install-mustdo.txt"
+if python3 - "$mustdo_sheet" "$KIT/first-run.py" <<'PY'
+import re, sys
+sheet = open(sys.argv[1], encoding="utf-8").read()
+prompts = re.split(r"^PROMPT ([ABC])\b", sheet, flags=re.M)
+found = {prompts[i]: prompts[i + 1] for i in range(1, len(prompts) - 1, 2)}
+study = open(sys.argv[2], encoding="utf-8").read().split("STUDY_TASK = ", 1)[1].split('"""', 2)[1]
+ok = set(found) == {"A", "B", "C"} and all("## Contents" in body for body in found.values()) \
+     and "## Contents" in study and "Searched:" in found["A"] \
+     and "Generate Architecture" in sheet.split("PROMPTS", 1)[0]
+sys.exit(0 if ok else 1)
+PY
+then
+  printf '  PASS  %-46s A, B, C, study task\n' "every prompt names the Contents index"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s a copy is missing it\n' "every prompt names the Contents index"
+  FAIL=$((FAIL + 1))
+fi
+printf '# ARCHITECTURE\n\nfilled from the code\n' > "$SV/.cursor/docs/ARCHITECTURE.md"
 
 if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
   mkdir -p "$PROBE/repos" && svnadmin create "$PROBE/repos/svnproj"
@@ -3041,6 +3213,15 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
   else
     printf '  FAIL  %-46s exit %s: %s\n' "a project that did every step installs clean" "$sv_rc" \
       "$(grep -m1 'ERROR' <<< "$sv_out")"
+    FAIL=$((FAIL + 1))
+  fi
+  sv_reply="$(sv_nudge 'TLDR: the plan is ready.')"
+  sv_first="$(printf '{"workspace_roots":["%s"]}' "$SV" | python3 "$SV/.cursor/hooks/first-run.py" 2>&1)"
+  if [ -z "$sv_reply" ] && ! grep -q 'SETUP NOT FINISHED' <<< "$sv_first"; then
+    printf '  PASS  %-46s quiet\n' "every step done: plain TLDR, no warning"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "every step done: plain TLDR, no warning" "${sv_reply:-$sv_first}"
     FAIL=$((FAIL + 1))
   fi
 

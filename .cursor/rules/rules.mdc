@@ -63,7 +63,7 @@ part. A project that has no document for a job is not asked for one.
    cancels it.
    **Write the plan first, then set the line.** The approval covers the restatement as it reads when
    `Approved: yes` is written; **a changed plan needs a new `approve`** — code edits are refused until then.
-   `Read:`, `Docs:`, `Tested:` and `Log:` are evidence and may be filled in afterwards.
+   `Read:`, `Searched:`, `Docs:`, `Tested:` and `Log:` are evidence and may be filled in afterwards.
 5. **Human-maintainable code.** Clear over clever. Explicit over magic. Never use `any`. Types
    before implementation.
 6. **Document in the same change.** A change is not finished until it is written down — in the
@@ -73,7 +73,10 @@ part. A project that has no document for a job is not asked for one.
    until a log line shows it.
 8. **Search before you write.** A helper that exists must be found, not re-invented. Duplicates
    drift: five of eight `showError` copies were missed when three were fixed. Use it, extend it, or
-   say why a second is needed — and change every copy together.
+   say why a second is needed — and change every copy together. **Checked:** a code edit is refused until
+   `WORKFLOW.md` has `Searched:` `<term>` → <every file holding it> (or → nothing else) and a `Grep` or
+   `rg`/`grep` this turn looked for that term — measured: a release changed one copy of its own instructions
+   and missed two that one search for its words would have found.
 9. **Follow the existing design, or change it openly.** Put code where the design puts it. Reuse the
    pattern. If the design is wrong, say so first — never add a second pattern beside the first.
 10. **A settled question stays settled.** Ask only what you cannot measure yourself; once the reader has
@@ -86,7 +89,11 @@ part. A project that has no document for a job is not asked for one.
 
 ## Replying
 
-- **Start every reply with TLDR.** No exceptions.
+- **Start every reply with TLDR.** One exception: while a setup step is undone, the reply opens with the
+  `⚠ SETUP NOT FINISHED:` lines the session was given, then the TLDR. `nudge-reply.py` asks for both. While a
+  document step (STEP 2 or 3) is undone, do not start the task: ask the reader to type `Generate Architecture`,
+  then follow PROMPT A, B or C in `install-mustdo.txt` yourself. For SVN, ask for the url, username and password
+  or pem path, and write `.cursor/svn.conf` yourself.
 - **Keep it under 70 lines.** `nudge-reply.py` asks for a shorter reply after a longer one is sent — a whole
   turn spent on length. Answer in the short form first; detail only when asked for it.
 - **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command

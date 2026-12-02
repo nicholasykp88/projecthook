@@ -58,14 +58,6 @@ NAMED_FUNCTION = re.compile(
     r"`(?P<name>[A-Za-z_][A-Za-z0-9_]*)\(\)`[^`\n]{0,80}?`(?P<file>[\w./-]+\.(?:py|js|ts))`"
 )
 
-# **The drawing opens with an index of its own headings.** Measured: no design file had one — `organization`'s is
-# 3,669 lines with 116 headings — and the firewall chat opened 15 of its drawing's 177 lines, never reaching the
-# section that held the secrets rule it then broke. An entry is `- <heading>` or `- <heading> — <what it covers>`;
-# the heading's own words come first because a heading may itself contain ` — `.
-CONTENTS = "## Contents"
-HEADING = re.compile(r"^#{2,3} (?P<title>.+?)\s*$")
-ENTRY = re.compile(r"^\s*[-*] (?P<text>.+?)\s*$")
-
 # A citation whose file is not beside the project may be describing another folder, so it is skipped
 # rather than reported. These are the folders worth looking in before deciding that.
 SKIP_PARTS = {"__pycache__", "node_modules", ".git", ".venv", "venv"}
@@ -153,42 +145,6 @@ def invented_functions(project: Path, doc: Path, text: str, sources: dict[str, P
     return problems
 
 
-def contents_problems(doc: Path, text: str) -> list[str]:
-    """One sentence per way the drawing's `## Contents` disagrees with its headings.
-
-    Only the drawing is judged: `FLOW.md` already opens with its file map. A drawing still holding the
-    starter marker is skipped — it is filled in first, and the gate already refuses code until it is.
-    """
-    if doc.name not in hookkit.DRAWINGS or hookkit.is_template(text):
-        return []
-    headings: list[str] = []
-    in_fence = False
-    for line in text.splitlines():
-        if line.startswith("```"):
-            in_fence = not in_fence
-            continue
-        found = HEADING.match(line)
-        if found and not in_fence and line.strip() != CONTENTS:
-            headings.append(found.group("title"))
-    if not headings:
-        return []
-    index = hookkit.section(text, CONTENTS)
-    entries = [found.group("text") for found in map(ENTRY.match, index.splitlines()) if found]
-    problems: list[str] = []
-    if not index:
-        problems.append(f"{doc.name}: has no `{CONTENTS}` — add it under the title, one line per heading below: "
-                        "`- <heading> — <what it covers>`")
-
-    def lists(entry: str, heading: str) -> bool:
-        return entry == heading or entry.startswith(heading + " — ")
-
-    problems += [f"{doc.name}: `## Contents` does not list the heading `{heading}`"
-                 for heading in headings if not any(lists(entry, heading) for entry in entries)]
-    problems += [f"{doc.name}: `## Contents` lists `{entry}`, which is no heading in the file"
-                 for entry in entries if not any(lists(entry, heading) for heading in headings)]
-    return problems
-
-
 def stale_claims(project: Path) -> list[str]:
     """One sentence per claim the code contradicts."""
     sources, ambiguous = source_files(project)
@@ -237,7 +193,7 @@ def stale_claims(project: Path) -> list[str]:
                         f"the file has {actual} {noun}"
                     )
         problems.extend(invented_functions(project, doc, text, sources))
-        problems.extend(contents_problems(doc, text))
+        problems.extend(hookkit.contents_problems(doc, text))
     return problems
 
 

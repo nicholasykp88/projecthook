@@ -282,6 +282,124 @@ def section(text: str, heading: str) -> str:
     return body.strip()
 
 
+# **The drawing opens with an index of its own headings.** Measured: no design file had one — `organization`'s is
+# 3,669 lines with 116 headings — and the firewall chat opened 15 of its drawing's 177 lines, never reaching the
+# section that held the secrets rule it then broke. An entry is `- <heading>` or `- <heading> — <what it covers>`;
+# the heading's own words come first because a heading may itself contain ` — `. Here, not in `check-drift.py`,
+# because the setup warning asks the same question and two copies of one rule drift.
+CONTENTS = "## Contents"
+HEADING = re.compile(r"^#{2,3} (?P<title>.+?)\s*$")
+CONTENTS_ENTRY = re.compile(r"^\s*[-*] (?P<text>.+?)\s*$")
+
+
+def contents_problems(document: Path, text: str) -> list[str]:
+    """One sentence per way the drawing's `## Contents` disagrees with its headings.
+
+    Only the drawing is judged: `FLOW.md` already opens with its file map. A drawing still holding the
+    starter marker, or with no headings, is skipped — there is nothing yet to index.
+    """
+    if document.name not in DRAWINGS or is_template(text):
+        return []
+    headings: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        found = HEADING.match(line)
+        if found and not in_fence and line.strip() != CONTENTS:
+            headings.append(found.group("title"))
+    if not headings:
+        return []
+    index = section(text, CONTENTS)
+    entries = [found.group("text") for found in map(CONTENTS_ENTRY.match, index.splitlines()) if found]
+    problems: list[str] = []
+    if not index:
+        problems.append(f"{document.name}: has no `{CONTENTS}` — add it under the title, one line per heading "
+                        "below: `- <heading> — <what it covers>`")
+
+    def lists(entry: str, heading: str) -> bool:
+        return entry == heading or entry.startswith(heading + " — ")
+
+    problems += [f"{document.name}: `{CONTENTS}` does not list the heading `{heading}`"
+                 for heading in headings if not any(lists(entry, heading) for entry in entries)]
+    problems += [f"{document.name}: `{CONTENTS}` lists `{entry}`, which is no heading in the file"
+                 for entry in entries if not any(lists(entry, heading) for heading in headings)]
+    return problems
+
+
+# **The reader types one phrase; the agent does the document step.** The reader: "you already have install-mustdo.txt
+# and you found out user not set up prompt. Warning and cannot proceed. ask user … type Generate Architecture". The
+# prompts stay in `install-mustdo.txt`; the agent reads the right one instead of the reader pasting it.
+GENERATE = "Generate Architecture"
+# SVN needs what only the reader knows, so the agent asks for it and writes the file. Said only in the hooks' lines:
+# `install.sh` prints `svn.py check` to a terminal, where nobody is listening.
+SVN_BY_CHAT = " Or give the AI the url, username and password or pem path in chat; it writes them."
+
+
+def mustdo_problems(project: Path, with_svn: bool) -> list[str]:
+    """One line per `install-mustdo.txt` step a file shows is not done, each naming the step and its fix.
+
+    **One list, read by the installer and by the hooks.** `install.sh` printed these from its own copy; the
+    setup warning in every reply asks the same question, and two copies of a list drift. `with_svn` adds STEP 4
+    from `svn.problems()` and the checkout — files only, never the server, because a hook runs on every reply.
+    `install.sh` passes False: its `svn.py check` also tries the server.
+    """
+    present = [name for name in DRAWINGS if doc(project, name).is_file()]
+    drawing = present[0] if present else DRAWINGS[0]
+    wanted = [STATE_FILE, drawing, "FLOW.md", FACTS_FILE]
+    missing = [name for name in wanted if not doc(project, name).is_file()]
+    problems: list[str] = []
+    if missing:
+        problems.append(f"STEP 2 — {', '.join(missing)} not in .cursor/docs/. Open the project itself in Cursor "
+                        f"(File > New Window) and type `{GENERATE}` in its chat; the AI writes them (PROMPT A or B).")
+    for name in wanted[1:]:
+        if name in missing:
+            continue
+        try:
+            text = doc(project, name).read_text(errors="replace")
+        except OSError:
+            continue
+        if is_template(text):
+            problems.append(f"STEP 3 — .cursor/docs/{name} is still a template (it holds TODO markers). Type "
+                            f"`{GENERATE}` in the project's chat; the AI fills it from the code (PROMPT A or B).")
+        elif contents_problems(doc(project, name), text):
+            problems.append(f"STEP 3 — .cursor/docs/{name} has no complete `{CONTENTS}` index. Type `{GENERATE}` "
+                            "in the project's chat; the AI writes it (PROMPT C).")
+    try:
+        state = state_path(project).read_text(errors="replace")
+    except OSError:
+        state = ""
+    if state and not re.search(r"^Docs:.*check-drift\.py --check", state, re.M):
+        problems.append("STEP 1 — WORKFLOW.md has no `Docs: python3 .cursor/hooks/check-drift.py --check .` line. "
+                        "Run install.sh again; it writes the line.")
+    if with_svn:
+        try:
+            import svn
+        except ImportError:
+            problems.append("STEP 1 — .cursor/hooks/svn.py is missing. Run install.sh again.")
+        else:
+            found = svn.problems(project)
+            problems += [f"STEP 4 (SVN) — {line}{SVN_BY_CHAT}" for line in found]
+            if not found and not svn.is_working_copy(project):
+                problems.append("STEP 4 (SVN) — the project is not checked out yet — run: "
+                                "python3 .cursor/hooks/svn.py checkout")
+    return problems
+
+
+# **The warning opens every reply while setup is unfinished.** The reader: "user might not setup SVN or PROMPT …
+# we need to INFORM user like the TLDR, a warning style every time". Measured on 2026-12-02: bot, diagram and newbot
+# each had STEP 2 and STEP 4 undone, visible only to whoever ran `install.sh --check`.
+SETUP_WARNING = "⚠ SETUP NOT FINISHED:"
+
+
+def setup_warning(project: Path) -> list[str]:
+    """The lines a reply in `project` must open with, or [] when every step a file can prove is done."""
+    if not governed(project):
+        return []
+    return [f"{SETUP_WARNING} {line}" for line in mustdo_problems(project, with_svn=True)]
+
+
 PLACEHOLDER = "- (not written yet)"
 
 

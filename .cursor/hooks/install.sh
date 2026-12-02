@@ -335,27 +335,14 @@ mustdo_report() {
   local line found served_by="" root
   echo
   if is_project "$TARGET"; then
-    # STEP 1, 2 and 3 read the documents through `hookkit`, so the names and the template test are the gates' own.
+    # STEP 1, 2 and 3 are `hookkit.mustdo_problems` — the same list the setup warning in every reply reads.
     found="$( python3 - "$HERE" "$TARGET" <<'PY'
-import re, sys
+import sys
 sys.path.insert(0, sys.argv[1])
 from pathlib import Path
 import hookkit
-project = Path(sys.argv[2])
-present = [name for name in hookkit.DRAWINGS if hookkit.doc(project, name).is_file()]
-wanted = [hookkit.STATE_FILE, present[0] if present else hookkit.DRAWINGS[0], "FLOW.md", hookkit.FACTS_FILE]
-missing = [name for name in wanted if not hookkit.doc(project, name).is_file()]
-if missing:
-    print(f"STEP 2 — {', '.join(missing)} not in .cursor/docs/. Open the project itself in Cursor "
-          "(File > New Window); the first session writes them.")
-for name in wanted[1:]:
-    if name not in missing and hookkit.is_template(hookkit.doc(project, name).read_text(errors="replace")):
-        print(f"STEP 3 — .cursor/docs/{name} is still a template (it holds TODO markers). Ask the AI to fill "
-              "it from the code; the session that opens the project asks it to.")
-state = hookkit.state_path(project).read_text(errors="replace") if hookkit.state_path(project).is_file() else ""
-if state and not re.search(r"^Docs:.*check-drift\.py --check", state, re.M):
-    print("STEP 1 — WORKFLOW.md has no `Docs: python3 .cursor/hooks/check-drift.py --check .` line. "
-          "Run install.sh again; it writes the line.")
+for line in hookkit.mustdo_problems(Path(sys.argv[2]), with_svn=False):
+    print(line)
 PY
 )" || true
     while IFS= read -r line; do

@@ -20,14 +20,14 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 
 | hook | event | what it does |
 |---|---|---|
-| `gate-understanding.py` | before a write, and before a shell command | refuses a code edit until the plan in `## What I understood` is complete (table below), approved for the plan as it now reads and in this chat, and the design documents are no longer templates; refuses a code edit in another project's folder (open that project's own window); refuses the agent setting `Approved: yes` before the reader typed `approve` |
+| `gate-understanding.py` | before a write, and before a shell command | refuses a code edit until the plan in `## What I understood` is complete (table below), approved for the plan as it now reads and in this chat, and the design documents are no longer templates and the drawing has a complete `## Contents` (until then it names `Generate Architecture`, and the documents and `.cursor/svn.conf` may be written with no plan); refuses a code edit in another project's folder (open that project's own window); refuses the agent setting `Approved: yes` before the reader typed `approve` |
 | `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules and `hooks.json`; **asks the reader** before a shell command that writes into `.cursor/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a shell write to `.approval.json`, `reads.log` or `decisions.log`; a refused hook edit points to the bug-report page, because a local fix is overwritten by the next install |
 | `gate-release.py` | before a service restart | refuses unless the release is documented — phase, approval, plan, `Tested:` and `Log:` at `VERIFY`/`RELEASE`, the project's `Docs:` checks, the stamp files it keeps, and nothing uncommitted in SVN — then **asks the reader** |
 | `gate-release.py` | after a service restart ran | records the release (and the SVN revision) and resets the task to PLAN |
 | `remember-prompt.py` | when a prompt is sent | `approve` / `approved` / `I approve` sets the approval for this chat only; a short `stop`, `cancel` or `not approved` clears it |
-| `read-journal.py` | after any tool call | records this turn's `Read`/`Grep`/`Glob`/`Shell` calls, so a claim can be checked against what happened |
-| `nudge-reply.py` | when a reply ends | asks for a corrected reply when it is over 70 lines, has no TLDR, is mostly Chinese (20% of the letters outside code), or claims a check with no command run this turn |
-| `first-run.py` | when a new chat starts | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code; names any kit file in `.kit-manifest` that is gone (a `git checkout` can delete one) with the command that restores it |
+| `read-journal.py` | after any tool call | records this turn's `Read`/`Grep`/`Glob`/`Shell` calls, and each `Grep` pattern as a `Search` line, so a claim (`Read:`, `Searched:`, a check) can be checked against what happened |
+| `nudge-reply.py` | when a reply ends | asks for a corrected reply when it is over 70 lines, has no TLDR, does not open with the `⚠ SETUP NOT FINISHED:` lines while an install-mustdo step is undone, is mostly Chinese (20% of the letters outside code), or claims a check with no command run this turn |
+| `first-run.py` | when a new chat starts | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code; names any kit file in `.kit-manifest` that is gone (a `git checkout` can delete one) with the command that restores it; every session, gives the setup-warning lines while an install-mustdo step is undone |
 
 | tool | what it does |
 |---|---|
@@ -55,6 +55,7 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | `Reused: <file> <function>` or `New because: <why>` | the agent looked for what already does the job | neither is present |
 | `Security: <risk and handling>` or `Security: none because <why>` | the reader sees what the change exposes before approving | absent |
 | `Read: ARCHITECTURE.md — <section>; FLOW.md — <trace>` | which sections were used — and `CHANGELOG.md` once it is filled | a kept document is not named, or named with no section, or not opened this turn |
+| `Searched:` `<term>` → `<where found>`, or → `nothing else` | the agent searched for the words it changes, so every copy is found (rule 8) | absent, no backticked term, or no `Grep`/`rg`/`grep` this turn looked for the term |
 | `Docs: <file> — <what changed>` or `Docs unchanged because: <why>` | the change was written into the documents | neither is present |
 
 At `VERIFY` and `RELEASE`, before a restart:

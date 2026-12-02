@@ -39,7 +39,8 @@ import hookkit
 # records only its own work. The path itself lives in `hookkit`, which is what reads it back.
 # **The three tools whose evidence the gates ask for.** `Read`, `Grep` and `Glob` all prove a document was
 # looked at, which is what `opened_this_turn` accepts; `Shell` proves a command ran, which is what the
-# reply checker asks. Any other tool is not recorded: a journal of everything is a journal nobody reads.
+# reply checker asks. A `Grep` also writes a `Search` line, for the `Searched:` claim. Any other tool is not
+# recorded: a journal of everything is a journal nobody reads.
 RECORDED = {"Read", "Grep", "Glob", "Shell"}
 
 
@@ -72,6 +73,13 @@ def main() -> int:
     # and `remember-prompt.py` empties it when the reader prompts — a clock comparison would be a second,
     # drifting notion of when a turn began.
     hookkit.log_line(hookkit.JOURNAL, f"{tool}\t{detail(payload)}")
+    # **What a `Grep` looked for gets its own line, named `Search`.** The `Searched:` claim needs the pattern,
+    # and recording it as the `Grep` detail is the bypass `detail()` closed. No gate counts a `Search` line as
+    # a file opened or a command run, so the pattern proves a search and nothing else.
+    tool_input = payload.get("tool_input")
+    pattern = tool_input.get("pattern") if isinstance(tool_input, dict) else None
+    if tool == "Grep" and isinstance(pattern, str) and pattern:
+        hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " ")[:400])
     return hookkit.allow()
 
 

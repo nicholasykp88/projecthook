@@ -7,7 +7,8 @@ breath, which is better than the reader having to point it out.
 
 The rules it enforces, all from `.cursor/rules/rules.mdc`:
 
-1. **TLDR first** — the reply must start with TLDR.
+1. **TLDR first** — the reply must start with TLDR. While setup is unfinished (`hookkit.setup_warning`), the
+   reply opens with the `⚠ SETUP NOT FINISHED:` lines instead, and the TLDR follows them.
 2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint.
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
 4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
@@ -283,9 +284,19 @@ def main() -> int:
     # an asterisk, not a letter — so the plain test failed every correctly-formatted reply and
     # would have nudged on all of them. The leading emphasis and any heading marks are stripped
     # before the check, never the words.
-    opening = text.lstrip().lstrip("*_# \t")
+    #
+    # **The setup warning comes before the TLDR.** While `install-mustdo.txt` has a step a file shows is undone,
+    # the reply opens with those lines; the TLDR is judged on the first line after them.
+    warning = hookkit.setup_warning(hookkit.ROOT)
+    lines = [line.lstrip("*_# \t") for line in text.strip().splitlines()]
+    warned = 0
+    while warned < len(lines) and (lines[warned].startswith("⚠") or (warned and not lines[warned].strip())):
+        warned += 1
+    opening = next((line for line in lines[warned:] if line.strip()), "")
+    if warning and not warned:
+        problems.append("it does not open with the setup warning")
     if not opening.lower().startswith("tldr"):
-        problems.append("it does not start with TLDR")
+        problems.append("it does not start with TLDR" + (" after the setup warning" if warning else ""))
     if text.count("\n") + 1 > MAX_LINES:
         problems.append(f"it is longer than {MAX_LINES} lines")
     if mostly_chinese(text):
@@ -304,13 +315,14 @@ def main() -> int:
         return 0
 
     hookkit.record("nudge", "; ".join(problems))
-    print(json.dumps({
-        "followup_message": (
-            "Your last reply broke the replying rules: " + "; ".join(problems) + ". "
-            "Correct it now in a short reply, in English, starting with TLDR — the reader found "
-            "that one hard to read."
-        )
-    }))
+    message = (
+        "Your last reply broke the replying rules: " + "; ".join(problems) + ". "
+        "Correct it now in a short reply, in English, starting with TLDR — the reader found "
+        "that one hard to read."
+    )
+    if warning:
+        message += "\nOpen it with these lines, then the TLDR:\n" + "\n".join(warning)
+    print(json.dumps({"followup_message": message}))
     return 0
 
 

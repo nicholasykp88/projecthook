@@ -191,7 +191,7 @@ def approved_chat(project: Path) -> str | None:
 # approved a plan, picked an option in a form, and the work grew to include moving boxes in a diagram — with no
 # new `approve`, because the gate only asked whether the line said `yes`. These fields are evidence written
 # while the work runs, not the plan, so filling them in does not need a second word.
-EVIDENCE_FIELDS = ("read", "docs", "docs unchanged because", "tested", "log")
+EVIDENCE_FIELDS = ("read", "searched", "docs", "docs unchanged because", "tested", "log")
 EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")\s*:", re.I)
 
 
@@ -546,6 +546,44 @@ def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     return False
 
 
+# **"Search before you write" was prose, and the kit's own author broke it.** Measured in `2026-11-25.74`: the
+# index rule was added to the drawing template and the gate, and two other copies of the same instructions —
+# `install-mustdo.txt`'s prompts and `first-run.py`'s study task — were missed until the reader asked. A search
+# for the words being changed would have found both. `Searched:` names those words in backticks; the journal
+# must show a `Grep` pattern, or an `rg`/`grep` command, holding each one this turn.
+SEARCH_TERM = re.compile(r"`([^`]+)`")
+SEARCH_COMMAND = re.compile(r"(?:^|[\s|;&(])(?:rg|grep|egrep|fgrep|git\s+grep)\s")
+
+
+def search_claim_problem(project: Path) -> str | None:
+    """What is wrong with the `Searched:` claim, for the agent to fix, or None when it holds."""
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return None
+    claims = hookkit.field_lines(hookkit.section(text, "## What I understood"), "searched")
+    if not claims:
+        return ("has no `Searched:` line. Search the project for the words this change touches, then write "
+                "e.g. Searched: `showError` → app.js, admin.js — or Searched: `showError` → nothing else.")
+    # Only the part before the arrow names terms: the places found may be backticked too.
+    terms = [term for claim in claims for term in SEARCH_TERM.findall(re.split(r"→|->", claim)[0])
+             if "<" not in term]
+    if not terms:
+        return ("has a `Searched:` line with no term in backticks. Write the words you searched for, e.g. "
+                "Searched: `showError` → app.js, admin.js.")
+    journaled = hookkit.journal_entries()
+    if journaled is None:
+        return None
+    searches = [detail.lower() for tool, detail in journaled
+                if tool == "Search" or (tool == "Shell" and SEARCH_COMMAND.search(detail))]
+    unsearched = [term for term in terms if not any(term.lower() in search for search in searches)]
+    if unsearched:
+        listed = ", ".join(f"`{term}`" for term in unsearched)
+        return (f"names {listed} under `Searched:`, and no search this turn looked for it. Run `Grep` (or "
+                "`rg`) for it, write what it found after the arrow, then retry.")
+    return None
+
+
 def drawing_is_template(project: Path) -> Path | None:
     """The project's facts, drawing or flow file when it still holds TODO markers, else None.
 
@@ -575,6 +613,19 @@ def drawing_is_template(project: Path) -> Path | None:
         # An empty document is a template that lost its markers — the same failure as an unreadable one.
         if not text.strip():
             return candidate
+    return None
+
+
+def unindexed_drawing(project: Path) -> Path | None:
+    """The project's drawing when its `## Contents` is missing or out of date, else None (also when it has none)."""
+    for name in hookkit.DRAWINGS:
+        drawing = hookkit.doc(project, name)
+        if drawing.is_file():
+            try:
+                text = drawing.read_text(errors="replace")
+            except OSError:
+                return None
+            return drawing if hookkit.contents_problems(drawing, text) else None
     return None
 
 
@@ -685,7 +736,13 @@ def main() -> int:
             filled = not hookkit.is_template(gated.read_text(errors="replace"))
         except OSError:
             filled = False
-        if filled:
+        # **`Generate Architecture` is a document step, not a plan.** While install-mustdo STEP 2 or 3 is undone,
+        # writing the design documents *is* the setup the reader asked for with that phrase, so it needs no
+        # restatement or `approve`. Code stays refused below until the step is done.
+        document_step = hookkit.governed(project_of_edit) and any(
+            line.startswith(("STEP 2", "STEP 3"))
+            for line in hookkit.mustdo_problems(project_of_edit, with_svn=False))
+        if filled and not document_step:
             # Fall through to the restatement checks below, exactly as a code file does.
             pass
         else:
@@ -698,25 +755,44 @@ def main() -> int:
         return hookkit.allow()
     if project_of_edit is not None and gated.name == hookkit.STATE_FILE:
         return hookkit.allow()
+    # **The SVN login is setup, not code.** The agent writes it from what the reader gives in chat (install-mustdo
+    # STEP 4); gating it behind a plan would stop the one step the reader cannot finish without the agent.
+    if project_of_edit is not None and gated == (project_of_edit / ".cursor" / "svn.conf").resolve():
+        return hookkit.allow()
 
     project = project_of_edit
     # Not governed — either no project owns the path, or the project did not enrol.
     if not hookkit.governed(project):
         return hookkit.allow()
 
+    # **No index, no code.** The reader: "Warning and cannot proceed". A drawing without a complete `## Contents`
+    # is read by searching words, and a rule under a heading nobody searched for is missed — measured in firewall.
+    unindexed = unindexed_drawing(project)
+    if unindexed is not None:
+        where = f"{project.name}/{hookkit.DOCS}/{unindexed.name}"
+        return hookkit.deny(
+            f"`{where}` has no complete `## Contents` index, so code waits. Type `{hookkit.GENERATE}` and the AI "
+            "writes it.",
+            f"Edit blocked: `{where}` has no complete `{hookkit.CONTENTS}` index (install-mustdo STEP 3). Do not "
+            f"start the task. Ask the reader to type `{hookkit.GENERATE}`; on that word follow PROMPT C in "
+            f"`{hookkit.DOCS}/install-mustdo.txt` — editing the drawing needs no `approve` while this is undone.",
+        )
+
     if not hookkit.understood(project):
         where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         return hookkit.deny(
-            f"Fill in `## What I understood` in `{where}` first. Paste these five lines and change the "
+            f"Fill in `## What I understood` in `{where}` first. Paste these six lines and change the "
             "words after each colon:\n"
             "    Asked: what the reader wants, in plain words\n"
             "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
             "    Security: <what the change exposes and how it is handled>, or Security: none because <reason>\n"
             "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
+            "    Searched: `<the words this change touches>` → <every file holding them>, or → nothing else\n"
             "    Docs: <the document this change writes>, or Docs unchanged because: <reason>",
             f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
-            "placeholder. It needs five lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Read:` "
-            "naming a section of each design document, and `Docs:` saying what you wrote there (or "
+            "placeholder. It needs six lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Read:` "
+            "naming a section of each design document, `Searched:` naming the words you searched for, and "
+            "`Docs:` saying what you wrote there (or "
             "`Docs unchanged because: <reason>`). Write them, then retry. Their English may be uncertain "
             "and a wrong guess costs a whole turn. **Before writing anything new, read the file map** — "
             "`AGENTS.md` names what owns what, and `ARCHITECTURE.md` holds the rules; a helper that "
@@ -814,6 +890,17 @@ def main() -> int:
             "this is the check that makes the claim mean something.",
         )
 
+    # **Rule 8, checked.** After the documents, because a search is aimed by what the design says owns the thing.
+    searched = search_claim_problem(project)
+    if searched:
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"`{where}` {searched}",
+            f"Edit blocked: the restatement in {where} {searched} A helper that exists must be found, not "
+            "re-invented, and every copy of a rule changes together — measured: a change shipped with two "
+            "copies of its instructions unedited, and a search for its own words would have found both.",
+        )
+
     # **The document must be updated, not only read.** Measured: with the restatement filled and the work
     # approved, a code edit was allowed and `ARCHITECTURE.md` was never touched — so the drawing kept
     # describing the behaviour that had just changed. A document written to be understood before a change
@@ -894,8 +981,8 @@ def main() -> int:
                     "and wait for `approve` again.",
                     f"Edit blocked: the restatement in {where} is not the one the reader approved (plan "
                     f"{kept}, now {current}). Show the reader what changed in the plan, in plain words, and "
-                    "ask them to type `approve`; then retry. Filling in `Read:`, `Docs:`, `Tested:` or `Log:` "
-                    "does not count as a change.",
+                    "ask them to type `approve`; then retry. Filling in `Read:`, `Searched:`, `Docs:`, "
+                    "`Tested:` or `Log:` does not count as a change.",
                 )
 
         # **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a

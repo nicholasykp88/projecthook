@@ -52,6 +52,7 @@ Next: (nothing planned)
 - Reused: <file> `<function>`, or New because: <why nothing fits>
 - Security: <what the change exposes and how it is handled>, or Security: none because <reason>
 - Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>
+- Searched: `<the words this change touches>` → <every file holding them>, or → nothing else
 - Docs: <file> — <what this change writes there>, or Docs unchanged because: <reason>
 
 ## What the programmer wants
@@ -189,7 +190,8 @@ ARCHITECTURE.md and before any feature work.
 # codebase. Measured: installed onto 37,173 lines, an unbounded "read the code and fill every heading" left a
 # person with 19 `TODO`s and nothing to write.
 STUDY_TASK = """The guardrail kit has just created {missing} in this project's `.cursor/docs/`. **Fill them in from the code, before
-any feature work** — a code edit is refused while a template marker remains, so this is the first job.
+any feature work** — a code edit is refused while a template marker remains, so this is the first job. Ask the
+reader to type `{generate}` first; this is how to do it when they do.
 
 **Survey boundedly. Do not read the whole codebase.** In this order, and stop when the headings can be answered:
 
@@ -201,17 +203,20 @@ any feature work** — a code edit is refused while a template marker remains, s
 Then:
 - **ARCHITECTURE.md** — what the program is, its stack and entry point, the data, the invariants (quote
   `file:line` for each), one section per module that has rules of its own, the logging, and the traps the
-  code proves. It does **not** hold the file map.
+  code proves. It does **not** hold the file map. It opens with `## Contents`: write it last, one line per `##`
+  and `###` heading you kept — `- <heading> — <what it covers>` — and never delete it.
 - **FLOW.md** — the file map (one line per file and what calls it), the events and background processes, and
   one numbered trace per action that matters: button or request → every function → the row it writes.
 - **AGENTS.md** — where the truth lives, how a release ships, how to test without real data, and the rules
   that keep repeating.
 
 **Where the survey did not reach, write `unknown — <what you would need to check>`.** That is a correct
-entry, not a failure: a guessed rule is loaded as fact on every turn. Delete a heading you cannot answer.
+entry, not a failure: a guessed rule is loaded as fact on every turn. Delete a heading you cannot answer — never
+`## Contents`.
 
-Then fill `## What I understood` in WORKFLOW.md with `Asked:`, `Reused:` or `New because:`, `Read:` naming a
-section of each document, and `Docs:` saying what you wrote. Show the reader what you wrote, in plain words,
+Then fill `## What I understood` in WORKFLOW.md with `Asked:`, `Reused:` or `New because:`, `Security:`, `Read:`
+naming a section of each document, `Searched:` naming the words you searched for, and `Docs:` saying what you
+wrote. Show the reader what you wrote, in plain words,
 and do not write code until then. The full walkthrough is in {kit}."""
 
 
@@ -224,6 +229,23 @@ Until they are back, the gates that need them refuse. Give the reader this comma
 recreate the files by hand:
 
     {command}"""
+
+
+SETUP_UNFINISHED = """**Setup is not finished in this project.** Open every reply with these lines, before the TLDR, until
+they are fixed — `nudge-reply.py` asks for them when they are missing:
+
+{lines}
+
+**A document step (STEP 2 or 3) comes before any other work.** Do not start the reader's task. Ask one question —
+with the question form if you have it: type `{generate}` to have the documents written now. On that phrase, follow
+`.cursor/docs/install-mustdo.txt` yourself: PROMPT A if the project has code, PROMPT B if it is empty, PROMPT C if
+the drawing is written but its `## Contents` is incomplete. Writing the design documents needs no `approve` while
+the step is undone; code is refused until it is done.
+
+**SVN (STEP 4) does not block.** Ask the reader for the url, the username, and the password or the path of a pem
+key. Write them into `.cursor/svn.conf` as `url:`, `username:`, `password:` or `pem:` lines; never print the file
+or the password. Then run `python3 .cursor/hooks/svn.py check`, do what it names (a `chmod`, a wrong url), and run
+`python3 .cursor/hooks/svn.py checkout`. Say once that a pem path keeps the password out of the chat history."""
 
 
 def project_for(payload: dict) -> Path:
@@ -340,8 +362,14 @@ def main() -> int:
             files="\n".join(f"- `{path}`" for path in missing),
             command=hookkit.REINSTALL.format(project=kit_root),
         ))
+    # **Every session, not only the first.** An unfinished step is the reader's to do, and a warning said once is
+    # forgotten — measured on 2026-12-02: bot, diagram and newbot each had STEP 2 and STEP 4 undone.
+    warning = hookkit.setup_warning(project)
+    if warning:
+        context.append(SETUP_UNFINISHED.format(lines="\n".join(warning), generate=hookkit.GENERATE))
     if created:
         context.append(STUDY_TASK.format(
+            generate=hookkit.GENERATE,
             name=project.name,
             missing=", ".join(created),
             kit=f"{hookkit.DOCS}/install-mustdo.txt",
