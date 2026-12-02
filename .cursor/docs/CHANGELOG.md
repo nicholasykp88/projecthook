@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.77
+
+**Every option and every explanation comes with a scenario.** When the AI asks you to choose, each option says
+when to pick it and what happens next — e.g. "B. Only warn: you forget `svn.conf`, the restart still runs, every
+reply warns until it is set". When it explains, it gives one real example. Rule 4's "numbered choices" says the
+same. It is a rule in `rules.mdc`, not a hook: a hook cannot see a question form's options, and no pattern can
+tell whether a sentence is a scenario.
+
+**Why.** The reader: "when asking question and ask to choose option, need to give scenario. explaination also need
+scenarios. set to rules".
+
 ## 2026-11-25.76
 
 **A missing design document now stops code.** While the drawing (`ARCHITECTURE.md` or `AGENT_MEMORY.md`),
