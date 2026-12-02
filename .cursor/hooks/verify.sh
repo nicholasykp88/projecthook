@@ -1320,6 +1320,32 @@ else
 fi
 rm -rf "$PROBE/gov2" "$PROBE/gov3"
 
+# **The journal keeps the whole command.** Measured in organization: `install.sh --force` sat past character
+# 400 of a version-checking command, the journal kept the cut line, and the reply checker said it never ran.
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util, json, subprocess, sys
+from pathlib import Path
+journal = Path("reads.log")
+journal.write_text("")
+command = "cat VERSION && curl -sL https://example.invalid/" + "x" * 450 + " && bash install.sh --force /p"
+payload = {"tool_name": "Shell", "tool_input": {"command": command}}
+subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
+assert "install.sh --force" in journal.read_text(), journal.read_text()[-120:]
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.ran_kit_install() is True
+journal.write_text("")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s seen\n' "install past character 400 is journaled"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s cut\n' "install past character 400 is journaled"
+  FAIL=$((FAIL + 1))
+fi
+
 # **Example right under TLDR (same fixed place as TLDR).** `.80` let Example labels hide mid-quiz.
 echo
 echo "8d. Example: on the line after TLDR; A/B still need when→what"

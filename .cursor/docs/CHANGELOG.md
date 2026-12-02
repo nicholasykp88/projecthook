@@ -3,6 +3,14 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.88
+
+**A long command is no longer cut short in the turn journal.** The journal kept only the first 400 characters
+of each command. In organization, `update projecthook` ran inside a longer version-checking command, so
+`install.sh --force` was cut off, the reply checker said the update never ran, and the agent ran it twice. Long
+search commands had the same blind spot for the `Searched:` check. The journal stays local and is emptied at
+every reader message.
+
 ## 2026-11-25.87
 
 **The Example line is checked for its place, not its words.** The reply checker still asks for `Example:` on the

@@ -51,6 +51,11 @@ def detail(payload: dict) -> str:
     *pattern* was `ARCHITECTURE.md` — no path at all — was recorded as `Grep\tARCHITECTURE.md`, and the gate
     read that as "the drawing was opened". A `Glob` pattern was the same. Only the fields that name a file
     are recorded now: `path`/`file_path` for the file tools, `command` for `Shell`.
+
+    **The whole command, never its first 400 characters.** Measured in organization: a command that checked
+    versions first put `install.sh --force` past character 400, the journal kept the cut line, and the reply
+    checker said the update had not run, so the agent ran it twice. The journal is emptied at every reader
+    message, so a long line lives one turn.
     """
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
@@ -58,7 +63,7 @@ def detail(payload: dict) -> str:
     for key in ("path", "file_path", "command"):
         value = tool_input.get(key)
         if isinstance(value, str) and value:
-            return value.replace("\t", " ").replace("\n", " ")[:400]
+            return value.replace("\t", " ").replace("\n", " ")
     return ""
 
 
@@ -79,7 +84,7 @@ def main() -> int:
     tool_input = payload.get("tool_input")
     pattern = tool_input.get("pattern") if isinstance(tool_input, dict) else None
     if tool == "Grep" and isinstance(pattern, str) and pattern:
-        hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " ")[:400])
+        hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
         record_code_written_by_shell()
     return hookkit.allow()
