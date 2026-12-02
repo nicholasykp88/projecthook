@@ -51,9 +51,13 @@ DESIGN_DOCS = (*DRAWINGS, "FLOW.md")
 
 # The one command that puts a missing kit file back, for `{project}`. Measured: `git checkout` of a branch that
 # did not track `.cursor/hooks/svn.py` deleted it, and the release gate died on `import svn` with a traceback.
+# **The check is part of the line.** Measured in organization: run as a second, parallel call it read the folder
+# while the install was still replacing it. `;`, not `&&`: install exits 1 for an undone setup step, and the check
+# should still print.
 REINSTALL = ("rm -rf /tmp/projecthook-main && curl -sL "
              "https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && "
-             "bash /tmp/projecthook-main/.cursor/hooks/install.sh --force {project}")
+             "bash /tmp/projecthook-main/.cursor/hooks/install.sh --force {project}; "
+             "bash /tmp/projecthook-main/.cursor/hooks/install.sh --check {project}")
 
 # Where a kit bug is reported. An installed copy is overwritten by the next `install.sh --force`, so a local fix
 # is lost; the bug has to reach the source.

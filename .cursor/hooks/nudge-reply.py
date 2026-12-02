@@ -267,7 +267,7 @@ def ledger_gaps(payload: dict) -> list[str]:
     if UPDATE_ASK.search(ask) and ran_kit_install() is False:
         gaps.append(
             "the reader typed `update projecthook` and the update did not run — run "
-            f"`{hookkit.REINSTALL.format(project=project)}`, then `install.sh --check`, and report old → new VERSION"
+            f"`{hookkit.REINSTALL.format(project=project)}` as one command, and report old → new VERSION"
         )
     return gaps
 

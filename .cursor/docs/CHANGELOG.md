@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.89
+
+**`update projecthook` is one command, check included.** The update line now ends with
+`; install.sh --check <root>`, and the rule says to run it as one command. Measured: organization sent the
+update and the check as two parallel calls; the check read the folder while the install was still replacing it
+and had to be run again. `;` keeps the check running when the install reports an undone setup step.
+
 ## 2026-11-25.88
 
 **A long command is no longer cut short in the turn journal.** The journal kept only the first 400 characters
