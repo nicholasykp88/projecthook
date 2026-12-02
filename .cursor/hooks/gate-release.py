@@ -39,6 +39,7 @@ import re
 import shlex
 import subprocess
 import sys
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -64,6 +65,13 @@ WORD = re.compile(r"[A-Za-z][\w@.-]*")
 # gate itself is registered with `timeout: 10`, so a slower check would be killed by the caller first
 # and the reader would see a timeout instead of the reason.
 DOC_CHECK_TIMEOUT = 5
+
+# **Where an installed copy learns that a newer kit exists.** The reader asked for an update reminder for people
+# who installed from GitHub, checked only when they release: the release question is shown every time anyway.
+# Two seconds at most, and any failure adds nothing — a reminder must never stop a release.
+KIT_VERSION_URL = "https://raw.githubusercontent.com/nicholasykp88/projecthook/main/.cursor/hooks/VERSION"
+KIT_FETCH_TIMEOUT = 2
+KIT_STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(\d+)$")
 
 
 def read_config_release(project: Path) -> str:
@@ -799,6 +807,26 @@ def verdict(project: Path) -> dict[str, str]:
 
     return {"permission": "allow"}
 
+def newer_kit_note() -> str:
+    """One sentence for the release question when GitHub has a newer kit than this copy, else "".
+
+    GitHub's raw file can lag a few minutes after a kit release; it then reads older or equal, and no note is
+    the right answer.
+    """
+    try:
+        local = (HOOKS / "VERSION").read_text().strip()
+        with urllib.request.urlopen(KIT_VERSION_URL, timeout=KIT_FETCH_TIMEOUT) as response:
+            remote = response.read(64).decode("ascii", "replace").strip()
+    except Exception:  # a reminder never stops a release, whatever the network does
+        return ""
+    mine, theirs = KIT_STAMP.match(local), KIT_STAMP.match(remote)
+    if mine is None or theirs is None:
+        return ""
+    if (theirs.group(1), int(theirs.group(2))) <= (mine.group(1), int(mine.group(2))):
+        return ""
+    return f" Kit {local}; GitHub has {remote} — type `update projecthook` after this release."
+
+
 def restart_segments(command: str) -> list[str]:
     """The commands in `command` that say restart, start or reload."""
     return [part for part in COMMAND_SEPARATOR.split(command) if RESTART_VERB.search(part)]
@@ -886,7 +914,8 @@ def main() -> int:
     committed = " Everything on disk is committed to SVN." if svn.configured(project) else ""
     return hookkit.ask(
         f"Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test and log "
-        f"line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",
+        f"line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}"
+        f"{newer_kit_note()}",
         "The release checks passed; the restart is now the reader's decision. It is recorded only if they "
         "allow it and it runs.",
     )

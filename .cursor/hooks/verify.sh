@@ -2164,6 +2164,52 @@ printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nApproved: yes\n' >
 printf '# f\n' > "$INV/.cursor/docs/FLOW.md"
 check_inv "no recorded deploy is not judged for Involved" "$(inv_run)" ""
 
+# **A newer kit on GitHub is a note in the release question, never a refusal.** The reader asked for an update
+# reminder at release time. Every failure must add nothing: the gate fails closed, so an uncaught fetch error
+# would stop a release.
+if ( cd "$KIT" && python3 - <<'PY'
+import http.client, importlib.util, io, time
+spec = importlib.util.spec_from_file_location("gr", "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+import tempfile
+from pathlib import Path
+gr.HOOKS = Path(tempfile.mkdtemp())
+local = "2026-11-25.50"
+(gr.HOOKS / "VERSION").write_text(local + "\n")
+original = gr.urllib.request.urlopen
+def answer(body):
+    gr.urllib.request.urlopen = lambda url, timeout: io.BytesIO(body)
+answer(b"2099-01-01.1\n")
+assert "GitHub has 2099-01-01.1" in gr.newer_kit_note() and local in gr.newer_kit_note()
+answer((local + "\n").encode())
+assert gr.newer_kit_note() == ""
+answer(b"2000-01-01.999\n")
+assert gr.newer_kit_note() == ""
+answer(b"<html>rate limited</html>")
+assert gr.newer_kit_note() == ""
+def fail(error):
+    def opener(url, timeout):
+        raise error
+    gr.urllib.request.urlopen = opener
+fail(OSError("no network"))
+assert gr.newer_kit_note() == ""
+fail(http.client.IncompleteRead(b""))
+assert gr.newer_kit_note() == ""
+gr.urllib.request.urlopen = original
+gr.KIT_VERSION_URL = "http://10.255.255.1/VERSION"
+started = time.time()
+assert gr.newer_kit_note() == ""
+assert time.time() - started < 3.5, time.time() - started
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s note or nothing\n' "newer kit on GitHub noted at release"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "newer kit on GitHub noted at release"
+  FAIL=$((FAIL + 1))
+fi
+
 # **A release must be findable in the log.** Measured: a successful deploy once left `deploy.log` **absent**,
 # because the gate wrote to another hook's file, so an audit of "what happened at that restart?" found nothing.
 # There is one log now, and a recorded release is a line in it naming the project and the stamp.

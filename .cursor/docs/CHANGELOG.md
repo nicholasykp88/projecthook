@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.90
+
+**A release tells you when a newer kit is on GitHub.** The "Restart?" question now ends with
+"Kit <yours>; GitHub has <newer> — type `update projecthook` after this release." when GitHub's version is newer.
+It is a notice only: the release is never refused, nothing installs by itself, and a slow or missing network
+adds nothing (2-second cap). Asked for people who installed the kit from GitHub and never hear of updates.
+
 ## 2026-11-25.89
 
 **`update projecthook` is one command, check included.** The update line now ends with
