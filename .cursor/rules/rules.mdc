@@ -128,8 +128,9 @@ part. A project that has no document for a job is not asked for one.
   cause, and tell the reader to open that project in its own Cursor window — its plan, approval and documents
   live there. Do not offer to change it from here. `gate-understanding.py` refuses the code edit.
 - **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
-- **Example right under TLDR — enforced.** After TLDR, the next content line must be `Example: who → what`
-  (same fixed-place idea as TLDR). Short hi/acks exempt. With A/B options after it, the Example may only set
+- **Example right under TLDR — enforced.** After TLDR, the next content line starts with `Example:` and one
+  concrete case, e.g. `Example: Mina ticks Finance → she gets companyA_finance` (same fixed-place idea as TLDR).
+  The hook checks the place, not the wording. Short hi/acks exempt. With A/B options after it, the Example may only set
   the case up (`Example: cust123 sends Mina and John.`). Each `A.`/`B.` is a short name plus one plain sentence
   of what happens — `A. Same groups. Mina and John both see the Sourcing chat.` No fixed "When you pick it" phrase.
   Never bury examples mid-quiz. `nudge-reply.py` checks the opening. Limit: AskQuestion form widgets are not

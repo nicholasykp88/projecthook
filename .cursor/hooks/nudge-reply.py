@@ -19,7 +19,9 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    have run `install.sh --force` (`hookkit.REINSTALL`), not just talked about it. Only the reader's words
    inside `<user_query>` count: a chat summary is a user record too, and it quotes old asks.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
-   and carry a when→what case (same fixed-place idea as TLDR). Short hi/acks exempt. Lettered `A.`/`B.` still
+   (same fixed-place idea as TLDR). Its wording is not judged: since `.87` a plain sentence with no "when" or
+   arrow passes — measured, organization's clear "the next release that changes `notes.py` will pass the gate,
+   because trace 10 lists it" was refused. Short hi/acks exempt. Lettered `A.`/`B.` still
    need when→what each, and a reply with choices names the one it recommends (`My pick:`). Measured: `.80`
    let agents bury Example labels inside a quiz; the reader still saw no clean picture.
 7. **Shell-written code is named** — a code file a shell command changed while the plan was not approved
@@ -389,7 +391,7 @@ def shell_write_gaps(text: str) -> list[str]:
 
 
 def example_opening_gaps(text: str) -> list[str]:
-    """Like TLDR: the line right after TLDR must be `Example:` with a when→what case.
+    """Like TLDR: the line right after TLDR must be `Example:`. The place is checked, not the wording.
 
     **Why fixed place.** `.80` accepted Example labels buried in a four-question quiz. TLDR works because
     it is the first content line; Example must be the second. Short hi/acks (under 3 non-empty lines after
@@ -409,13 +411,7 @@ def example_opening_gaps(text: str) -> list[str]:
     if not rest[0].lower().startswith("example:"):
         return [
             "it does not put Example: on the line right after TLDR — "
-            "open with TLDR then Example: who → what happens"
-        ]
-    # A setup line is enough when lettered options follow: they finish the case.
-    if not SCENARIO_SHAPE.search(rest[0]) and len(letters) < 2:
-        return [
-            "its Example: line has no when→what — write one short concrete case "
-            "(e.g. Example: Mina ticks Finance → she gets companyA_finance)"
+            "open with TLDR then Example: one short concrete case"
         ]
     return []
 

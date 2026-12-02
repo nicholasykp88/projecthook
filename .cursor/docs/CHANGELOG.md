@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.87
+
+**The Example line is checked for its place, not its words.** The reply checker still asks for `Example:` on the
+line right under TLDR, but no longer demands "when", "if you" or an arrow in it. Measured: organization's clear
+"Example: the next release that changes `routers/notes.py` will pass the gate, because trace 10 lists it." was
+refused, and the reader called the nudge very annoying. Lettered A/B choices are checked as before.
+
 ## 2026-11-25.86
 
 **Each feature's trace lists every file it involves.** A trace in `FLOW.md` now ends with

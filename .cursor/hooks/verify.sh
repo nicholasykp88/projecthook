@@ -1332,8 +1332,12 @@ assert mod.example_opening_gaps("TLDR: plan\n\n### body\nline2\nline3\nline4\n")
 assert not mod.example_opening_gaps(
     "TLDR: plan\nExample: Mina ticks Finance → she gets companyA_finance\n\nbody\nline\nline\n"
 )
-assert mod.example_opening_gaps(
+assert not mod.example_opening_gaps(
     "TLDR: plan\nExample: it works fine today really\n\nbody\nline\nline\n"
+)
+assert not mod.example_opening_gaps(
+    "TLDR: done\nExample: the next release that changes `routers/notes.py` will pass the gate, "
+    "because trace 10 lists it.\n\nbody\nline\nline\n"
 )
 assert not mod.example_opening_gaps("TLDR: hi\n")
 assert not mod.example_opening_gaps("TLDR: hi\nok\n")
@@ -1359,7 +1363,7 @@ simple = (
 assert mod.choice_scenario_gaps(simple) == [], mod.choice_scenario_gaps(simple)
 assert mod.example_opening_gaps(simple) == [], mod.example_opening_gaps(simple)
 assert mod.choice_scenario_gaps("TLDR: x.\nExample: Mina → ok\n\nA. Fast\nB. Slow\nMy pick: A\n")
-assert mod.example_opening_gaps("TLDR: plan\nExample: it works fine today really\n\nbody\nline\nline\n")
+assert mod.example_opening_gaps("TLDR: plan\nbody first\nExample: later\nline\nline\n")
 print("ok")
 PY
 ); then
