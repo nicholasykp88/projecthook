@@ -52,7 +52,9 @@ part. A project that has no document for a job is not asked for one.
    typed ``. Think of a save that fails, an empty input, a refused user, the second run — or write `Edge: none
    because …`. A code edit is refused without the line, and a restart until each case is in a `Tested:` line —
    measured: organization release 211 noted a failing save as a risk, tested only saves that work, and shipped
-   the bug. Then stop for approval.
+   the bug. And a `Traces:` line naming the FLOW.md traces the change touches — `Traces: 1, 16b`, or `Traces:
+   none because …`: a code edit is refused without it, and a restart until every changed code file is in one of
+   those traces' `Involved:` lines. Then stop for approval.
    **When the request is unclear** (prose — no hook):
    1. Ambiguous English, or anything that needs a guess → ask them to be specific. Do not guess.
    2. They wrote in another language → translate, show the English back, wait for confirm.

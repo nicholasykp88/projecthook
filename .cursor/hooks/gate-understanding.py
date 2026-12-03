@@ -865,7 +865,8 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
             "    Edge: `<a risky case>` → <what must happen>, one line each, or Edge: none because <reason>\n"
             "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
             "    Searched: `<the words this change touches>` → <every file holding them>, or → nothing else\n"
-            "    Docs: <the document this change writes>, or Docs unchanged because: <reason>",
+            "    Docs: <the document this change writes>, or Docs unchanged because: <reason>\n"
+            "    Traces: <the FLOW.md trace numbers this change touches>, or Traces: none because <reason>",
             f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
             "placeholder. It needs seven lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Edge:`, `Read:` "
             "naming a section of each design document, `Searched:` naming the words you searched for, and "
@@ -1037,6 +1038,19 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
             "an empty input, a refused user, the second run; or `Edge: none because <reason>`. A restart waits "
             "until each backticked case appears in a `Tested:` line. Show the reader the updated plan; a changed "
             "plan needs their `approve` again.",
+        )
+
+    # **The plan names its features, and `gate-release.py` checks their file lists.** A project without FLOW.md
+    # never gets here: the "design documents are not all written" refusal above comes first.
+    if hookkit.plan_traces(project) is None:
+        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+        return hookkit.deny(
+            f"`{where}` does not say which FLOW.md traces this change touches. The AI must add a `Traces:` line "
+            "to the plan and show it to you before you approve.",
+            f"Edit blocked: the restatement in {where} has no `Traces:` line. Add `Traces: <the FLOW.md trace "
+            "numbers this change touches>` (e.g. `Traces: 1, 16b`), or `Traces: none because <reason>`. A restart "
+            "waits until every changed code file is in the `Involved:` line of a named trace. Show the reader the "
+            "updated plan; a changed plan needs their `approve` again.",
         )
 
     # **Approval before code, at the edit and not only at the deploy.** Measured: fifteen edits went into

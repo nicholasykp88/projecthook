@@ -286,6 +286,31 @@ def section(text: str, heading: str) -> str:
     return body.strip()
 
 
+# **The plan names the FLOW.md traces it touches.** Measured in organization: a release was accepted when a
+# changed file was in *any* trace's `Involved:` line, so the chat files sat under trace 16b and trace 1 "Send a
+# chat message" never got a list (4 of 20 traces had one). `Traces: 1, 16b` ties the change to its features.
+TRACES_LINE = re.compile(r"^\W*traces:(.*)$", re.I | re.M)
+TRACE_ID = re.compile(r"\b\d+[a-z]?\b")
+
+
+def plan_traces(project: Path) -> list[str] | None:
+    """The trace ids the plan's `Traces:` line names; [] for `Traces: none because …`; None when it has none.
+
+    A placeholder (`<…>`) is no line, and words in brackets are not ids: `Traces: 1 (chat), 16b (support)`.
+    """
+    try:
+        text = state_path(project).read_text(errors="replace")
+    except OSError:
+        return None
+    found = TRACES_LINE.search(section(text, "## What I understood"))
+    if found is None or "<" in found.group(1):
+        return None
+    value = found.group(1)
+    if "none because" in value.lower():
+        return []
+    return TRACE_ID.findall(re.sub(r"\([^)]*\)", "", value)) or None
+
+
 # **The drawing opens with an index of its own headings.** Measured: no design file had one — `organization`'s is
 # 3,669 lines with 116 headings — and the firewall chat opened 15 of its drawing's 177 lines, never reaching the
 # section that held the secrets rule it then broke. An entry is `- <heading>` or `- <heading> — <what it covers>`;

@@ -3,6 +3,16 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.99
+
+**Each plan names the features it touches, and the release checks their file lists.** Until now a changed file
+passed when it was listed under *any* feature in FLOW.md. In organization the chat files sat under trace 16b, so
+trace 1 "Send a chat message" never got a list (4 of 20 traces had one). Now:
+- The plan has a `Traces:` line, e.g. `Traces: 1, 16b`, or `Traces: none because <reason>`. Code edits wait for it.
+- A release is refused until every changed code file is in the `Involved:` line of one of those traces, or when a
+  named trace number is not in FLOW.md.
+- After updating, a plan written before this release needs the line added and one more `approve`.
+
 ## 2026-11-25.98
 
 **Plainer replies, checked where it can be measured.** You asked why the AI cannot give a simple example. The

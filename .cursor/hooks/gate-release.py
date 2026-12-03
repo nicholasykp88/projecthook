@@ -331,6 +331,40 @@ def stale_documents(project: Path) -> list[str]:
 
 # A trace's file list in FLOW.md: `Involved: auth.py (since 219), routers/chat.py (since 197)`.
 INVOLVED_LINE = re.compile(r"^.*\bInvolved:(.*)$", re.M)
+# A trace starts `1.`, `**1. …**` or `1. **…**` — the shapes the six projects use.
+TRACE_START = re.compile(r"^\s*(?:#{1,4}\s*)?(?:\*\*)?(\d+[a-z]?)\.\s")
+
+
+def trace_involved(flow: str, trace: str) -> str | None:
+    """The `Involved:` lines of trace `trace`, joined; "" when it has none; None when FLOW.md has no such trace.
+
+    A trace ends at the next trace or `## ` heading. A numbered list inside a trace would end it early; measured,
+    none of the six projects' FLOW.md has one.
+    """
+    found = False
+    inside = False
+    lines: list[str] = []
+    for line in flow.splitlines():
+        start = TRACE_START.match(line)
+        if start or line.startswith("## "):
+            inside = start is not None and start.group(1) == trace
+            found = found or inside
+            continue
+        if inside:
+            lines.extend(INVOLVED_LINE.findall(line))
+    return "\n".join(lines) if found else None
+
+
+def unknown_traces(project: Path) -> list[str]:
+    """The trace ids the plan's `Traces:` line names that FLOW.md does not have."""
+    named = hookkit.plan_traces(project) or []
+    if not named:
+        return []
+    try:
+        flow = hookkit.doc(project, "FLOW.md").read_text(errors="replace")
+    except OSError:
+        return []
+    return [trace for trace in named if trace_involved(flow, trace) is None]
 
 
 def files_missing_from_traces(project: Path) -> list[str]:
@@ -341,6 +375,9 @@ def files_missing_from_traces(project: Path) -> list[str]:
     about 25 code files touch permissions, so the next change had to search them all again. Only the files
     this release changed are demanded, so a project fills its lists as it touches them, not all at once.
     The file map at the top of `FLOW.md` does not count: it says what a file is, not which feature needs it.
+
+    **Since `.99`, the traces the plan names.** With `Traces: 1, 16b` a file must be in one of *those* lists;
+    with `Traces: none because …` or no line, any trace's list counts, as before.
     """
     changed = code_changed_since_deploy(project)
     if not changed:
@@ -349,7 +386,11 @@ def files_missing_from_traces(project: Path) -> list[str]:
         flow = hookkit.doc(project, "FLOW.md").read_text(errors="replace")
     except OSError:
         return []
-    listed = "\n".join(INVOLVED_LINE.findall(flow))
+    named = hookkit.plan_traces(project)
+    if named:
+        listed = "\n".join(trace_involved(flow, trace) or "" for trace in named)
+    else:
+        listed = "\n".join(INVOLVED_LINE.findall(flow))
     missing: list[str] = []
     for path in sorted(changed):
         relative = path.relative_to(project).as_posix()
@@ -681,21 +722,35 @@ def verdict(project: Path) -> dict[str, str]:
 
     # **Every file this release changed belongs to a feature's trace.** The reader asked where to find
     # everything a feature involves — a permission touches many pages — and the trace is that place.
+    unknown = unknown_traces(project)
+    if unknown:
+        ids = ", ".join(unknown)
+        return {
+            "permission": "deny",
+            "user_message": f"The plan names trace {ids} in `Traces:`, and FLOW.md has no such trace.",
+            "agent_message": (
+                f"Deploy blocked: `Traces:` names {ids}, which FLOW.md does not have. Correct the number, or write "
+                "the trace in FLOW.md (`**N. <the action>**`, the path it takes, then `Involved: …`). A changed plan "
+                "needs the reader's `approve` again."
+            ),
+        }
     unlisted = files_missing_from_traces(project)
     if unlisted:
         named = ", ".join(f"`{name}`" for name in unlisted[:10])
         if len(unlisted) > 10:
             named += f" and {len(unlisted) - 10} more"
+        traces = hookkit.plan_traces(project)
+        where = f"the `Involved:` line of trace {', '.join(traces)}" if traces else "any trace's `Involved:` line"
         return {
             "permission": "deny",
             "user_message": (
-                f"{named} changed since the last deploy but is in no trace's `Involved:` line in FLOW.md. "
+                f"{named} changed since the last deploy but is not in {where} in FLOW.md. "
                 "Add each to the trace of the feature it serves, so the next change finds every file."
             ),
             "agent_message": (
-                f"Deploy blocked: {named} changed since the last deploy and no `Involved:` line in "
-                "`FLOW.md` names it. Add it to the trace of the feature it belongs to, as "
-                "`Involved: <path> (since <release>), …` — the file map at the top does not count."
+                f"Deploy blocked: {named} changed since the last deploy and is not in {where} in `FLOW.md`. "
+                "Add it there as `Involved: <path> (since <release>), …`, or name the trace it belongs to in "
+                "`Traces:` (a changed plan needs `approve`) — the file map at the top does not count."
             ),
         }
 

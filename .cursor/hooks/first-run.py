@@ -52,6 +52,7 @@ Next: (nothing planned)
 - Reused: <file> `<function>`, or New because: <why nothing fits>
 - Security: <what the change exposes and how it is handled>, or Security: none because <reason>
 - Edge: `<a risky case: a save that fails, an empty input, a refused user>` → <what must happen>, or Edge: none because <reason>
+- Traces: <the FLOW.md trace numbers this change touches, e.g. 1, 16b>, or Traces: none because <reason>
 - Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>
 - Searched: `<the words this change touches>` → <every file holding them>, or → nothing else
 - Docs: <file> — <what this change writes there>, or Docs unchanged because: <reason>

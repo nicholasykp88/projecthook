@@ -133,7 +133,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Edge: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Edge: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
 path.write_text(text)
 PY
 # **The approval line is the reader's.** Measured: a session asked to *discuss* a ticket wrote
@@ -143,7 +143,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Edge: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Edge: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
 path.write_text(text)
 PY
 check "the agent setting Approved: yes -> refused" deny gate-understanding.py \
@@ -405,6 +405,27 @@ sed_i 's/^- risky cases not written$/- Edge: none because it is a test fixture/'
 check "'Edge: none because …' -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
+# **The plan names the FLOW.md traces it touches.** Measured in organization: the chat files sat under trace 16b,
+# so trace 1 never got its list. Only the `Traces:` line differs between the cases.
+sed_i 's/^- Traces: none because it is a test fixture$/- traces not written/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "a restatement with no Traces line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+sed_i 's/^- traces not written$/- Traces: <the FLOW.md trace numbers this change touches>/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "a Traces placeholder -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+mv "$PROBE/gov/.cursor/docs/FLOW.md" "$PROBE/gov/.cursor/docs/FLOW.md.away"
+printf '%s' "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}" \
+  | python3 "$KIT/gate-understanding.py" > "$PROBE/noflow.out" 2>/dev/null
+if grep -q 'design documents are not all written' "$PROBE/noflow.out" && ! grep -q 'Traces:' "$PROBE/noflow.out"; then
+  printf '  PASS  %-46s %s\n' "no FLOW.md -> documents refusal, not Traces" "deny"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "no FLOW.md -> documents refusal, not Traces" "$(head -c 200 "$PROBE/noflow.out")"; FAIL=$((FAIL + 1))
+fi
+mv "$PROBE/gov/.cursor/docs/FLOW.md.away" "$PROBE/gov/.cursor/docs/FLOW.md"
+sed_i 's/^- Traces: <the FLOW.md trace numbers this change touches>$/- Traces: none because it is a test fixture/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "'Traces: none because …' -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
 
 echo
 echo "2. The guard on the guardrails"
@@ -624,6 +645,7 @@ Next: deploy
 
 - a real restatement, so only the doc check can refuse this deploy\n- Reused: the fixture's own helper\n- Security: none because test
 - Edge: none because test
+- Traces: none because test
 
 ## What the programmer wants
 
@@ -1614,6 +1636,7 @@ Release: 2026-01-01-1
 - Reused: nothing
 - Security: none because test
 - Edge: none because test
+- Traces: none because test
 - Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
@@ -1658,6 +1681,7 @@ Next: -
 - Reused: nothing
 - Security: none because test
 - Edge: none because test
+- Traces: none because test
 - Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
@@ -1749,6 +1773,7 @@ Next: -
 - Reused: nothing
 - Security: none because test
 - Edge: none because test
+- Traces: none because test
 - Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
@@ -2038,7 +2063,7 @@ printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. x\n' > "$CGR/.
 printf '# f\n\n## Traces\n\n1. x\n' > "$CGR/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$CGR/.cursor/docs/AGENTS.md"
 printf '# Changelog\n\n## 2026-01-01.1\n\n- something\n' > "$CGR/.cursor/docs/CHANGELOG.md"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Edge: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$CGR" >/dev/null 2>&1
 KITDIR="$CGR/.cursor/hooks" check "a changelog kept, not named in Read: -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
@@ -2066,7 +2091,7 @@ KITDIR=""
 # for one.
 HARD="$PROBE/hard"
 mkdir -p "$HARD/.cursor/docs"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$HARD/.cursor/docs/FLOW.md"
 mkdir -p "$HARD/.cursor/docs/ARCHITECTURE.md"
 "$KIT/install.sh" "$HARD" >/dev/null 2>&1
@@ -2095,7 +2120,7 @@ printf '<p class="bugfix-day">1 January 2026</p>\n' > "$RESET/templates/bugfix.h
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$RESET/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay.\n' > "$RESET/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$RESET/.cursor/docs/AGENTS.md"
-printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Security: none because test\n- Edge: none because test\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$RESET" >/dev/null 2>&1
 python3 - "$RESET" <<'PY'
 import sys
@@ -2173,6 +2198,33 @@ check_inv() {
 check_inv "a changed file only in the file map is demanded" "$(inv_run)" "chat.py,routers/chat.py"
 printf 'Involved: routers/chat.py (since 2), chat.py\n' >> "$INV/.cursor/docs/FLOW.md"
 check_inv "changed files in Involved lines pass" "$(inv_run)" ""
+# The plan names traces: only those traces' lists count. Three header shapes, a trace with no list, an unknown id.
+printf '# f\n\n## Traces\n\n1. send.\nInvolved: static/chat.js (since 1)\n\n**2. support.**\nInvolved: routers/chat.py (since 2), chat.py\n\n3. **report.**\nno list yet\n\n## Notes\n\nInvolved: chat.py\n' > "$INV/.cursor/docs/FLOW.md"
+inv_plan() {
+  printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nApproved: yes\nLast deploy: 2026-01-01 10:00\n\n## What I understood\n\n- Traces: %s\n' "$1" > "$INV/.cursor/docs/WORKFLOW.md"
+}
+inv_unknown() {
+  python3 - "$KIT" "$INV" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+print(",".join(gr.unknown_traces(Path(sys.argv[2]))))
+PY
+}
+inv_plan "1 (send)"
+check_inv "Traces: 1 — files listed only under trace 2" "$(inv_run)" "chat.py,routers/chat.py"
+inv_plan "1, 2"
+check_inv "Traces: 1, 2 — every changed file listed" "$(inv_run)" ""
+inv_plan "3"
+check_inv "Traces: 3 — a trace with no Involved line" "$(inv_run)" "chat.py,routers/chat.py,static/chat.js"
+inv_plan "9"
+check_inv "Traces: 9 — not in FLOW.md" "$(inv_unknown)" "9"
+inv_plan "none because settings only"
+check_inv "Traces: none because … — any trace counts" "$(inv_run)" ""
+inv_plan "<the FLOW.md trace numbers>"
+check_inv "Traces placeholder — any trace counts" "$(inv_run)" ""
 printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nApproved: yes\n' > "$INV/.cursor/docs/WORKFLOW.md"
 printf '# f\n' > "$INV/.cursor/docs/FLOW.md"
 check_inv "no recorded deploy is not judged for Involved" "$(inv_run)" ""
@@ -2302,7 +2354,7 @@ printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LOGF/templates/bugfix.ht
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. x\nInvolved: templates/bugfix.html\n' > "$LOGF/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$LOGF/.cursor/docs/AGENTS.md"
-printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$LOGF" >/dev/null 2>&1
 printf '{"command":"systemctl restart logfile","hook_event_name":"afterShellExecution"}' \
   | python3 "$LOGF/.cursor/hooks/gate-release.py" >/dev/null 2>&1
@@ -2412,7 +2464,7 @@ printf 'x = 1\n' > "$AWAY/app.py"
 KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""
-printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Edge: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
 printf -- '- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' >> "$AWAY/.cursor/docs/WORKFLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
 printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. one\n' > "$AWAY/.cursor/docs/ARCHITECTURE.md"
@@ -2698,7 +2750,7 @@ from pathlib import Path
 path = Path(sys.argv[1])
 path.write_text(path.read_text()
                 .replace("- (not written yet)",
-                         "- the job\n- Reused: nothing\n- Security: none because test\n- Edge: none because test\n- Searched: `fixture` → nothing else\n"
+                         "- the job\n- Reused: nothing\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n"
                          "- Read: ARCHITECTURE.md — layout; FLOW.md — traces\n"
                          "- Docs: ARCHITECTURE.md — the layout section")
                 .replace("Approved: no", "Approved: yes"))
@@ -3598,6 +3650,7 @@ Next: -
 - Reused: nothing
 - Security: none because test
 - Edge: none because test
+- Traces: none because test
 - Searched: `fixture` → nothing else
 - Read: ARCHITECTURE.md — invariants; FLOW.md — traces
 - Docs: ARCHITECTURE.md — invariants
