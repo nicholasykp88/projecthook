@@ -3,6 +3,18 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.98
+
+**Plainer replies, checked where it can be measured.** You asked why the AI cannot give a simple example. The
+rules asked for the reader's words, but nothing checked them. Now:
+- After you write "dont understand", "simple", "explain" or "give me the example", the next reply must be at most
+  15 lines with no code names. In organization, 6 of 8 such replies ran 17–73 lines or named code like
+  `_room_identity()`, and you had to ask again.
+- The `Risk:` line may not name functions, files or paths (7 of 447 organization replies did). Group names you
+  see, like `cust123_sourcing`, still pass.
+- `Example (today):` right after TLDR no longer gets a false nudge; any line starting with "Example" counts.
+- The automatic-feedback idea is in the new Backlog section of `AGENTS.md`.
+
 ## 2026-11-25.97
 
 **Test release, no code change.** Published so that a project on `.96` sees its agent told of the newer kit

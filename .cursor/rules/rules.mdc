@@ -148,8 +148,12 @@ part. A project that has no document for a job is not asked for one.
   `read-journal.py` measures which code files changed; with no approved plan, the reply must name each one
   and say whether it is undone. Measured: organization release 215 made 30 code changes by shell, unchecked.
 - **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
-- **Name the risk in the reply.** When you propose or do something, one line: what can go wrong.
+- **Name the risk in the reply.** When you propose or do something, one line: what can go wrong, in the
+  reader's words — who does what, and what they see. No function, file or path names on that line — enforced.
   (The plan's `Security:` line stays too.)
+- **A lost reader gets a short reply — enforced.** After "dont understand", "simple", "explain", "give me an
+  example": at most 15 lines, no code names, one person doing one thing and what they see. Measured: 6 of 7
+  such replies in organization ran 17–73 lines or named code, and the reader asked again.
 - **Word Wise for hard English only.** At most one hard word per reply. Gloss it with a short **plain
   meaning** in parentheses — everyday English *or* simple Chinese, e.g. `idempotent (do again → same result)`
   or `idempotent (再做一次，结果一样)`. Never swap one hard word for another (`幂等`, `不变量`, and the like).

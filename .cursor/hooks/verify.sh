@@ -1390,6 +1390,19 @@ assert mod.choice_scenario_gaps(simple) == [], mod.choice_scenario_gaps(simple)
 assert mod.example_opening_gaps(simple) == [], mod.example_opening_gaps(simple)
 assert mod.choice_scenario_gaps("TLDR: x.\nExample: Mina → ok\n\nA. Fast\nB. Slow\nMy pick: A\n")
 assert mod.example_opening_gaps("TLDR: plan\nbody first\nExample: later\nline\nline\n")
+assert not mod.example_opening_gaps("TLDR: plan\nExample (today): Nicholas ticks Mina\nline\nline\nline\n")
+assert mod.example_opening_gaps("TLDR: plan\nFor example, Nicholas ticks Mina\nline\nline\nline\n")
+# Risk line: code names nudge, a group name the reader sees does not.
+assert mod.plain_reply_gaps("TLDR: x\n**Risk:** `routers/chat.py` changes, and `_room_identity()` too.\n", "")
+assert not mod.plain_reply_gaps("TLDR: x\nRisk: Mina stays in `cust123_sourcing`; Nicholas sees no change.\n", "")
+# A lost reader: long or code-named replies nudge; short plain ones do not; nudges and ordinary asks do not count.
+long_reply = "TLDR: x\nExample: Mina sees it.\n" + "line\n" * 16
+assert mod.plain_reply_gaps(long_reply, "i still dont understand")
+assert not mod.plain_reply_gaps(long_reply, "B.")
+assert not mod.plain_reply_gaps(long_reply, "Your last reply broke the replying rules: explain")
+assert mod.plain_reply_gaps("TLDR: x\nExample: see static/chat.js\n", "simple explaination please")
+short = "TLDR: x\nExample: Nicholas sees `cust123 · Mina`.\n```\n" + "block\n" * 20 + "```\n"
+assert not mod.plain_reply_gaps(short, "give me the example"), mod.plain_reply_gaps(short, "give me the example")
 print("ok")
 PY
 ); then

@@ -239,13 +239,18 @@ def reader_words_from_transcript(path: str) -> str:
     return ""
 
 
-def ledger_gaps(payload: dict) -> list[str]:
+def reader_words(payload: dict) -> str:
     path = payload.get("transcript_path")
     ask = reader_words_from_transcript(path if isinstance(path, str) else "")
     if not ask:
         injected = payload.get("reader_words")
         if isinstance(injected, str):
             ask = injected.strip()
+    return ask
+
+
+def ledger_gaps(payload: dict) -> list[str]:
+    ask = reader_words(payload)
     if not ask:
         return []
     gaps: list[str] = []
@@ -343,6 +348,25 @@ SCENARIO_SHAPE = re.compile(r"\bwhen\b|\bif you\b|\bpick when\b|\bpick for\b|→
 # and requiring the words "when" or "→" refused it and forced "When you pick it → … What happens next: …" back.
 OPTION_SENTENCE = re.compile(r"[.:!?](?:\*\*|__)?\s+\S+\s+\S+")
 RECOMMENDATION = re.compile(r"\bmy pick\b|\brecommend", re.I)
+EXAMPLE_LINE = re.compile(r"examples?\b", re.I)
+
+# **A reader who says they are lost gets a short reply in their own words.** Measured in organization: 7
+# messages said "dont understand", "simple", "give me the example" and the like; 6 of the replies after them ran
+# 17–73 lines or named code (`_room_identity()`, `routers/chat.py`, `static/chat.js:2479`).
+LOST_ASK = re.compile(
+    r"\b(?:don'?t|do not|still not|not) understand|\bconfus|\blayman|\bsimple\b|\bexplain|"
+    r"\bgive me (?:an? |the )?example|\bwhat (?:do you|does (?:it|this|that)) mean",
+    re.I,
+)
+LOST_MAX_LINES = 15
+FENCE = re.compile(r"```.*?```", re.S)
+# **A code name, not a name the reader sees.** A call, an absolute path, a file, or a private `_name`. A plain
+# `cust123_sourcing` is a group the reader sees on screen, so an underscore alone is not code. Measured: counting
+# it nudged 83 of 447 organization replies; the Risk line with this shape, 8 of 447.
+CODE_NAME = re.compile(
+    r"\b\w+\([^)\n]*\)|(?<![\w./])_[a-z]\w*|(?<![\w:])/[\w.-]+/[\w./-]*|"
+    r"\b[\w-]+\.(?:py|js|html|css|yaml|json|sh|md)\b"
+)
 
 
 def stripped_content_lines(text: str) -> list[str]:
@@ -403,6 +427,30 @@ def kit_note_gaps(text: str) -> list[str]:
     ]
 
 
+def plain_reply_gaps(text: str, ask: str) -> list[str]:
+    """Code names on the Risk line; and, after the reader says they are lost, a long or code-heavy reply.
+
+    **Only where it can be measured.** "Plain English" cannot be judged from words — `.80` tried and nudged good
+    replies. What can: the reader's own "dont understand", the line count, and names shaped like code.
+    """
+    prose = FENCE.sub("", text)
+    gaps: list[str] = []
+    for line in stripped_content_lines(prose):
+        if line.lower().startswith("risk"):
+            names = sorted({m.group(0) for m in CODE_NAME.finditer(line)})
+            if names:
+                gaps.append(f"its Risk line uses code names ({', '.join(names[:3])}) — say who does what, "
+                            "and what they see")
+    if ask and not ask.startswith("Your last reply broke") and LOST_ASK.search(ask):
+        count = sum(1 for line in prose.splitlines() if line.strip())
+        names = sorted({m.group(0) for m in CODE_NAME.finditer(prose)})
+        if count > LOST_MAX_LINES or names:
+            found = f"{count} lines" + (f", code names {', '.join(names[:3])}" if names else "")
+            gaps.append(f"the reader said they are lost and the reply has {found} — answer in at most "
+                        f"{LOST_MAX_LINES} lines, in their words: who does what, and what they see")
+    return gaps
+
+
 def example_opening_gaps(text: str) -> list[str]:
     """Like TLDR: the line right after TLDR must be `Example:`. The place is checked, not the wording.
 
@@ -421,7 +469,7 @@ def example_opening_gaps(text: str) -> list[str]:
     letters = {m.group(1) for m in OPTION_LINE.finditer(prose)}
     if len(rest) < 3 and len(letters) < 2:
         return []
-    if not rest[0].lower().startswith("example:"):
+    if not EXAMPLE_LINE.match(rest[0]):
         return [
             "it does not put Example: on the line right after TLDR — "
             "open with TLDR then Example: one short concrete case"
@@ -471,6 +519,7 @@ def main() -> int:
     problems.extend(example_opening_gaps(text))
     problems.extend(shell_write_gaps(text))
     problems.extend(kit_note_gaps(text))
+    problems.extend(plain_reply_gaps(text, reader_words(payload)))
 
 
     if not problems:
