@@ -104,8 +104,12 @@ part. A project that has no document for a job is not asked for one.
   document step (STEP 2 or 3) is undone, do not start the task: ask the reader to type `Generate Architecture`,
   then follow PROMPT A, B or C in `install-mustdo.txt` yourself. For SVN, ask for the url, username and password
   or pem path, and write `.cursor/svn.conf` yourself.
-- **Keep it under 70 lines.** `nudge-reply.py` asks for a shorter reply after a longer one is sent — a whole
-  turn spent on length. Answer in the short form first; detail only when asked for it.
+- **Keep it under 70 lines and 150 words — enforced.** `nudge-reply.py` asks for a shorter reply after a longer
+  one is sent — a whole turn spent on length. Words in code blocks do not count; a plan that asks the reader to
+  type `approve` may run longer, still under 70 lines. Say it the way you would say it out loud: short sentences,
+  everyday words, no list of numbers nobody asked for. Not `Tests: 424 passed, 0 failed; drift 0; 20 traces, 4 with
+  lists.` but `Done. Tests pass. Bot and newbot are updated.` Measured: the median organization reply ran 236
+  words, and the reader called it too wordy. Answer in the short form first; detail only when asked for it.
 - **History and wiring answers open the ledger docs.** If the reader asks what changed, what shipped, or
   the last release/deploy/edit, open `CHANGELOG.md` this turn and answer from it — `WORKFLOW.md` is only
   the current task. If they ask how something works or where a click goes, open `FLOW.md`.

@@ -3,6 +3,13 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.100
+
+**Replies sound like a person talking.** You said the explanations read like a report. The rules now tell every AI
+to say it out loud: short sentences, everyday words, at most 150 words outside code blocks. A longer reply is sent
+back once to be shortened. A plan that asks you to type `approve` may run longer, so you still see it all.
+In organization the median reply was 236 words; 235 of 396 past replies would have been sent back.
+
 ## 2026-11-25.99
 
 **Each plan names the features it touches, and the release checks their file lists.** Until now a changed file

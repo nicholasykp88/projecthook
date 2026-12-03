@@ -9,7 +9,8 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
 
 1. **TLDR first** — the reply must start with TLDR. While setup is unfinished (`hookkit.setup_warning`), the
    reply opens with the `⚠ SETUP NOT FINISHED:` lines instead, and the TLDR follows them.
-2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint.
+2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint; over
+   `MAX_WORDS` and it reads like a report, not like a person talking (a plan asking for `approve` is exempt).
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
 4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
 5. **Ledger docs for history / wiring asks** — when the reader asks what changed or what shipped, this turn
@@ -360,6 +361,11 @@ LOST_ASK = re.compile(
 )
 LOST_MAX_LINES = 15
 FENCE = re.compile(r"```.*?```", re.S)
+# **A reply says it the way a person would, out loud.** The reader: "explaination need to be like human oral
+# language. now too wordy." Measured in organization: median reply 236 words; 248 of 327 ordinary replies were over
+# 150. A plan that asks for `approve` must show the whole plan (rule 4), so only the 70-line cap holds it.
+MAX_WORDS = 150
+PLAN_REPLY = re.compile(r"\btype\s+[`*]*approve\b", re.I)
 # **A code name, not a name the reader sees.** A call, an absolute path, a file, or a private `_name`. A plain
 # `cust123_sourcing` is a group the reader sees on screen, so an underscore alone is not code. Measured: counting
 # it nudged 83 of 447 organization replies; the Risk line with this shape, 8 of 447.
@@ -428,7 +434,8 @@ def kit_note_gaps(text: str) -> list[str]:
 
 
 def plain_reply_gaps(text: str, ask: str) -> list[str]:
-    """Code names on the Risk line; and, after the reader says they are lost, a long or code-heavy reply.
+    """Code names on the Risk line; over `MAX_WORDS` outside code blocks unless it is a plan asking for `approve`;
+    and, after the reader says they are lost, a long or code-heavy reply.
 
     **Only where it can be measured.** "Plain English" cannot be judged from words — `.80` tried and nudged good
     replies. What can: the reader's own "dont understand", the line count, and names shaped like code.
@@ -441,6 +448,10 @@ def plain_reply_gaps(text: str, ask: str) -> list[str]:
             if names:
                 gaps.append(f"its Risk line uses code names ({', '.join(names[:3])}) — say who does what, "
                             "and what they see")
+    words = sum(len(line.split()) for line in after_setup(stripped_content_lines(prose)))
+    if words > MAX_WORDS and not PLAN_REPLY.search(prose):
+        gaps.append(f"it has {words} words — say it the way you would say it out loud: short sentences, everyday "
+                    f"words, at most {MAX_WORDS} words outside code blocks")
     if ask and not ask.startswith("Your last reply broke") and LOST_ASK.search(ask):
         count = sum(1 for line in prose.splitlines() if line.strip())
         names = sorted({m.group(0) for m in CODE_NAME.finditer(prose)})

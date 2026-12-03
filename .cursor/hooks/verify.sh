@@ -1425,6 +1425,16 @@ assert not mod.plain_reply_gaps(long_reply, "Your last reply broke the replying 
 assert mod.plain_reply_gaps("TLDR: x\nExample: see static/chat.js\n", "simple explaination please")
 short = "TLDR: x\nExample: Nicholas sees `cust123 · Mina`.\n```\n" + "block\n" * 20 + "```\n"
 assert not mod.plain_reply_gaps(short, "give me the example"), mod.plain_reply_gaps(short, "give me the example")
+# Spoken length: 150 words outside code blocks and the setup warning; a plan asking for approve is exempt.
+at_cap = "TLDR: x\n" + "word " * 148
+assert not mod.plain_reply_gaps(at_cap, ""), mod.plain_reply_gaps(at_cap, "")
+assert any("151 words" in gap for gap in mod.plain_reply_gaps(at_cap + "more", ""))
+assert not mod.plain_reply_gaps("TLDR: plan\n" + "word " * 300 + "\nWhat you do next:\n- type `approve`\n", "")
+assert not mod.plain_reply_gaps("TLDR: done\n```\nReleased: x\n" + "word " * 300 + "\n```\n", "")
+assert mod.plain_reply_gaps("TLDR: x\nyou approved it earlier\n" + "word " * 200, "")
+assert not mod.plain_reply_gaps("⚠ SETUP NOT FINISHED: " + "word " * 200 + "\n\nTLDR: x\n", "")
+both = mod.plain_reply_gaps("TLDR: x\n" + ("word " * 10 + "\n") * 20, "i dont understand")
+assert len(both) == 2, both
 print("ok")
 PY
 ); then
