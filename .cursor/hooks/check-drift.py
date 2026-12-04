@@ -67,6 +67,8 @@ NAMED_FUNCTION = re.compile(
 # rather than reported. These are the folders worth looking in before deciding that.
 SKIP_PARTS = {"__pycache__", "node_modules", ".git", ".venv", "venv"}
 SOURCE_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css"}
+# A folder named by a date or a number only — `20261128`, `2026-11-28`, `11` — made by a job, not a programmer.
+DATED_FOLDER = re.compile(r"^\d[\d_.-]*$")
 # The kit's own documents in `.cursor/docs/`; any other `.md` there is the project's own note.
 KIT_DOCUMENTS = {hookkit.STATE_FILE, hookkit.FACTS_FILE, "CHANGELOG.md", *hookkit.DESIGN_DOCS}
 
@@ -232,6 +234,10 @@ def undocumented(project: Path) -> list[str]:
             if f"{folder}/" not in text and f"`{folder}`" not in text:
                 place = f"{folder}/"
                 break
+        # **A dated folder belongs to the folder above it.** Measured in organization: `data/backups/uploads/` was
+        # named, and each night's `20261128/` … `20261204/` was listed again, so the list could never be finished.
+        if place.endswith("/") and "/" in place[:-1] and DATED_FOLDER.match(place[:-1].rsplit("/", 1)[1]):
+            continue
         gaps[place] = gaps.get(place, 0) + 1
     notes = hookkit.doc(project, hookkit.STATE_FILE).parent
     for note in sorted(notes.glob("*.md")):

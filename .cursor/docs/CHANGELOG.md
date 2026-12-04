@@ -3,6 +3,22 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.104
+
+**A computer with nothing to restart now releases, and rule corrections stop showing up in your chat.**
+- On a Mac, or a site served straight from its files, there is no service to restart, so nothing was ever
+  released. There, the `svn.py commit` that carries code is the release: the same checks, then Cursor asks you,
+  then the release is written down. Servers with a service are unchanged — the restart is still the release.
+- When the AI breaks a reply rule, the correction goes to the AI at its next step. You no longer see
+  "Your last reply broke the replying rules …" as a message from you, twice in a row.
+- airouter's `openapi` and `ai-watcher` restarts are now checked. Their names match no folder, so the kit now
+  looks at where the service file lives and which folder it runs from.
+- `Update Architecture` no longer lists each night's dated backup folder once its parent is described
+  ([issue #1](https://github.com/nicholasykp88/projecthook/issues/1)).
+- Three wrong refusals are gone: a plan written next to the `(not written yet)` line, a `Read:` line quoting
+  `<img>`, and "I checked" after a search. A test result like "0 failed" still needs a command run.
+- The rules now say documents need the plan lines, and only code needs `approve`.
+
 ## 2026-11-25.103
 
 **A fresh install no longer looks broken.** Installing into a new folder used to end with `ERROR STEP 2`, "not

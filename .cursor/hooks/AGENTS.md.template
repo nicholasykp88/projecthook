@@ -24,6 +24,9 @@ When this file no longer contains a `TODO` marker, the gate on edits in this pro
 
 <!-- TODO: the release ritual — what gets written down, where, and how a deploy is proven.
 
+     **Where no service runs this project** — a Mac, a site served straight from its files — `svn.py commit` is the
+     release: a commit carrying code gets the same checks a restart does, and is recorded after it ran.
+
      **Name the doc check here if you adopt one.** `Docs: python3 .cursor/hooks/check-drift.py --check .` in
      `WORKFLOW.md` makes the release gate refuse a design document whose file-map line counts or
      `file.py:123` citations no longer match the code. It proves nothing about whether a sentence is

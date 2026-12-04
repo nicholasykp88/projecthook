@@ -47,6 +47,16 @@ except Exception: print("no-json")')"
   fi
 }
 
+# **The reply check speaks to the agent, not the reader**, so its note lands in the turn journal, not on stdout.
+# Prints the note one run left; the journal is put back as it was, so the next check starts from the same state.
+nudge_note() {  # stdin: the hook payload; $1: the hooks folder, default $KIT
+  local hooks="${1:-$KIT}" saved="" had=no
+  if [ -f "$hooks/reads.log" ]; then had=yes; saved="$(cat "$hooks/reads.log"; printf x)"; fi
+  python3 "$hooks/nudge-reply.py" >/dev/null 2>&1
+  ( cd "$hooks" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(), end="")' 2>/dev/null )
+  if [ "$had" = yes ]; then printf '%s' "${saved%x}" > "$hooks/reads.log"; else rm -f "$hooks/reads.log"; fi
+}
+
 echo "Guardrail kit — verification"
 echo "Probe workspace: $PROBE"
 echo
@@ -552,6 +562,28 @@ OPT="$PROBE/opt"
 mkdir -p "$OPT/templates" "$OPT/.cursor/docs"
 printf '## Where we are\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n\n## What I understood\n\n- real\n' > "$OPT/.cursor/docs/WORKFLOW.md"
 printf 'release: 2026-01-01-1\n' > "$OPT/config.yaml"
+# **A unit named for no folder is found by where it lives and runs.** Measured in airouter on 2026-12-04: eight
+# restarts of `openapi` and `ai-watcher` were asked as "no enrolled project owns this", and never checked.
+UNITS="$PROBE/units"
+mkdir -p "$UNITS"
+printf '[Service]\nWorkingDirectory=%s\nExecStart=/usr/bin/python3 %s/proxy.py\n' "$OPT" "$OPT" > "$UNITS/proxy.service"
+printf '[Service]\nWorkingDirectory=%s\nExecStart=/usr/bin/python3 /srv/x.py\n' "$PROBE" > "$UNITS/shared.service"
+printf '[Service]\nWorkingDirectory=/srv\nExecStart=/srv/run.sh\n' > "$OPT/linked.service"
+ln -s "$OPT/linked.service" "$UNITS/linked.service"
+unit_out="$( cd "$KIT" && python3 -c "
+import sys
+from pathlib import Path
+import hookkit
+hookkit.UNIT_DIRS = (Path(sys.argv[1]),)
+print(*(hookkit.project_of_unit(name) for name in ('proxy', 'shared', 'linked.service', 'missing')))
+" "$UNITS" 2>&1 )"
+if [ "$unit_out" = "$OPT None $OPT None" ]; then
+  printf '  PASS  %-46s by folder, by link; not the root\n' "a unit named for no folder is found by path"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a unit named for no folder is found by path" "$unit_out"
+  FAIL=$((FAIL + 1))
+fi
 check "restart --now <unit> -> judged (was a bypass)" deny gate-release.py \
   '{"command":"systemctl restart --now opt"}'
 check "restart --no-block <unit> -> judged" deny gate-release.py \
@@ -619,6 +651,22 @@ check "grep for service -> allowed" allow gate-release.py \
   '{"command":"grep service notes.md"}'
 check "cat a service file -> allowed" allow gate-release.py \
   '{"command":"cat /etc/systemd/system/opt.service"}'
+# Where nothing is restarted, the commit is the release, so the gate must also be handed `svn.py` commands.
+mkdir -p "$PROBE/matchers"
+"$KIT/install.sh" "$PROBE/matchers" >/dev/null 2>&1
+release_matchers="$(python3 -c "
+import json, sys
+hooks = json.load(open(sys.argv[1]))['hooks']
+print(sorted({row['matcher'] for event in ('beforeShellExecution', 'afterShellExecution')
+              for row in hooks.get(event, []) if 'gate-release' in row['command']}))
+" "$PROBE/matchers/.cursor/hooks.json" 2>&1)"
+if [ "$release_matchers" = "['systemctl|service|svn.py']" ]; then
+  printf '  PASS  %-46s before and after\n' "the release gate is handed svn.py commands"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the release gate is handed svn.py commands" "$release_matchers"
+  FAIL=$((FAIL + 1))
+fi
 
 # **A project's own doc checks, run by the gate.** The gate cannot tell whether prose matches the code,
 # so a project may declare a command that can answer a narrow part of it. Measured before this existed:
@@ -1010,7 +1058,7 @@ fi
 quiet="$( cd "$KIT" && python3 -c "
 import json, sys
 sys.stdout.write(json.dumps({'response': 'TLDR: measured an hour ago and just now. ' + 'line ' * 60}))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if printf '%s' "$quiet" | grep -q 'time window'; then
   printf '  FAIL  %-46s still speaks\n' "a reply about elapsed time is not nudged"
   FAIL=$((FAIL + 1))
@@ -1028,8 +1076,8 @@ silence_probe() {
   out="$( cd "$KIT" && python3 -c "
 import json, sys
 sys.stdout.write(json.dumps({'response': sys.argv[1]}))
-" "$reply" | python3 nudge-reply.py 2>/dev/null )"
-  if printf '%s' "$out" | grep -q 'followup_message'; then spoken="spoken"; else spoken="silent"; fi
+" "$reply" | nudge_note )"
+  if [ -n "$out" ]; then spoken="spoken"; else spoken="silent"; fi
   if [ "$spoken" = "$want" ]; then
     printf '  PASS  %-46s %s\n' "$label" "$spoken"
     PASS=$((PASS + 1))
@@ -1062,6 +1110,33 @@ if grep -q $'\tnudge-reply.py\tnudge\tit does not start with TLDR' "$KIT/decisio
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s missing from decisions.log\n' "a spoken nudge is logged"
+  FAIL=$((FAIL + 1))
+fi
+# **The note reaches the agent once, and never the reader.** Measured in projectHook on 2026-12-04: the reader saw
+# each nudge as a message of their own, twice in nine seconds, and asked for it to stop.
+rm -f "$KIT/reads.log"
+bad_reply='{"response":"a reply with no heading at all"}'
+stdout_of_nudge="$(printf '%s' "$bad_reply" | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
+printf '{"prompt":"what next"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+kept_over_prompt="$(grep -c '^ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
+printf '{"prompt":"and then"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+kept_without_tool="$(grep -c '^ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
+first_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/x.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
+second_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/y.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
+printf '{"response":"a first bad reply"}' | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
+printf '{"response":"TLDR: x\\n%s"}' "$(printf 'w%.0s ' $(seq 1 200))" | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
+newest="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note())' 2>/dev/null )"
+rm -f "$KIT/reads.log"
+if [ -z "$stdout_of_nudge" ] && [ "$kept_over_prompt" = 1 ] && [ "$kept_without_tool" = 1 ] \
+   && grep -q 'does not start with TLDR' <<< "$first_call" && grep -q 'additional_context' <<< "$first_call" \
+   && ! grep -q 'replying rules' <<< "$second_call" \
+   && grep -q 'words' <<< "$newest" && ! grep -q 'does not start with TLDR' <<< "$newest"; then
+  printf '  PASS  %-46s silent; kept; once; newest wins\n' "a broken rule is a private note to the agent"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s stdout=[%s] kept=%s/%s first=[%s] second=[%s] newest=[%s]\n' \
+    "a broken rule is a private note to the agent" "$stdout_of_nudge" "$kept_over_prompt" "$kept_without_tool" \
+    "$(head -c 80 <<< "$first_call")" "$(head -c 80 <<< "$second_call")" "$(head -c 80 <<< "$newest")"
   FAIL=$((FAIL + 1))
 fi
 
@@ -1127,6 +1202,20 @@ else
   printf '  FAIL  %-46s exit %s: %s\n' "what the documents leave out is listed" "$gap_exit" "$(tr '\n' ' ' <<< "$listed" | head -c 200)"
   FAIL=$((FAIL + 1))
 fi
+# **A dated folder belongs to the folder above it.** Measured in organization: `data/backups/uploads/` was named, and
+# each night's folder was listed again, so `Update Architecture` could never finish (projecthook issue #1).
+mkdir -p "$GAPS/data/backups/20261128" "$GAPS/data/backups/2026-11-29" "$GAPS/runs/20261130"
+printf '<p>\n' > "$GAPS/data/backups/20261128/a.html"; printf '<p>\n' > "$GAPS/data/backups/2026-11-29/b.html"
+printf '<p>\n' > "$GAPS/runs/20261130/c.html"
+printf '\n`data/backups/` holds the nightly copies.\n' >> "$GAPS/.cursor/docs/FLOW.md"
+listed="$(python3 "$KIT/check-drift.py" "$GAPS" 2>&1)"
+if ! grep -q '2026' <<< "$listed" && grep -qF '`runs/`' <<< "$listed"; then
+  printf '  PASS  %-46s named parent silent, unnamed one line\n' "dated folders fold into the folder above"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "dated folders fold into the folder above" "$(tr '\n' ' ' <<< "$listed" | head -c 200)"
+  FAIL=$((FAIL + 1))
+fi
 
 # **The reply Cursor hands over is judged, not the record with the reasoning in it.** Measured in airouter
 # (2026-12-04): a reply of about 120 words was nudged as 175, because the transcript record holds the agent's
@@ -1148,9 +1237,9 @@ PY
 printf '{"hook_event_name":"afterAgentResponse","conversation_id":"c1","generation_id":"g1","text":"TLDR: Short answer.\\nExample: one case."}' \
   | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
 saved_ok="$(printf '{"hook_event_name":"stop","conversation_id":"c1","generation_id":"g1","transcript_path":"%s"}' "$SAVED" \
-  | python3 "$KIT/nudge-reply.py" 2>&1)"
+  | nudge_note)"
 saved_other="$(printf '{"hook_event_name":"stop","conversation_id":"c1","generation_id":"g2","transcript_path":"%s"}' "$SAVED" \
-  | python3 "$KIT/nudge-reply.py" 2>&1)"
+  | nudge_note)"
 if ! grep -q 'words' <<< "$saved_ok" && grep -q 'reply source' "$KIT/decisions.log" && grep -q 'words' <<< "$saved_other"; then
   printf '  PASS  %-46s saved text judged; another turn falls back\n' "the reply Cursor hands over is judged"
   PASS=$((PASS + 1))
@@ -1173,7 +1262,7 @@ check_claim() {
   local got
   # The journal's path is fixed beside the hooks, so the test writes exactly that file — writing a
   # different one would pass while proving nothing.
-  printf '%s\n' "$@" > "$KIT/reads.log"
+  printf '%b\n' "$@" > "$KIT/reads.log"
   got="$( cd "$KIT" && python3 -c "
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('nudge', 'nudge-reply.py')
@@ -1204,8 +1293,18 @@ check_claim "'I have not verified the fix' -> quiet" quiet \
   "TLDR: I have not verified the fix yet, and I didn't confirm that it works." \
   "Read\t/tmp/x.md"
 check_claim "a denial, then a real claim -> nudge" nudge \
-  "TLDR: I did not see the log, but I verified it works." \
-  "Read\t/tmp/x.md"
+  "TLDR: I did not see the log, but I verified it works."
+# **A search backs "I checked"; only a command backs a test result.** Measured in projectHook on 2026-12-04: a finding
+# made with the search tool was nudged twice, 9 seconds apart, because only `Shell` rows counted.
+check_claim "'I checked' after a search this turn -> quiet" quiet \
+  "TLDR: I checked the gate: a restart is the only trigger." \
+  "Grep\t/x/gate-release.py"
+check_claim "'0 failed' after only a search -> nudge" nudge \
+  "TLDR: The suite has 0 failed." \
+  "Grep\t/x/verify.sh"
+check_claim "'0 failed' after a command -> quiet" quiet \
+  "TLDR: The suite has 0 failed." \
+  "Shell\tbash verify.sh"
 
 # **Replies are in English; a gloss or a quoted log is not a Chinese reply.** Measured on a Mac: the agent answered
 # a Chinese reader in Chinese. The check of `2026-11-25.44` called one Chinese character a violation and was
@@ -1278,7 +1377,7 @@ sys.stdout.write(json.dumps({
   'reader_words': 'what has been done',
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if printf '%s' "$spoken" | grep -q 'CHANGELOG.md'; then
   printf '  PASS  %-46s spoken\n' "history ask without CHANGELOG -> nudge"
   PASS=$((PASS + 1))
@@ -1294,7 +1393,7 @@ sys.stdout.write(json.dumps({
   'reader_words': 'what has been done',
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if [ -z "$quiet" ]; then
   printf '  PASS  %-46s quiet\n' "history ask with CHANGELOG open -> quiet"
   PASS=$((PASS + 1))
@@ -1310,7 +1409,7 @@ sys.stdout.write(json.dumps({
   'reader_words': 'hi',
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if [ -z "$quiet" ]; then
   printf '  PASS  %-46s quiet\n' "hi does not require CHANGELOG"
   PASS=$((PASS + 1))
@@ -1522,7 +1621,7 @@ sys.stdout.write(json.dumps({
   'response': 'TLDR: plan.\n\n### body\nline2\nline3\nline4\n',
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if printf '%s' "$spoken" | grep -q 'Example:'; then
   printf '  PASS  %-46s spoken\n' "no Example after TLDR -> nudge"
   PASS=$((PASS + 1))
@@ -1536,7 +1635,7 @@ sys.stdout.write(json.dumps({
   'response': 'TLDR: pick one.\nExample: Mina → ok\n\nA. Fast\nB. Slow\n',
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if printf '%s' "$spoken" | grep -q 'what happens'; then
   printf '  PASS  %-46s spoken\n' "A/B without scenario -> nudge"
   PASS=$((PASS + 1))
@@ -1556,7 +1655,7 @@ sys.stdout.write(json.dumps({
   ),
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if [ -z "$quiet" ]; then
   printf '  PASS  %-46s quiet\n' "TLDR+Example+when→what A/B -> quiet"
   PASS=$((PASS + 1))
@@ -1570,7 +1669,7 @@ sys.stdout.write(json.dumps({
   'response': 'TLDR: hi',
   'transcript_path': '',
 }))
-" | python3 nudge-reply.py 2>/dev/null )"
+" | nudge_note )"
 if [ -z "$quiet" ]; then
   printf '  PASS  %-46s quiet\n' "short hi needs no Example"
   PASS=$((PASS + 1))
@@ -1914,6 +2013,33 @@ KITDIR="$READGATE/.cursor/hooks" check "the template's placeholder is no term ->
 sed_i '/^- Searched: /d' "$READGATE/.cursor/docs/WORKFLOW.md"
 sr_journal $'Search\tcartTotal'
 KITDIR="$READGATE/.cursor/hooks" check "no Searched line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
+
+# **The release reset's placeholder does not empty a written plan.** Measured in organization: plan lines written
+# above the placeholder the reset left were refused as "Fill in What I understood".
+printf '\n### Last release (r1)\n- Tested: a -> b\n\n- (not written yet)\n' >> "$READGATE/.cursor/docs/WORKFLOW.md"
+sr_journal $'Search\tfixture'
+KITDIR="$READGATE/.cursor/hooks" check "plan lines beside the placeholder -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+python3 - "$READGATE/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+head, _, _ = path.read_text().partition("## What I understood")
+path.write_text(head + "## What I understood\n\n### Last release (r1)\n- Tested: a -> b\n\n- (not written yet)\n")
+PY
+KITDIR="$READGATE/.cursor/hooks" check "the placeholder alone -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
+# **A `<` inside a real claim is not the template's hint.** Measured in organization: a `Read:` line quoting `<img>`
+# was refused six times with "names architecture.md but not what you read in it" — the wrong reason.
+sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md — invariants, the `<img>` rule; FLOW.md — traces/' "$READGATE/.cursor/docs/WORKFLOW.md"
+sed_i 's/^- Docs: .*$/- Docs: ARCHITECTURE.md — the `<img>` note/' "$READGATE/.cursor/docs/WORKFLOW.md"
+KITDIR="$READGATE/.cursor/hooks" check "Read and Docs lines quoting <img> -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>/' "$READGATE/.cursor/docs/WORKFLOW.md"
+KITDIR="$READGATE/.cursor/hooks" check "the Read hint left as written -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 # The journal: a `Grep` writes its path as before and its pattern on a separate `Search` line — and a `Search`
@@ -3878,7 +4004,7 @@ else
   FAIL=$((FAIL + 1))
 fi
 sv_nudge() { python3 -c 'import json, sys; print(json.dumps({"response": sys.argv[1]}))' "$1" \
-  | python3 "$SV/.cursor/hooks/nudge-reply.py" 2>&1; }
+  | nudge_note "$SV/.cursor/hooks"; }
 sv_reply="$(sv_nudge 'TLDR: the plan is ready.')"
 if grep -q 'it does not open with the setup warning' <<< "$sv_reply" && grep -q 'SETUP NOT FINISHED: STEP 3' <<< "$sv_reply"; then
   printf '  PASS  %-46s nudged, lines given\n' "a reply without the warning is nudged"
@@ -4147,6 +4273,55 @@ module.record_deploy(Path('.'), '', '2026-01-02 09:00', svn.revision(Path('.')))
     FAIL=$((FAIL + 1))
   fi
   cp "$PROBE/svn.conf.saved" "$SV/.cursor/svn.conf"
+  # **Where nothing is restarted, the commit is the release.** The reader: "other computer project which installed
+  # your hook doesnt do release" — a Mac, or a site served from its files, never runs `systemctl restart`.
+  sv_commit() {  # sv_commit <event> <command> [units folder]: the permission the gate gives a commit
+    ( cd "$SV" && python3 -c "
+import contextlib, importlib.util, io, json, sys
+from pathlib import Path
+sys.path.insert(0, '.cursor/hooks')
+import hookkit
+if sys.argv[3]:
+    hookkit.UNIT_DIRS = (Path(sys.argv[3]),)
+hookkit.read_payload = lambda: {'hook_event_name': sys.argv[1], 'command': sys.argv[2], 'cwd': str(Path.cwd())}
+spec = importlib.util.spec_from_file_location('g', '.cursor/hooks/gate-release.py')
+module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+printed = io.StringIO()
+with contextlib.redirect_stdout(printed):
+    module.main()
+answers = [json.loads(line) for line in printed.getvalue().splitlines() if line.startswith('{')]
+print(answers[-1].get('permission', 'allow') if answers else 'allow')
+" "$1" "$2" "${3:-}" 2>&1 )
+  }
+  sed_i 's/^Phase: .*/Phase: IMPLEMENT/' "$SV/.cursor/docs/WORKFLOW.md"
+  before_unready="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship")"
+  sed_i 's/^Phase: .*/Phase: VERIFY/' "$SV/.cursor/docs/WORKFLOW.md"
+  before_ready="$(sv_commit beforeShellExecution "cd $SV && python3 .cursor/hooks/svn.py commit -m ship")"
+  mkdir -p "$PROBE/sv-units"
+  printf '[Service]\nWorkingDirectory=%s\nExecStart=/usr/bin/python3 %s/app/main.py\n' "$SV" "$SV" > "$PROBE/sv-units/svnproj.service"
+  with_service="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship" "$PROBE/sv-units")"
+  sv_commit afterShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship" >/dev/null
+  failed_commit_kept="$(grep -c '^Phase: VERIFY$' "$SV/.cursor/docs/WORKFLOW.md")"
+  commit_out="$commit_out$(python3 "$KIT/svn.py" commit "$SV" -m "release 3" 2>&1)"
+  sv_commit afterShellExecution "cd $SV && python3 .cursor/hooks/svn.py commit -m 'release 3'" >/dev/null
+  released_rev="$(svnversion -c "$SV" 2>/dev/null | tr -cs '0-9' '\n' | grep . | tail -1)"
+  recorded="$(grep -c "^Release: r$released_rev\$" "$SV/.cursor/docs/WORKFLOW.md")"
+  reset="$(grep -c '^Phase: PLAN$' "$SV/.cursor/docs/WORKFLOW.md")"
+  before_docs="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m 'workflow reset'")"
+  commit_out="$commit_out$(python3 "$KIT/svn.py" commit "$SV" -m "workflow reset" 2>&1)"
+  sv_commit afterShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m 'workflow reset'" >/dev/null
+  rereleased="$(grep -c '^Release: r' "$SV/.cursor/docs/WORKFLOW.md")"
+  if [ "$before_unready" = deny ] && [ "$before_ready" = ask ] && [ "$with_service" = allow ] \
+     && [ "$failed_commit_kept" = 1 ] && [ "$recorded" = 1 ] && [ "$reset" = 1 ] \
+     && [ "$before_docs" = allow ] && [ "$rereleased" = 1 ]; then
+    printf '  PASS  %-46s deny, ask; recorded once\n' "with no service, the commit is the release"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s unready=%s ready=%s service=%s failed=%s recorded=%s/r%s reset=%s docs=%s rereleased=%s\n' \
+      "with no service, the commit is the release" "$before_unready" "$before_ready" "$with_service" \
+      "$failed_commit_kept" "$recorded" "$released_rev" "$reset" "$before_docs" "$rereleased"
+    FAIL=$((FAIL + 1))
+  fi
   if grep -qF "$SVN_PW" <<< "$sv_out$wrong_out$checkout_out$risky_out$scan_out$commit_out$log_out$diff_out$revert_out$gate_out$(cat "$SV/.cursor/hooks/decisions.log" 2>/dev/null)"; then
     printf '  FAIL  %-46s printed\n' "the password reaches no output and no log"
     FAIL=$((FAIL + 1))

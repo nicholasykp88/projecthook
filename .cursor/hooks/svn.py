@@ -284,6 +284,54 @@ def release_problem(project: Path) -> str:
             "`python3 .cursor/hooks/svn.py commit -m \"<release>\"` first")
 
 
+def pending_code(project: Path) -> list[str]:
+    """The product code files `svn status` lists as not committed, new folders looked into. For `gate-release.py`.
+
+    Product code is `is_product_code()`, so a commit of documents or of the kit's `.cursor/` files is never a
+    release. [] when there is no working copy to ask.
+    """
+    if not configured(project) or not is_working_copy(project) or shutil.which("svn") is None:
+        return []
+    outcome = run(project, None, ["svn", "status"], server=False, timeout=LOCAL_TIMEOUT)
+    if outcome.code != 0:
+        return []
+    found: list[str] = []
+    for line in outcome.output.splitlines():
+        if len(line) < 9 or line.startswith(("Performing status", "X ")):
+            continue
+        path = project / line[8:].strip()
+        files = [inner for inner in path.rglob("*") if inner.is_file()] if path.is_dir() else [path]
+        found += [file.relative_to(project).as_posix() for file in files if is_product_code(file.relative_to(project))]
+    return found
+
+
+def committed_code(project: Path) -> list[str]:
+    """The product code files the newest commit in this working copy changed. Local: `svn status -v`.
+
+    After a commit `gate-release.py` cannot see what was pending any more; each file's last-changed revision says
+    which files that commit carried.
+    """
+    newest = revision(project)
+    if not newest:
+        return []
+    outcome = run(project, None, ["svn", "status", "-v"], server=False, timeout=LOCAL_TIMEOUT)
+    if outcome.code != 0:
+        return []
+    found: list[str] = []
+    for line in outcome.output.splitlines():
+        # `        12       11 tester       app/main.py`: flags, working revision, last change, author, path.
+        words = line[9:].split(None, 3) if len(line) > 9 else []
+        if len(words) == 4 and words[1] == newest and is_product_code(Path(words[3])):
+            found.append(words[3])
+    return found
+
+
+def is_product_code(relative: Path) -> bool:
+    """Product code by the walker's rule: `hookkit.CODE_SCAN_SUFFIXES`, nothing under `CODE_SCAN_SKIP`."""
+    return (relative.suffix.lower() in hookkit.CODE_SCAN_SUFFIXES
+            and not any(part in hookkit.CODE_SCAN_SKIP for part in relative.parts))
+
+
 def revision(project: Path) -> str:
     """The newest committed revision in the working copy, or "" when there is none. Local: `svnversion -c`."""
     if not configured(project) or not is_working_copy(project):

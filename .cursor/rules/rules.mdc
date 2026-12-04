@@ -32,7 +32,7 @@ part. A project that has no document for a job is not asked for one.
 | **debug a reported fault** | the journal for the reported window, then the flow file's trace for that feature | the design file's "things that have bitten us" list, if it was a new trap |
 | **add a test** | `AGENTS.md` "Testing" — the safe instance and the exact command | the test file; `WORKFLOW.md` `Tested:` |
 | **instrument an event** | the design file's logging section — which logger, what may be written | the code; `WORKFLOW.md` `Log:` |
-| **release / restart** | `AGENTS.md` "Every change ships as a release" | the release stamp, the Release page, the design file's stamp; then `svn.py commit` — the restart waits until nothing is uncommitted |
+| **release / restart** | `AGENTS.md` "Every change ships as a release" | the release stamp, the Release page, the design file's stamp; then `svn.py commit` — the restart waits until nothing is uncommitted; where no service runs the project (a Mac, a site served from its files), that commit is the release and gets the same checks |
 | **propose new work** | the backlog `AGENTS.md` names, if any — it may already be agreed and deferred | that file |
 | **change a hook** | `.cursor/hooks/README.md` — what each hook does; projectHook's `.cursor/docs/ARCHITECTURE.md` — why, with the measured evidence | that README's table row; projectHook's ARCHITECTURE.md, if a lesson is new |
 | **judge whether a rule applies** | `.cursor/rules/principles.mdc` — the evidence behind each principle | nothing; it is reference |
@@ -107,8 +107,9 @@ part. A project that has no document for a job is not asked for one.
 - **Keep it under 70 lines and 150 words — enforced.** You cannot count words while writing, so follow this shape:
   **TLDR** at most 2 sentences · **Example** 1–2 sentences · then **at most 4 short sentences or bullets**
   (lettered options take their place: one line each, plus `My pick:`) · **Risk** 1 sentence · **What you do next**
-  1–3 lines. It lands near 110 words. `nudge-reply.py` sends a reply back past 180 words — a whole turn spent on
-  length; measured, the misses after `.101` were 165–214. Words in code blocks do not count; a plan that asks the
+  1–3 lines. It lands near 110 words. Past 180 words `nudge-reply.py` leaves you a note; measured, the misses
+  after `.101` were 165–214. **A broken reply rule comes back as a private note** at your next tool call — the
+  reader does not see it, so follow it and do not mention it. Words in code blocks do not count; a plan that asks the
   reader to type `approve` may run longer, still under 70 lines. Say it the way you would say it out loud: short sentences,
   everyday words, no list of numbers nobody asked for. Not `Tests: 424 passed, 0 failed; drift 0; 20 traces, 4 with
   lists.` but `Done. Tests pass. Bot and newbot are updated.` Measured: the median organization reply ran 236
@@ -119,8 +120,10 @@ part. A project that has no document for a job is not asked for one.
   `nudge-reply.py` asks for a correction when those asks are answered without the matching open.
 - **`Update Architecture` keeps the documents whole — enforced.** When the reader types it, run
   `python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in `.cursor/docs/install-mustdo.txt`: fix each stale
-  claim, describe each place it lists as not in the documents, or name it once as not ours. Documents only, so no
-  plan or `approve`. `nudge-reply.py` asks again when the list never ran. Measured: Generate left organization's
+  claim, describe each place it lists as not in the documents, or name it once as not ours. Write the plan lines
+  in `WORKFLOW.md` first (Asked, Reused, Security, Edge, Traces, Read, Searched, Docs) — documents need the plan,
+  only code needs `approve`. Measured: organization's agent read "no plan" and was refused 13 times.
+  `nudge-reply.py` asks again when the list never ran. Measured: Generate left organization's
   `static/events.js` and newbot's `mcp/stealth_init.js` out, and nothing went back for them.
 - **`update projecthook` updates the kit — enforced.** When the reader types it, print `.cursor/hooks/VERSION`,
  run this one line with `<root>` = this project's folder — it ends with the check, so run it as one command,
@@ -130,8 +133,8 @@ part. A project that has no document for a job is not asked for one.
  any file kept as a copy. No plan or `approve` is needed. Only the bare message counts — a sentence that
  mentions the phrase is not the command. In the kit's own source (projectHook) it means: release, then
  `install.sh --force /scripts` from the local folder. `nudge-reply.py` asks again when no `install.sh --force` ran.
-- **Claim a check only in a turn that ran it.** "I verified", "N passed", "0 failed" in a reply with no command
-  run this turn gets a correction request from `nudge-reply.py`. Run the command, or say it was not run.
+- **Claim a check only in a turn that ran it.** "N passed", "0 failed" with no command run this turn, or "I
+  verified" with no command, search or file read, gets a note from `nudge-reply.py`. Run it, or say it was not run.
 - **Always reply in English** — even when the reader writes Chinese, and whatever language the code or logs
   are in. A Word Wise gloss is the one place for Chinese. `nudge-reply.py` asks for an English reply when
   Chinese is 20% or more of the reply's letters outside code.

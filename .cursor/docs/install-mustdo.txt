@@ -257,6 +257,8 @@ TYPE  Update Architecture  in the project's chat, any time. The AI runs this; yo
 ========================================== COPY FROM HERE ==========================================
 The documents in .cursor/docs/ have fallen behind the code. Bring them up to date — documents only, no code.
 
+0. First fill "## What I understood" in WORKFLOW.md: Asked, Reused, Security, Edge, Traces, Read, Searched, Docs.
+   Documents need these lines; only code needs my `approve`, so do not wait for it.
 1. Run:  python3 .cursor/hooks/check-drift.py .
 2. Fix each stale claim it prints first (a wrong line count, a citation past the end of a file, a function the
    file does not define, a missing `## Contents` line).

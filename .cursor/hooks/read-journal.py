@@ -88,11 +88,19 @@ def main() -> int:
         hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
         record_code_written_by_shell()
-    told = kit_note_for_agent()
+    told = [note for note in (reply_note_for_agent(), kit_note_for_agent()) if note]
     if told:
-        print(json.dumps({"permission": "allow", "additional_context": told}))
+        print(json.dumps({"permission": "allow", "additional_context": "\n\n".join(told)}))
         return 0
     return hookkit.allow()
+
+
+def reply_note_for_agent() -> str:
+    """The reply checker's note about the previous reply, once; otherwise ""."""
+    note = hookkit.pending_reply_note()
+    if note:
+        hookkit.log_line(hookkit.JOURNAL, "ReplyNoteSent\t")
+    return note
 
 
 def kit_note_for_agent() -> str:

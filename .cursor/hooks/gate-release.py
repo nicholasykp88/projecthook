@@ -30,6 +30,11 @@ Without the first, the state file is a note to self — written when convenient,
 working copy with uncommitted paths is refused, and the revision is written into `Release:` after the restart
 ran. Both come from `svn.py` and are local commands; a project with no `url` in `svn.conf` is reported by
 `install.sh`, not refused here.
+
+**Where nothing is restarted, the commit is the release.** A project no systemd unit on this computer belongs to
+(`has_service()`) — a Mac, a site served from its files — releases by `svn.py commit`. A commit that carries
+product code gets the same checks, minus "nothing uncommitted", and is put to the reader; after it ran, it is
+recorded the same way. A commit of documents only is never a release.
 """
 
 from __future__ import annotations
@@ -60,6 +65,8 @@ HOOKS = Path(__file__).resolve().parent
 COMMAND_SEPARATOR = re.compile(r"&&|\|\||[;&\n]")
 RESTART_VERB = re.compile(r"\b(?:restart|start|reload)\b", re.I)
 WORD = re.compile(r"[A-Za-z][\w@.-]*")
+# `svn.py commit`, the script's path, and the words after it up to the next command.
+SVN_COMMIT = re.compile(r"(?P<script>[^\s'\";&|]*svn\.py)\s+commit\b(?P<rest>[^;&|\n]*)")
 
 # A declared doc check is given this long before it is reported as failed rather than waited on. The
 # gate itself is registered with `timeout: 10`, so a slower check would be killed by the caller first
@@ -292,18 +299,29 @@ def saved_snapshot(project: Path) -> dict[str, str]:
     return found
 
 
+def last_deploy(project: Path) -> float | None:
+    """When the gate last recorded a release, as epoch seconds, or None when it never has."""
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return None
+    found = re.search(r"^Last deploy:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", text, re.M)
+    if not found:
+        return None
+    try:
+        return datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").timestamp()
+    except ValueError:
+        return None
+
+
 def code_changed_since_deploy(project: Path) -> list[Path]:
     """The product code files newer than the last deploy recorded in the state file.
 
     Uses file times rather than a second hash store: `Last deploy` is already written by the gate, so this
     adds no state. A project with no recorded deploy is not judged — there is nothing to compare to.
     """
-    found = re.search(r"^Last deploy:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", hookkit.state_path(project).read_text(errors="replace"), re.M)
-    if not found:
-        return []
-    try:
-        when = datetime.strptime(found.group(1), "%Y-%m-%d %H:%M").timestamp()
-    except ValueError:
+    when = last_deploy(project)
+    if when is None:
         return []
     return hookkit.code_changed_since(project, when)
 
@@ -571,8 +589,11 @@ def untested_edges(project: Path) -> list[str]:
     return problems
 
 
-def verdict(project: Path) -> dict[str, str]:
-    """Allow or deny, with a sentence saying what is missing."""
+def verdict(project: Path, committing: bool = False) -> dict[str, str]:
+    """Allow or deny, with a sentence saying what is missing.
+
+    `committing` is the release by `svn.py commit`: the commit itself empties `svn status`, so that check is skipped.
+    """
     where = project.name + "/" + hookkit.STATE_FILE
     phase = hookkit.read_state(project)
 
@@ -849,7 +870,7 @@ def verdict(project: Path) -> dict[str, str]:
 
     # **Last, because it is the one a commit fixes:** every line above changes files, and each change would
     # need committing again. A restart runs what is on disk, so what is on disk must be what SVN holds.
-    uncommitted = svn.release_problem(project)
+    uncommitted = "" if committing else svn.release_problem(project)
     if uncommitted:
         return {
             "permission": "deny",
@@ -897,6 +918,111 @@ def named_project(segments: list[str]) -> Path | None:
     return None
 
 
+def committed_project(command: str, payload: dict) -> Path | None:
+    """The governed project an `svn.py commit` in `command` commits, or None.
+
+    The folder after `commit` when one is given, else the project that `svn.py` copy belongs to — as `svn.py`
+    itself decides. A relative path starts at the command's last `cd`, else the payload's cwd.
+    """
+    found = SVN_COMMIT.search(command)
+    if found is None:
+        return None
+    cwd = payload.get("cwd")
+    start = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
+    moves = hookkit.CHANGE_DIR.findall(command[:found.start()])
+    base = start / moves[-1] if moves else start
+    try:
+        words = shlex.split(found.group("rest"))
+    except ValueError:
+        words = found.group("rest").split()
+    folders: list[str] = []
+    skip_next = False
+    for word in words:
+        if skip_next:
+            skip_next = False
+        elif word in ("-m", "-r"):
+            skip_next = True
+        elif not word.startswith("-"):
+            folders.append(word)
+    script = Path(found.group("script")).expanduser()
+    try:
+        if folders:
+            project = (base / folders[0]).resolve()
+        else:
+            project = (script if script.is_absolute() else base / script).resolve().parents[2]
+    except (OSError, ValueError, IndexError):
+        return None
+    return project if hookkit.governed(project) else None
+
+
+def has_service(project: Path) -> bool:
+    """Whether a systemd unit on this computer belongs to `project`. None can on a computer without systemd."""
+    for folder in hookkit.UNIT_DIRS:
+        try:
+            unit_files = sorted(folder.glob("*.service"))
+        except OSError:
+            continue
+        if any(hookkit.unit_owner(unit_file) == project for unit_file in unit_files):
+            return True
+    return False
+
+
+def commit_release(project: Path, payload: dict) -> int:
+    """The release of a project with no service: its `svn.py commit` is checked and recorded like a restart.
+
+    The reader: "other computer project which installed your hook doesnt do release", then "once approve need
+    release svn". A project served straight from its files (a Mac under MAMP, a static site) never restarts
+    anything, so before this its releases were never checked or written down.
+    """
+    if payload.get("hook_event_name") == "afterShellExecution":
+        # **Recorded only when this commit carried code that the last release did not.** A failed commit leaves files
+        # uncommitted; "nothing to commit" leaves the previous release as the newest revision, already recorded.
+        when = last_deploy(project)
+        if not svn.committed_code(project) or (when is not None and not code_changed_since_deploy(project)):
+            return hookkit.allow()
+        result = verdict(project)
+        if result["permission"] != "allow":
+            hookkit.record("not recorded", f"{project.name}: {result['user_message']}")
+            return hookkit.allow()
+        record_release(project)
+        return hookkit.allow()
+    result = verdict(project, committing=True)
+    if result["permission"] != "allow":
+        return hookkit.deny(
+            result["user_message"],
+            result["agent_message"] + f" {project.name} has no service on this computer, so this commit is its "
+            "release and needs the same paperwork a restart does.",
+        )
+    stamp = read_config_release(project)
+    release = f" as release {stamp}" if stamp else ""
+    return hookkit.ask(
+        f"{newer_kit_note()}Commit {project.name}{release}? It has no service here, so this commit is the release. "
+        "Its paperwork is complete: approval, restatement, test and log line were checked, and the stamps, "
+        "release page and changelog wherever the project keeps them.",
+        "The release checks passed; the commit is now the reader's decision. It is recorded only if they allow it "
+        "and nothing is left uncommitted.",
+    )
+
+
+def record_release(project: Path) -> None:
+    """Write down a release that went out: the stamp, the SVN revision, the document hashes, and a fresh task."""
+    stamp = read_config_release(project)
+    revision = svn.revision(project)
+    record_deploy(project, stamp, datetime.now().strftime("%Y-%m-%d %H:%M"), revision)
+    # The document hashes describe the project as it is *at this release*, which is what the next
+    # deploy compares against. Written here and nowhere else, so they cannot be set by hand.
+    record_documents(project)
+    reset_for_next_task(project)
+    committed = f" svn r{revision}" if revision else ""
+    hookkit.record("released", f"{project.name} {stamp or '(no stamp)'}{committed} recorded; the task in {hookkit.STATE_FILE} is reset")
+    # **The agent learns of a newer kit from the reply check, not from this hook's answer.** Measured in
+    # organization release 226: an allowed restart shows the agent only the command's output, so `.92`'s
+    # request in `agent_message` never arrived. `nudge-reply.py` reads this line.
+    note = newer_kit_note()
+    if note:
+        hookkit.log_line(hookkit.JOURNAL, f"KitNote\t{note}")
+
+
 def main() -> int:
     payload = hookkit.read_payload()
 
@@ -906,7 +1032,14 @@ def main() -> int:
     if refusal is not None:
         return refusal
 
-    segments = restart_segments(str(payload.get("command")))
+    command = str(payload.get("command"))
+    if not SVN_MISSING:
+        committed = committed_project(command, payload)
+        after = payload.get("hook_event_name") == "afterShellExecution"
+        # Before the commit, it is a release when it carries code; after it, `commit_release` asks the revision.
+        if committed is not None and not has_service(committed) and (after or svn.pending_code(committed)):
+            return commit_release(committed, payload)
+    segments = restart_segments(command)
     if not segments:
         return hookkit.allow()
     if SVN_MISSING:
@@ -927,21 +1060,7 @@ def main() -> int:
         if result["permission"] != "allow":
             hookkit.record("not recorded", f"{project.name}: {result['user_message']}")
             return hookkit.allow()
-        stamp = read_config_release(project)
-        revision = svn.revision(project)
-        record_deploy(project, stamp, datetime.now().strftime("%Y-%m-%d %H:%M"), revision)
-        # The document hashes describe the project as it is *at this release*, which is what the next
-        # deploy compares against. Written here and nowhere else, so they cannot be set by hand.
-        record_documents(project)
-        reset_for_next_task(project)
-        committed = f" svn r{revision}" if revision else ""
-        hookkit.record("released", f"{project.name} {stamp or '(no stamp)'}{committed} recorded; the task in {hookkit.STATE_FILE} is reset")
-        # **The agent learns of a newer kit from the reply check, not from this hook's answer.** Measured in
-        # organization release 226: an allowed restart shows the agent only the command's output, so `.92`'s
-        # request in `agent_message` never arrived. `nudge-reply.py` reads this line.
-        note = newer_kit_note()
-        if note:
-            hookkit.log_line(hookkit.JOURNAL, f"KitNote\t{note}")
+        record_release(project)
         return hookkit.allow()
 
     if project is None:

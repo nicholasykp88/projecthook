@@ -88,7 +88,6 @@ CODE_PATH = re.compile(r"[\w./~-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|sql|ya?ml|ip
 REDIRECT_TO = re.compile(r"(?<![\d&>-])>>?(?![=&>])\s*['\"]?([^\s'\"|&;<>()]+)")
 TEE_TO = re.compile(r"\btee\s+(?:-a\s+)?['\"]?([^\s'\"|&;<>()]+)")
 COPY_TO = re.compile(r"\b(?:cp|mv|install)\b([^|&;\n]*)$", re.M)
-CHANGE_DIR = re.compile(r"(?:^|[;&|]\s*)\s*cd\s+['\"]?([^\s'\";&|]+)", re.M)
 
 
 def shell_code_targets(command: str, payload: dict) -> list[Path]:
@@ -103,7 +102,7 @@ def shell_code_targets(command: str, payload: dict) -> list[Path]:
             named.append(words[-1].strip("'\""))
     cwd = payload.get("cwd")
     start = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
-    moves = CHANGE_DIR.findall(command)
+    moves = hookkit.CHANGE_DIR.findall(command)
     base = start / moves[-1] if moves else start
     targets: list[Path] = []
     for name in named:
@@ -474,8 +473,8 @@ def updated_claim(project: Path) -> str:
         # **The skeleton's own hint must not satisfy this.** Measured: the line
         # `- Docs: <file> — <what this change writes there>` sits in every new `WORKFLOW.md`, and a
         # check for the prefix alone accepted it as a real claim — so the gate passed on the placeholder
-        # it was meant to replace. A claim has no `<angle bracket>` left in it.
-        if "<" in written:
+        # it was meant to replace. A `<` inside a real claim (`the <img> note`) is not the hint.
+        if hookkit.is_skeleton(written):
             continue
         return "claimed"
     return "missing"
@@ -926,7 +925,7 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
                if not SECTION_CLAIM.search(claim_for_document(claim_text, name))
                # The skeleton's `<the sections you used>` is a placeholder, not a claim. Measured: the
                # hint line in every new WORKFLOW.md satisfied the section test by containing a separator.
-               or "<" in claim_for_document(claim_text, name)]
+               or hookkit.is_skeleton(claim_for_document(claim_text, name))]
     if unnamed:
         where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         listed = ", ".join(f"`{name}`" for name in unnamed)

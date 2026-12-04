@@ -9,7 +9,8 @@ understand is a guardrail people switch off.
 So the rules are the same for every project, and the *project* is derived from the work itself:
 
 - an **edit** belongs to the project its path sits in;
-- a **service restart** belongs to the project whose directory name matches the unit.
+- a **service restart** belongs to the project whose directory name matches the unit, else the one holding the
+  unit's file or the folders it runs from.
 
 **A project is governed only if it carries a `WORKFLOW.md`.** That is the whole opt-in: drop the file
 in and the ritual applies; do not, and nothing is blocked. No configuration to keep in step, and no
@@ -136,6 +137,14 @@ def project_of_unit(unit: str) -> Path | None:
         prefix = name[:cut]
         if prefix and (ROOT / prefix).is_dir():
             return ROOT / prefix
+    # **A unit named for nothing here is found by where it lives and runs.** Measured in airouter on 2026-12-04:
+    # `openapi` and `ai-watcher` are named for no folder, so nine restarts of airouter's code were asked as
+    # "no enrolled project owns this" and never checked. Their unit files are links into `/scripts/airouter`.
+    for folder in UNIT_DIRS:
+        for candidate in (name, f"{name}.service"):
+            owner = unit_owner(folder / candidate) if (folder / candidate).is_file() else None
+            if owner is not None:
+                return owner
     # **A workspace whose root is itself the project does not know about other projects.** When this
     # folder is opened on its own, there are no subfolders to match, so a naive fallback claims every
     # unit — and that is a guard blocking a neighbour's work, the exact failure this kit was built to
@@ -153,6 +162,31 @@ def project_of_unit(unit: str) -> Path | None:
     # refused for a project called `alpha`.
     if _plain(ROOT.name) and _plain(name).startswith(_plain(ROOT.name)):
         return ROOT
+    return None
+
+
+# Where systemd keeps unit files. On a computer without systemd (a Mac) neither exists, so no project has a service.
+UNIT_DIRS = (Path("/etc/systemd/system"), Path("/lib/systemd/system"))
+UNIT_PATH_LINE = re.compile(r"^\s*(?:WorkingDirectory|ExecStart)\s*=\s*[-@+!:]*(.*)$", re.M)
+
+
+def unit_owner(unit_file: Path) -> Path | None:
+    """The governed project in this workspace that owns a unit file, or None.
+
+    The file's real place first (`openapi.service` is a link into `/scripts/airouter`), then each absolute path on
+    its `WorkingDirectory=` and `ExecStart=` lines. A project outside the workspace is not this window's to judge.
+    """
+    try:
+        places = [unit_file.resolve()]
+        text = unit_file.read_text(errors="replace")
+    except (OSError, ValueError):
+        return None
+    for line in UNIT_PATH_LINE.findall(text):
+        places += [Path(word) for word in line.split() if word.startswith("/")]
+    for place in places:
+        project = owning_project(place)
+        if governed(project) and (project == ROOT or ROOT in project.parents):
+            return project
     return None
 
 
@@ -176,8 +210,10 @@ def owning_project(path: Path) -> Path | None:
     **`project_of_path` sees only the workspace.** Outside `ROOT` it returns None by design, so a file in a
     sibling project looked like a file in no project. Measured in `firewall`: an edit of
     `/scripts/organization/routers/calendar.py` was allowed by every hook, with no plan and no log line.
+
+    The path itself is tried first, because a unit's `WorkingDirectory=` is the project folder.
     """
-    for folder in path.parents:
+    for folder in (path, *path.parents):
         if state_path(folder).is_file():
             return folder
     return None
@@ -303,7 +339,7 @@ def plan_traces(project: Path) -> list[str] | None:
     except OSError:
         return None
     found = TRACES_LINE.search(section(text, "## What I understood"))
-    if found is None or "<" in found.group(1):
+    if found is None or is_skeleton(found.group(1)):
         return None
     value = found.group(1)
     if "none because" in value.lower():
@@ -431,11 +467,28 @@ def setup_warning(project: Path) -> list[str]:
 
 PLACEHOLDER = "- (not written yet)"
 
+# **A skeleton hint is a value that opens with `<…>`** — `Reused: <file>`, `Read: ARCHITECTURE.md — <the sections>`,
+# ``Edge: `<a case` ``. A `<` inside a real sentence is not one. Measured in organization: a `Read:` line quoting
+# `<img>` was refused six times as "names architecture.md but not what you read in it", the wrong reason.
+SKELETON_HINT = re.compile(r"(?:^|[—–\-:§])\s*`?<")
+
+# The blocks the release reset writes above the placeholder: history, not the next task's answer.
+RELEASE_BLOCK = re.compile(r"^### (?:Last|Earlier) release\b.*?(?:\n\s*\n|\Z)", re.M | re.S)
+
+
+def is_skeleton(value: str) -> bool:
+    """Whether a plan value is still the template's hint rather than something written."""
+    return SKELETON_HINT.search(value.strip()) is not None
+
 
 def understood(project: Path) -> bool:
     """Whether the project's "What I understood" section holds a real answer.
 
     A project with no state file is not governed, so nothing is demanded of it.
+
+    **The placeholder line is skipped, not fatal.** Measured in organization: after a release the reset leaves the
+    placeholder under `### Last release`, and plan lines written above it were refused as an empty section.
+    The release blocks and the template's hint lines do not count as an answer either.
     """
     if not governed(project):
         return True
@@ -443,8 +496,10 @@ def understood(project: Path) -> bool:
         text = state_path(project).read_text(errors="replace")
     except OSError:
         return True
-    body = section(text, "## What I understood")
-    return bool(body) and PLACEHOLDER not in body
+    body = RELEASE_BLOCK.sub("", section(text, "## What I understood"))
+    written = [line for line in body.splitlines()
+               if line.strip() and line.strip() != PLACEHOLDER and not is_skeleton(line.strip().lstrip("-*+ "))]
+    return bool(written)
 
 
 def tool_name(payload: dict) -> str:
@@ -517,6 +572,9 @@ def record(decision: str, text: str) -> None:
 CODE_SCAN_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css", ".sh"}
 CODE_SCAN_SKIP = {"__pycache__", "node_modules", ".git", ".venv", "venv", ".cursor", "tests"}
 
+# A `cd` in a shell command: the folder its later relative paths start from.
+CHANGE_DIR = re.compile(r"(?:^|[;&|]\s*)\s*cd\s+['\"]?([^\s'\";&|]+)", re.M)
+
 
 def code_changed_since(project: Path, when: float) -> list[Path]:
     """The product code files under `project` whose modification time is after `when` (epoch seconds)."""
@@ -570,10 +628,39 @@ def journal_entries() -> list[tuple[str, str]] | None:
     return found
 
 
-def reset_journal() -> None:
-    """Mark the start of a new reader turn. Called by `remember-prompt.py`, never by a nudge."""
+def pending_reply_note() -> str:
+    """The reply checker's last note that has not reached the agent yet, or "".
+
+    A `ReplyNote` line is cancelled by a later `ReplyNoteSent`; a newer note replaces an older one. The note is
+    stored as a JSON string, because it can hold line breaks and the journal is one call per line.
+    """
+    pending = ""
+    for tool, detail in journal_entries() or []:
+        if tool == "ReplyNote":
+            pending = detail
+        elif tool == "ReplyNoteSent":
+            pending = ""
     try:
-        JOURNAL.write_text("")
+        note = json.loads(pending) if pending else ""
+    except ValueError:
+        return ""
+    return note if isinstance(note, str) else ""
+
+
+def journal_reply_note(note: str) -> None:
+    """Leave a note for the agent's next turn, in the journal's one-line form."""
+    log_line(JOURNAL, "ReplyNote\t" + json.dumps(note))
+
+
+def reset_journal() -> None:
+    """Mark the start of a new reader turn. Called by `remember-prompt.py`, never by a nudge.
+
+    **The reply checker's unsent note survives the reset.** It is written when a turn ends and read at the next
+    turn's first tool call, so the reader's prompt falls between the two.
+    """
+    note = pending_reply_note()
+    try:
+        JOURNAL.write_text(f"ReplyNote\t{json.dumps(note)}\n" if note else "")
     except OSError:
         pass
 

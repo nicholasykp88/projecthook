@@ -118,14 +118,21 @@ def reply_text(payload: dict) -> str:
     return ""
 
 
-CLAIM_VERIFIED = re.compile(
+# **Two kinds of claim, two kinds of evidence.** A test result needs a command that ran; "I checked" is also
+# backed by a search or a file read. Measured in projectHook on 2026-12-04: a finding made with the search tool
+# was nudged twice as unverified, 9 seconds apart, because only `Shell` rows counted.
+CLAIM_TEST_RESULT = re.compile(
     r"(\b\d+\s+passed\b|\b0\s+failed\b|\b0\s+(?:mismatches|failures|drift)\b|\ball\s+pass(?:ed)?\b"
-    r"|\bi\s+(?:verified|confirmed|measured|checked)\b"
-    r"|\bverified\s+(?:it|that|the|all|everything)\b"
-    r"|\bconfirmed\s+(?:it|that)\b"
     r"|\bno\s+(?:failures|mismatches|drift)\b)",
     re.I,
 )
+CLAIM_INSPECTED = re.compile(
+    r"(\bi\s+(?:verified|confirmed|measured|checked)\b"
+    r"|\bverified\s+(?:it|that|the|all|everything)\b"
+    r"|\bconfirmed\s+(?:it|that)\b)",
+    re.I,
+)
+INSPECTING_TOOLS = {"Shell", "Read", "Grep", "Glob"}
 
 DENIAL = re.compile(r"\b(?:not|no|never|nothing|without)\b|n['’]t\b", re.I)
 
@@ -138,21 +145,24 @@ def denied(text: str, start: int) -> bool:
 def claims_unverified_check(text: str, payload: dict) -> bool:
     if not text:
         return False
-    claim = next((found for found in CLAIM_VERIFIED.finditer(text) if not denied(text, found.start())), None)
-    if not claim:
+
+    def claims(pattern: re.Pattern[str]) -> bool:
+        return any(not denied(text, found.start()) for found in pattern.finditer(text))
+
+    tools = tools_used()
+    if tools is None:
         return False
-    path = payload.get("transcript_path")
-    ran = ran_any_command(path if isinstance(path, str) else "")
-    if ran is None:
-        return False
-    return not ran
+    if claims(CLAIM_TEST_RESULT) and "Shell" not in tools:
+        return True
+    return claims(CLAIM_INSPECTED) and not tools & INSPECTING_TOOLS
 
 
-def ran_any_command(path: str) -> bool | None:
+def tools_used() -> set[str] | None:
+    """The tools this turn's journal recorded, or None when there is no journal."""
     journaled = hookkit.journal_entries()
     if journaled is None:
         return None
-    return any(tool == "Shell" for tool, _ in journaled)
+    return {tool for tool, _ in journaled}
 
 
 def named_doc_opened(filename: str) -> bool | None:
@@ -597,15 +607,17 @@ def main() -> int:
     if not problems:
         return 0
 
+    # **The note goes to the agent, not the reader.** `followup_message` put it in the chat as if the reader had
+    # typed it, and when the correction broke a rule too, the same text came twice. The reader: "please dont show
+    # this … it truncated user reading experience". `read-journal.py` hands it over at the next turn's first tool call.
     hookkit.record("nudge", "; ".join(problems))
-    message = (
-        "Your last reply broke the replying rules: " + "; ".join(problems) + ". "
-        "Correct it now in a short reply, in English, starting with TLDR then Example: — the reader found "
-        "that one hard to read."
+    note = (
+        "Your previous reply broke the replying rules: " + "; ".join(problems) + ". "
+        "Follow them in this reply. The reader did not see this note, so do not mention it."
     )
     if warning:
-        message += "\nOpen it with these lines, then the TLDR:\n" + "\n".join(warning)
-    print(json.dumps({"followup_message": message}))
+        note += "\nOpen the reply with these lines, then the TLDR:\n" + "\n".join(warning)
+    hookkit.journal_reply_note(note)
     return 0
 
 
