@@ -3,6 +3,18 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.105
+
+**Fewer stops after you approve, shorter rules, and documents that say how things work today.** You asked for a
+neutral look at everything. Over six projects' logs, most refusals were paperwork, not code. Now:
+- Typing `approve` no longer wipes the AI's record of what it read and searched. 88 of 108 "not opened / not
+  searched this turn" refusals came within five minutes of an approve, and made the AI read it all again.
+- The rules every AI loads each turn are about half as long (3,024 → 1,428 words). Every rule stays; the stories
+  behind them moved to `principles.mdc`, which the AI reads when a rule needs justifying.
+- `ARCHITECTURE.md` and `FLOW.md` describe the kit as it is now. The "since release N" notes are gone (49 of
+  them); this changelog keeps the history.
+- The kit's own task file keeps only the last release record, as the reset does in every project.
+
 ## 2026-11-25.104
 
 **A computer with nothing to restart now releases, and rule corrections stop showing up in your chat.**

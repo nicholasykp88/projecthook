@@ -2,8 +2,8 @@
 """Record the reader's approval, and mark where a turn begins.
 
 This runs on `beforeSubmitPrompt`, the one event that sees what the reader typed. Two things depend on it:
-the word `approve` sets `.approval.json`, which lets the agent write `Approved: yes` once; and a real prompt
-empties the read journal, which is how the gates know where this turn began.
+the word `approve` sets `.approval.json`, which lets the agent write `Approved: yes` once; and any other real
+prompt empties the read journal, which is how the gates know where this turn began.
 
 **A hook's own complaint is not the reader's prompt.** Measured in a real project: the reader typed
 `approved`; the reply before it ended with a nudge; Cursor injected the nudge as if the reader had written
@@ -101,17 +101,22 @@ def main() -> int:
         # Measured: the nudge that followed a reply was filed as the reader's prompt, wiping the `approved`
         # they had just typed. It is skipped entirely.
         if not is_hook_nudge(prompt):
+            approving = reader_approved(typed)
             # **A real prompt starts a new turn, so the record of what the last one did is emptied.** This is
             # the turn boundary the gates use. It lives here because this is the only event that sees the
             # reader's own words: a nudge is skipped above, so a nudge cannot wipe the evidence a turn has
             # already collected — which is exactly what the transcript did, measured, erasing a `Read` that
             # had just happened.
-            hookkit.reset_journal()
+            # **`approve` continues the turn that wrote the plan.** Measured over six projects: 88 of 108
+            # "not opened / not searched this turn" refusals came within five minutes of an approve, the agent
+            # re-reading what it had read one message earlier. The plan's fingerprint still guards the code.
+            if not approving:
+                hookkit.reset_journal()
             # The flag outlives unrelated messages and is spent by the gate that uses it. Each change is logged
             # with the word and the length only — a prompt can hold a pasted password.
             revoke = REVOKE.search(typed)
             chat = hookkit.conversation(payload)
-            if reader_approved(typed):
+            if approving:
                 set_approval(True, chat)
                 hookkit.record("approval", f"set: the reader's message ({len(typed)} characters) says approve "
                                            f"in chat {chat or '(unknown)'}")

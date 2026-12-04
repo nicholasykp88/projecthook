@@ -72,3 +72,31 @@ restart.
 justified, whether new code follows the pattern — no script can answer those, and a hook that tried
 would block legitimate work and teach people to route around it. Those stay prose, in the short file,
 and they are what a reviewer is for.
+
+## Why the plan and reply rules say what they say
+
+Moved here from `rules.mdc` in `2026-11-25.105`, so the always-loaded file carries the rule and this one the
+evidence. Each line is a measured failure.
+
+- **You set `Approved: yes`, not the reader.** An agent told the reader to open `WORKFLOW.md` and change line 7,
+  twice, while the gate would have accepted the agent's own write.
+- **`Edge:` cases must be tested.** Organization release 211 noted a failing save as a risk, tested 20 saves that
+  work and none that fail, and shipped the bug.
+- **`Traces:` names the features.** A change passed because its chat files were listed under trace 16b, while
+  trace 1 "Send a chat message" had no file list — 4 of 20 traces had one.
+- **`Searched:` must be a real search.** A release changed one copy of its own instructions and missed two that
+  one search for its words would have found.
+- **A settled question stays settled.** 162 replies in one session ended by handing the work back ("shall I…",
+  "do you want…"), and one folder was put to the reader four times after the answer was known.
+- **The reply shape.** The median organization reply ran 236 words and the reader called it too wordy. An AI
+  cannot count words as it writes; it can keep a sentence limit per part. After the count was made honest, the
+  misses were 165–214 words, each a whole extra turn.
+- **A lost reader.** 6 of 7 replies after "dont understand" or "simple" ran 17–73 lines or named code, and the
+  reader asked again.
+- **My pick is advice.** An organization agent built its own pick and later said "you never picked".
+- **Code by shell.** Organization release 215 made 30 code changes through the shell, none checked.
+- **Update Architecture needs the plan lines.** Organization's agent read "no plan" and was refused 13 times in
+  17 seconds. Generate had left out organization's `static/events.js` and newbot's `mcp/stealth_init.js`.
+- **What you do next.** The reader had to ask "what should I do?" after a reply whose next step was buried.
+- **The release block names GitHub.** `.67` shipped on SVN while GitHub stayed on `.66`, and the agent did not
+  say so.

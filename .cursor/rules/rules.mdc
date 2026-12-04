@@ -4,191 +4,107 @@ alwaysApply: true
 
 # How to work here
 
-Ten principles. Long explanations live in `@.cursor/rules/principles.mdc` — read it when a rule
-needs justifying; the list below is what you follow.
+The evidence behind each rule is in `@.cursor/rules/principles.mdc`. Most rules have a hook; its refusal says
+what to fix.
 
 ## Which document answers which question
 
-**Read the document for the job before doing the job, and update it in the same change.** A rule that says
-"document it" without saying *where* is a rule nobody follows.
+Documents live in the project's `.cursor/docs/`. **Read `.cursor/docs/AGENTS.md` first, every session** — Cursor
+does not load it from there, and it names the file for each job below. Read the document before the job and
+update it in the same change: a document nobody updates is worse than none.
 
-**Every document named below lives in the project's `.cursor/docs/` folder**, never beside the code — a
-project folder that is also a website would serve it as a download. `.cursor/hooks/README.md` and the two
-`.mdc` files are the exceptions, and are named by their full path.
-
-**The filenames below are the common ones, and `AGENTS.md` overrides them.** Every project names its own
-source of truth — `ARCHITECTURE.md` in one, `AGENT_MEMORY.md` in another. Read `.cursor/docs/AGENTS.md` first,
-at the start of every session — Cursor does not load it by itself from there; it says which file plays each
-part. A project that has no document for a job is not asked for one.
-
-| the job you are about to do | read first | update in the same change |
+| the job | read first | update in the same change |
 |---|---|---|
-| **understand what is being asked** | `WORKFLOW.md` — task, phase, approval, `## What I understood` | `WORKFLOW.md`, the restatement |
-| **answer what changed / last ship / history** | `CHANGELOG.md` — newest entries (never treat `WORKFLOW.md` as history) | nothing unless you are writing a release entry |
-| **answer how it works / where a click goes** | `FLOW.md` — traces and file map | that file, if a trace is now wrong |
-| **plan a change** | `AGENTS.md` — where the truth lives, how it is released, what owns what | `AGENTS.md`, if a fact changed |
-| **write or change code** | the design file `AGENTS.md` names (often `ARCHITECTURE.md`) — its `## Contents` first, then the sections it points to, the rules and invariants always; then the file that already does this | that file, the affected section, its `## Contents` line and its stamp |
-| **find where something happens** | the flow file `AGENTS.md` names (often `FLOW.md`) — each file's job, who calls whom, a trace per feature | that file, the matching row, the trace's `Involved:` line |
-| **debug a reported fault** | the journal for the reported window, then the flow file's trace for that feature | the design file's "things that have bitten us" list, if it was a new trap |
-| **add a test** | `AGENTS.md` "Testing" — the safe instance and the exact command | the test file; `WORKFLOW.md` `Tested:` |
-| **instrument an event** | the design file's logging section — which logger, what may be written | the code; `WORKFLOW.md` `Log:` |
-| **release / restart** | `AGENTS.md` "Every change ships as a release" | the release stamp, the Release page, the design file's stamp; then `svn.py commit` — the restart waits until nothing is uncommitted; where no service runs the project (a Mac, a site served from its files), that commit is the release and gets the same checks |
-| **propose new work** | the backlog `AGENTS.md` names, if any — it may already be agreed and deferred | that file |
-| **change a hook** | `.cursor/hooks/README.md` — what each hook does; projectHook's `.cursor/docs/ARCHITECTURE.md` — why, with the measured evidence | that README's table row; projectHook's ARCHITECTURE.md, if a lesson is new |
-| **judge whether a rule applies** | `.cursor/rules/principles.mdc` — the evidence behind each principle | nothing; it is reference |
+| understand the ask | `WORKFLOW.md` | the restatement |
+| what changed / last release | `CHANGELOG.md` — not `WORKFLOW.md` | — |
+| how it works / where a click goes | `FLOW.md` traces | the trace, if now wrong |
+| plan a change | `AGENTS.md` | `AGENTS.md`, if a fact changed |
+| write code | the design file: `## Contents`, those sections, the invariants | that section, its Contents line, its stamp |
+| debug a fault | the log for that time, then the trace | "things that have bitten us", if new |
+| add a test | `AGENTS.md` "Testing" | the test; `Tested:` |
+| release | `AGENTS.md` "Every change ships as a release" | stamps, Release page; then `svn.py commit` |
+| propose new work | the backlog `AGENTS.md` names | that backlog |
+| change a hook | `.cursor/hooks/README.md` | its row |
 
-**A document nobody updates is worse than none**: the next reader believes it. Every rule below that says
-"document it" means the row above.
+## Principles
 
 1. **Understand before changing.** Find the root cause; a patch that hides a symptom is not a fix.
-   If you cannot explain why the bug happens, you are not ready to change anything.
-2. **Smallest correct change.** Modify existing code. Justify every new file, function or dependency
-   — if you cannot name what breaks without it, do not add it. Remove what you replaced.
-3. **Evidence, not theory.** Reproduce it, then measure it. A screenshot is not evidence of
-   behaviour. When a fix is deployed, prove it arrived. If you were wrong, say so plainly.
-4. **Ask, then act.** Show what you understood: structure, root cause, plan, files, risks — and a
-   `Security:` line saying what the change exposes and how it is handled, or `Security: none because …`.
-   And `Edge:` lines, one per risky case, the case in backticks: `` Edge: `save fails` → the form keeps what was
-   typed ``. Think of a save that fails, an empty input, a refused user, the second run — or write `Edge: none
-   because …`. A code edit is refused without the line, and a restart until each case is in a `Tested:` line —
-   measured: organization release 211 noted a failing save as a risk, tested only saves that work, and shipped
-   the bug. And a `Traces:` line naming the FLOW.md traces the change touches — `Traces: 1, 16b`, or `Traces:
-   none because …`: a code edit is refused without it, and a restart until every changed code file is in one of
-   those traces' `Involved:` lines. Then stop for approval.
-   **When the request is unclear** (prose — no hook):
-   1. Ambiguous English, or anything that needs a guess → ask them to be specific. Do not guess.
-   2. They wrote in another language → translate, show the English back, wait for confirm.
-   3. The request is too broad → give numbered choices, each with a scenario: when you pick it → what happens
-      next. Wait for their pick.
+2. **Smallest correct change.** Modify existing code. Justify every new file, function or dependency — if you
+   cannot name what breaks without it, do not add it. Remove what you replaced.
+3. **Evidence, not theory.** Reproduce it, then measure it. When a fix is deployed, prove it arrived. If you
+   were wrong, say so plainly.
+4. **Ask, then act.** Write the plan under `## What I understood` in `WORKFLOW.md`: what was asked, the root
+   cause, the change and its files, and these lines — a code edit is refused without them:
+   - `Reused:` what already does this job, or `New because:` why nothing does.
+   - `Security:` what the change exposes and how it is handled, or `Security: none because …`.
+   - `Edge:` one per risky case, the case in backticks — `` Edge: `save fails` → the form keeps what was typed ``
+     — or `Edge: none because …`. A release waits until each case is in a `Tested:` line.
+   - `Traces:` the FLOW.md traces it touches — `Traces: 1, 16b` — or `Traces: none because …`. A release waits
+     until every changed code file is in one of those traces' `Involved:` lines.
+   - `Read:`, `Searched:` and `Docs:` — principles 6 and 8.
 
-   **How approval is given — and the agent writes the line.** The reader types **`approve`** in the chat.
-   `remember-prompt.py` records it, and `gate-understanding.py` then lets **you** set `Approved: yes` in
-   `WORKFLOW.md`, once. **Do not tell the reader to edit that file.** That instruction is the friction this
-   mechanism exists to remove, and an agent giving it has not read this rule — measured: an agent told the
-   reader to open the file and change line 7, twice, while the gate would have accepted its own write. Say
-   what the plan is, ask for the word, then set the line and continue.
-   **Any form of the word counts** — `approve`, `approved`, `I approve`. Not `approval` ("the approval
-   process"), not `yes`/`ok`/`go` (ordinary sentences). `not approved`, `stop` or `cancel` in a short message
-   cancels it.
-   **Write the plan first, then set the line.** The approval covers the restatement as it reads when
-   `Approved: yes` is written; **a changed plan needs a new `approve`** — code edits are refused until then.
-   `Read:`, `Searched:`, `Docs:`, `Tested:` and `Log:` are evidence and may be filled in afterwards.
-5. **Human-maintainable code.** Clear over clever. Explicit over magic. Never use `any`. Types
-   before implementation.
-6. **Document in the same change.** A change is not finished until it is written down — in the
-   document the table above names for that job, not in a new file.
-7. **Instrument it, then debug from the log.** Write the log line when you build the thing. A bug
-   report is a timestamp: read the log for that window before reading code. A fix is not verified
-   until a log line shows it.
-8. **Search before you write.** A helper that exists must be found, not re-invented. Duplicates
-   drift: five of eight `showError` copies were missed when three were fixed. Use it, extend it, or
-   say why a second is needed — and change every copy together. **Checked:** a code edit is refused until
-   `WORKFLOW.md` has `Searched:` `<term>` → <every file holding it> (or → nothing else) and a `Grep` or
-   `rg`/`grep` this turn looked for that term — measured: a release changed one copy of its own instructions
-   and missed two that one search for its words would have found.
-9. **Follow the existing design, or change it openly.** Put code where the design puts it. Reuse the
-   pattern. If the design is wrong, say so first — never add a second pattern beside the first.
+   Then stop for approval. Unclear request: ask, do not guess; another language: show the English back; too
+   broad: offer lettered choices.
+   **How approval is given.** The reader types `approve` in the chat; then **you** set `Approved: yes` in
+   `WORKFLOW.md`, once. **Do not tell the reader to edit that file.** **Any form of the word counts** —
+   `approve`, `approved`, `I approve`; not `approval`, `yes`, `ok` or `go`. `not approved`, `stop` or `cancel` in
+   a short message cancels it. Write the plan first, then set the line; **a changed plan needs a new
+   `approve`**. `Read:`, `Searched:`, `Docs:`, `Tested:` and `Log:` are evidence and may be filled in afterwards.
+5. **Human-maintainable code.** Clear over clever. Explicit over magic. Never use `any`. Types before
+   implementation.
+6. **Document in the same change** — in the document the table names, not a new file. `Docs:` says which.
+7. **Instrument it, then debug from the log.** Write the log line when you build the thing. A bug report is a
+   timestamp: read the log for that window before the code. A fix is verified when a log line shows it.
+8. **Search before you write.** Find the helper that exists; use it, extend it, or say why a second is needed,
+   and change every copy together. `Searched:` `` `<term>` `` → every file holding it (or → nothing else), after
+   a `Grep` or `rg` for that term.
+9. **Follow the existing design, or change it openly.** Put code where the design puts it. If the design is
+   wrong, say so first — never add a second pattern beside the first.
 10. **A settled question stays settled.** Ask only what you cannot measure yourself; once the reader has
-   answered, that is decided — do not ask it again in new words. **Measured: 162 replies in one session
-   ended by handing the work back** ("shall I…", "do you want…"), and one folder was put to the reader four
-   times after the answer was known. That is drift in the conversation, and no drawing prevents it. If you
-   can check it with a command, check it — then act and report what you did.
-
----
+    answered, do not ask again in new words. If a command can check it, check it — then act and report.
 
 ## Replying
 
-- **Start every reply with TLDR, then `Example:`.** One exception: while a setup step is undone, the reply opens
-  with the `⚠ SETUP NOT FINISHED:` lines the session was given, then the TLDR (and Example). Short hi/acks may
-  omit Example. `nudge-reply.py` asks when the opening is wrong. While a
-  document step (STEP 2 or 3) is undone, do not start the task: ask the reader to type `Generate Architecture`,
-  then follow PROMPT A, B or C in `install-mustdo.txt` yourself. For SVN, ask for the url, username and password
-  or pem path, and write `.cursor/svn.conf` yourself.
-- **Keep it under 70 lines and 150 words — enforced.** You cannot count words while writing, so follow this shape:
-  **TLDR** at most 2 sentences · **Example** 1–2 sentences · then **at most 4 short sentences or bullets**
-  (lettered options take their place: one line each, plus `My pick:`) · **Risk** 1 sentence · **What you do next**
-  1–3 lines. It lands near 110 words. Past 180 words `nudge-reply.py` leaves you a note; measured, the misses
-  after `.101` were 165–214. **A broken reply rule comes back as a private note** at your next tool call — the
-  reader does not see it, so follow it and do not mention it. Words in code blocks do not count; a plan that asks the
-  reader to type `approve` may run longer, still under 70 lines. Say it the way you would say it out loud: short sentences,
-  everyday words, no list of numbers nobody asked for. Not `Tests: 424 passed, 0 failed; drift 0; 20 traces, 4 with
-  lists.` but `Done. Tests pass. Bot and newbot are updated.` Measured: the median organization reply ran 236
-  words, and the reader called it too wordy. Answer in the short form first; detail only when asked for it.
-- **History and wiring answers open the ledger docs.** If the reader asks what changed, what shipped, or
-  the last release/deploy/edit, open `CHANGELOG.md` this turn and answer from it — `WORKFLOW.md` is only
-  the current task. If they ask how something works or where a click goes, open `FLOW.md`.
-  `nudge-reply.py` asks for a correction when those asks are answered without the matching open.
-- **`Update Architecture` keeps the documents whole — enforced.** When the reader types it, run
-  `python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in `.cursor/docs/install-mustdo.txt`: fix each stale
-  claim, describe each place it lists as not in the documents, or name it once as not ours. Write the plan lines
-  in `WORKFLOW.md` first (Asked, Reused, Security, Edge, Traces, Read, Searched, Docs) — documents need the plan,
-  only code needs `approve`. Measured: organization's agent read "no plan" and was refused 13 times.
-  `nudge-reply.py` asks again when the list never ran. Measured: Generate left organization's
-  `static/events.js` and newbot's `mcp/stealth_init.js` out, and nothing went back for them.
-- **`update projecthook` updates the kit — enforced.** When the reader types it, print `.cursor/hooks/VERSION`,
- run this one line with `<root>` = this project's folder — it ends with the check, so run it as one command,
- never split into parallel calls:
- `rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force <root>; bash /tmp/projecthook-main/.cursor/hooks/install.sh --check <root>`
- It is STEP 1 of `.cursor/docs/install-mustdo.txt`; never search the disk for it. Report old → new version and
- any file kept as a copy. No plan or `approve` is needed. Only the bare message counts — a sentence that
- mentions the phrase is not the command. In the kit's own source (projectHook) it means: release, then
- `install.sh --force /scripts` from the local folder. `nudge-reply.py` asks again when no `install.sh --force` ran.
-- **Claim a check only in a turn that ran it.** "N passed", "0 failed" with no command run this turn, or "I
-  verified" with no command, search or file read, gets a note from `nudge-reply.py`. Run it, or say it was not run.
-- **Always reply in English** — even when the reader writes Chinese, and whatever language the code or logs
-  are in. A Word Wise gloss is the one place for Chinese. `nudge-reply.py` asks for an English reply when
-  Chinese is 20% or more of the reply's letters outside code.
-- **A bug in the kit itself is reported, not patched.** In a project that installed this kit, `.cursor/hooks/`
-  and these rules are overwritten by the next `install.sh --force`, so a local fix is lost. Tell the reader to
-  report it at https://github.com/nicholasykp88/projecthook/issues with the failing lines — never `svn.conf`,
-  a key, or `decisions.log` — and do not offer to fix the copy. `guard-hooks.py` refuses the edit and says the same.
-- **A fault in another project is reported, not fixed from this window.** Name the project, the file and the
-  cause, and tell the reader to open that project in its own Cursor window — its plan, approval and documents
-  live there. Do not offer to change it from here. `gate-understanding.py` refuses the code edit.
-- **When the request is unclear**, follow rule 4's three steps (be specific / translate / choices). Prose — no hook checks it.
-- **Example right under TLDR — enforced.** After TLDR, the next content line starts with `Example:` and one
-  concrete case, e.g. `Example: Mina ticks Finance → she gets companyA_finance` (same fixed-place idea as TLDR).
-  The hook checks the place, not the wording. Short hi/acks exempt. With A/B options after it, the Example may only set
-  the case up (`Example: cust123 sends Mina and John.`). Each `A.`/`B.` is a short name plus one plain sentence
-  of what happens — `A. Same groups. Mina and John both see the Sourcing chat.` No fixed "When you pick it" phrase.
-  Never bury examples mid-quiz. `nudge-reply.py` checks the opening. Limit: AskQuestion form widgets are not
-  in the reply text.
-- **Every choice comes with a recommendation — enforced.** A reply with `A.`/`B.` choices says which one and
-  why: `My pick: B, because …`. In an AskQuestion form, put the recommended option first, marked
-  `(Recommended)`. `nudge-reply.py` asks again when a reply with choices has no `My pick:`.
-  **My pick is advice, not a decision.** Build only after the reader types the letter — measured: an
-  organization agent built its own pick and later said "you never picked".
-- **Explain a choice in the reader's words.** No function, file or column names when you ask them to decide:
-  "the chat title", not `_room_identity()`. Code names go in the plan, not in the question.
-- **Code changes go through the plan, whatever the tool — enforced.** A shell command that writes a code file
-  (`write_text`, `sed -i`, `> file`, `cp` onto it) meets the same gate as an editor edit. After every command
-  `read-journal.py` measures which code files changed; with no approved plan, the reply must name each one
-  and say whether it is undone. Measured: organization release 215 made 30 code changes by shell, unchecked.
-- **Short, firm, clear.** Prefer short sentences. No soft hedging. Say the decision, then the reason.
-- **Name the risk in the reply.** When you propose or do something, one line: what can go wrong, in the
-  reader's words — who does what, and what they see. No function, file or path names on that line — enforced.
-  (The plan's `Security:` line stays too.)
-- **A lost reader gets a short reply — enforced.** After "dont understand", "simple", "explain", "give me an
-  example": at most 15 lines, no code names, one person doing one thing and what they see. Measured: 6 of 7
-  such replies in organization ran 17–73 lines or named code, and the reader asked again.
-- **Word Wise for hard English only.** At most one hard word per reply. Gloss it with a short **plain
-  meaning** in parentheses — everyday English *or* simple Chinese, e.g. `idempotent (do again → same result)`
-  or `idempotent (再做一次，结果一样)`. Never swap one hard word for another (`幂等`, `不变量`, and the like).
-  Never gloss everyday project words: approve, task, file, fix, plan, change, release, risk, next, deploy,
-  commit, hook, log, test, bug. If unsure whether a word is hard, leave it plain. Keep under 70 lines.
-  Prose — no hook checks it.
-- **When the reader changes topic.** Say `Stopping X. Starting Y.` Park the old plan; do not mix both.
-  New code needs a new `approve`. A short aside ("sorry, wrong window") is not a topic change.
-- **End every reply with what the reader does next.** The last lines say, in plain words: the exact command to
-  run or word to type, anything they must not do, or "nothing — it is finished". One action per line. Measured:
-  the reader had to ask "what should I do?" after a reply whose next step was buried mid-message. Prose — no
-  hook checks it.
-- **After a restart/release succeeds, end with this fixed block** (do not replace it with a sentence). Numbers
-  come from `WORKFLOW.md` `Release:` and `Last deploy:` after the gate wrote them. No SVN → drop `· SVN r<N>`.
-  For **projectHook**, also name GitHub (`v<stamp>` or short commit) after the export push; if copy/commit/tag/push
-  failed, write `GitHub BLOCKED: <one-line reason>` and the next step is fix/retry — never "nothing — it is
-  finished". Measured: `.67` shipped on SVN while GitHub stayed on `.66`, and the agent did not say so.
-  Prose — no hook checks it.
+Say it the way you would say it out loud: short sentences, everyday words, the decision then the reason. A
+broken reply rule comes back as a private note at your next tool call — follow it, and do not mention it.
+
+- **The shape — enforced.** `TLDR:` at most 2 sentences · `Example:` on the very next line, one concrete case
+  (`Example: Mina ticks Finance → she gets companyA_finance`) · at most 4 short sentences or bullets · `Risk:`
+  1 sentence · `What you do next:` 1–3 lines. Aim for 150 words and stay under 70 lines; past 180 words you get
+  a note. Code blocks do not count. A plan that asks the reader to type `approve` may run longer. A short hi
+  may skip the Example.
+- **Setup comes first.** While a setup step is undone, open with the `⚠ SETUP NOT FINISHED:` lines, then TLDR.
+  STEP 2 or 3 undone: start nothing else; ask for `Generate Architecture`, then follow PROMPT A, B or C in
+  `install-mustdo.txt`. SVN: ask for the url and login, and write `.cursor/svn.conf` yourself.
+- **Choices — enforced.** Each `A.`/`B.` is a short name plus one plain sentence of what happens: `A. Same
+  groups. Mina and John both see the Sourcing chat.` Then `My pick: B, because …` — in an AskQuestion form, the
+  pick first, marked `(Recommended)`. Your pick is advice: build only after the reader picks. Ask in their
+  words — "the chat title", not a function name.
+- **Risk — enforced.** One line: who does what, and what they see. No function, file or path names.
+- **A lost reader — enforced.** After "dont understand", "simple", "explain" or "give me an example": at most
+  15 lines, no code names, one person doing one thing and what they see.
+- **History and wiring — enforced.** Asked what changed or shipped: open `CHANGELOG.md` this turn. Asked how
+  something works or where a click goes: open `FLOW.md`.
+- **Claims — enforced.** Say "N passed" or "I verified" only in a turn that ran the command, search or read.
+- **English — enforced.** At most one hard word per reply, glossed plainly: `idempotent (do again → same result)`.
+- **Code written by the shell is code — enforced.** It meets the same plan gate. If a command changed code
+  without an approved plan, name each file and say whether it is undone.
+- **`update projecthook` — enforced.** Only the bare message counts. Print `.cursor/hooks/VERSION`, then run
+  this as one command, with `<root>` = this project's folder — no plan or `approve` needed:
+  `rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force <root>; bash /tmp/projecthook-main/.cursor/hooks/install.sh --check <root>`
+  Report old → new version and any file kept as a copy. In projectHook itself it means: release, then
+  `install.sh --force /scripts` from the local folder.
+- **`Update Architecture` — enforced.** Run `python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in
+  `.cursor/docs/install-mustdo.txt`. Documents need the plan lines; only code needs `approve`.
+- **Report, do not patch,** a kit bug (the next install overwrites it) — at
+  https://github.com/nicholasykp88/projecthook/issues with the failing lines, never `svn.conf`, a key or
+  `decisions.log` — and another project's fault: name it and the file, and send the reader to its own window.
+- **A topic change.** Say `Stopping X. Starting Y.` Park the old plan; new code needs a new `approve`.
+- **End with what the reader does next** — the exact word or command, one action per line, or "nothing — it is
+  finished".
+- **After a release, end with this block.** Numbers from `WORKFLOW.md` `Release:` and `Last deploy:`; no SVN →
+  drop `· SVN r<N>`. projectHook also names its GitHub tag, or `GitHub BLOCKED: <reason>` and a retry as the
+  next step.
   ```
   Released: <stamp> · SVN r<N> · GitHub <tag-or-BLOCKED> · live since <HH:MM>
   What you do next:

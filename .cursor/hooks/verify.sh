@@ -1980,6 +1980,10 @@ printf '{"prompt":"Your last reply broke the replying rules: it is longer than 7
   | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
 KITDIR="$READGATE/.cursor/hooks" check "a nudge does not erase the turn's reads" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# `approve` continues the turn that wrote the plan: 88 of 108 read/search refusals followed one.
+printf '{"prompt":"approve"}' | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
+KITDIR="$READGATE/.cursor/hooks" check "approve does not erase the turn's reads" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 # A real prompt does start a new turn, so the same journal must then refuse.
 printf "{\"prompt\":\"now change the code\"}" \
   | python3 "$READGATE/.cursor/hooks/remember-prompt.py" >/dev/null 2>&1
