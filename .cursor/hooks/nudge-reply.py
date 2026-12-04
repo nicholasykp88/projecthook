@@ -489,6 +489,44 @@ def example_opening_gaps(text: str) -> list[str]:
 
 
 
+# **The reply alone, as Cursor hands it over.** In a turn with no tool call Cursor stores the agent's reasoning in
+# the reply's own transcript record, after the answer, with nothing marking where the answer ends. Measured in
+# airouter (2026-12-04): a reply of about 120 words was nudged as 175. `afterAgentResponse` carries the assistant's
+# final text by itself, so this hook saves it on that event and judges it on `stop` — only when the chat and the
+# turn match, because the file is shared by every chat in the project.
+LAST_REPLY = Path(__file__).resolve().parent / ".last-reply.json"
+
+
+def save_reply(payload: dict) -> None:
+    text = payload.get("text")
+    if not isinstance(text, str):
+        return
+    try:
+        LAST_REPLY.write_text(json.dumps({
+            "conversation": payload.get("conversation_id"),
+            "generation": payload.get("generation_id"),
+            "text": text,
+        }))
+    except OSError:
+        pass
+
+
+def saved_reply(payload: dict) -> str:
+    """The text saved on `afterAgentResponse` for this chat's current turn, or "" when there is none."""
+    chat = payload.get("conversation_id")
+    turn = payload.get("generation_id")
+    if not chat or not turn:
+        return ""
+    try:
+        saved = json.loads(LAST_REPLY.read_text())
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(saved, dict) or saved.get("conversation") != chat or saved.get("generation") != turn:
+        return ""
+    text = saved.get("text")
+    return text if isinstance(text, str) else ""
+
+
 def main() -> int:
     raw = sys.stdin.read()
     try:
@@ -498,10 +536,19 @@ def main() -> int:
 
     if not isinstance(payload, dict):
         return 0
+    if payload.get("hook_event_name") == "afterAgentResponse":
+        save_reply(payload)
+        return 0
     text = reply_text(payload)
     if not text:
         path = payload.get("transcript_path")
         text = reply_from_transcript(path if isinstance(path, str) else "")
+        saved = saved_reply(payload)
+        if saved:
+            if len(saved.split()) != len(text.split()):
+                hookkit.record("reply source", f"afterAgentResponse {len(saved.split())} words, transcript "
+                                               f"{len(text.split())} words")
+            text = saved
     if not text:
         hookkit.record("no reply found", "transcript " + str(payload.get("transcript_path"))[:200])
         return 0

@@ -341,6 +341,15 @@ def main() -> int:
     if created:
         hookkit.record("first run", f"{project.name}: wrote {', '.join(created)}")
 
+    # **A message arms the kit too, not only a new chat.** Measured in airouter (2026-12-04): the install ran in
+    # the terminal of the window already open, the chat's `sessionStart` had passed, no document was written, and
+    # without `WORKFLOW.md` every hook stayed silent — "hi" got no setup instruction. On `beforeSubmitPrompt` only
+    # the writes above run; `nudge-reply.py` then asks the reply for the setup warning, now that the project is
+    # governed. That event takes `continue`, not context.
+    if payload.get("hook_event_name") == "beforeSubmitPrompt":
+        print(json.dumps({"continue": True}))
+        return 0
+
     # **A kit file the install wrote and something later removed.** Measured on a Mac: `install.sh` wrote
     # `svn.py`, then `git checkout project` deleted it, and nothing said so — no hook ever rewrites a hook file.
     # `.kit-manifest` lists what was installed (`<md5> <path>`, relative to the folder the kit sits in). This

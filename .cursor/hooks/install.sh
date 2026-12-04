@@ -600,7 +600,9 @@ beforeShellExecution gate-understanding.py true .* 10 -
 preToolUse gate-understanding.py true Write|StrReplace|Edit|Delete|EditNotebook|NotebookEdit 10 -
 preToolUse guard-hooks.py true Write|StrReplace|Edit|Delete|EditNotebook|NotebookEdit 10 -
 beforeSubmitPrompt remember-prompt.py false * 5 -
+beforeSubmitPrompt first-run.py false * 10 -
 postToolUse read-journal.py false Read|Grep|Glob|Shell 10 -
+afterAgentResponse nudge-reply.py false * 10 -
 stop nudge-reply.py false * 10 2
 sessionStart first-run.py false * 10 -"
 

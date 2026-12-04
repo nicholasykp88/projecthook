@@ -451,6 +451,11 @@ check "the turn journal -> refused" deny guard-hooks.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/reads.log\"}}"
 check "forging the journal by shell -> refused" deny guard-hooks.py \
   "{\"command\":\"echo 'Read x' > $KIT/reads.log\"}"
+# The reply checker judges the saved reply, so writing it would dodge every reply rule.
+check "the saved reply -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/.last-reply.json\"}}"
+check "forging the saved reply by shell -> refused" deny guard-hooks.py \
+  "{\"command\":\"echo '{}' > $KIT/.last-reply.json\"}"
 
 # **The same guard from a shell command.** Measured before this existed: `Write` to a hook was
 # refused, while a shell redirection into the same file was allowed — the hook was registered on
@@ -1098,6 +1103,39 @@ else
   printf '  FAIL  %-46s got %s\n' "the hook judges the reply" "$(printf '%s' "$judged" | head -c 60)"
   FAIL=$((FAIL + 1))
 fi
+
+# **The reply Cursor hands over is judged, not the record with the reasoning in it.** Measured in airouter
+# (2026-12-04): a reply of about 120 words was nudged as 175, because the transcript record holds the agent's
+# reasoning after the answer. Here the record is 190 words and the saved reply 6: the saved one is judged when the
+# chat and turn match, and the transcript is judged again when they do not.
+SAVED="$PROBE/saved-reply.jsonl"
+python3 - "$SAVED" <<'PY'
+import json
+import sys
+from pathlib import Path
+reply = "TLDR: Short answer.\nExample: one case."
+records = [
+    {"role": "user", "message": {"content": [{"type": "text", "text": "<user_query>\nwhat now\n</user_query>"}]}},
+    {"role": "assistant", "message": {"content": [{"type": "text", "text": reply + "\n\n" + "I am thinking aloud. " * 45}]}},
+    {"type": "turn_ended", "status": "success"},
+]
+Path(sys.argv[1]).write_text("\n".join(json.dumps(r) for r in records) + "\n")
+PY
+printf '{"hook_event_name":"afterAgentResponse","conversation_id":"c1","generation_id":"g1","text":"TLDR: Short answer.\\nExample: one case."}' \
+  | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
+saved_ok="$(printf '{"hook_event_name":"stop","conversation_id":"c1","generation_id":"g1","transcript_path":"%s"}' "$SAVED" \
+  | python3 "$KIT/nudge-reply.py" 2>&1)"
+saved_other="$(printf '{"hook_event_name":"stop","conversation_id":"c1","generation_id":"g2","transcript_path":"%s"}' "$SAVED" \
+  | python3 "$KIT/nudge-reply.py" 2>&1)"
+if ! grep -q 'words' <<< "$saved_ok" && grep -q 'reply source' "$KIT/decisions.log" && grep -q 'words' <<< "$saved_other"; then
+  printf '  PASS  %-46s saved text judged; another turn falls back\n' "the reply Cursor hands over is judged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s same turn: %s | other turn: %s\n' "the reply Cursor hands over is judged" \
+    "$(head -c 100 <<< "$saved_ok")" "$(head -c 100 <<< "$saved_other")"
+  FAIL=$((FAIL + 1))
+fi
+rm -f "$KIT/.last-reply.json"
 
 # **A claim of verification is checked against the turn's journal.** The reply checker used to read the
 # transcript, which is written when the turn ends — so a reply that had just run a command could be accused of
@@ -3054,6 +3092,48 @@ if [ -n "$named" ] && [ -f "$SHEET/$named" ]; then
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s %s\n' "the first session names the sheet where it is" "${named:-no path named} is not there"
+  FAIL=$((FAIL + 1))
+fi
+
+# **A message arms the kit, not only a new chat.** Measured in airouter (2026-12-04): installed from the terminal
+# of the window already open, so `sessionStart` had passed, no document was written, and every hook stayed silent.
+PROMPTED="$PROBE/prompted"
+mkdir -p "$PROMPTED"
+"$KIT/install.sh" "$PROMPTED" >/dev/null 2>&1
+pr_out="$(printf '{"hook_event_name":"beforeSubmitPrompt","prompt":"hi","workspace_roots":["%s"]}' "$PROMPTED" \
+  | python3 "$PROMPTED/.cursor/hooks/first-run.py" 2>&1)"
+if grep -q '"continue": true' <<< "$pr_out" && ! grep -q 'additional_context' <<< "$pr_out" \
+   && [ -f "$PROMPTED/.cursor/docs/WORKFLOW.md" ] && [ -f "$PROMPTED/.cursor/docs/FLOW.md" ]; then
+  printf '  PASS  %-46s documents written, prompt continues\n' "the first message writes the documents"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the first message writes the documents" "$(head -c 160 <<< "$pr_out")"
+  FAIL=$((FAIL + 1))
+fi
+printf '\nkept by the reader\n' >> "$PROMPTED/.cursor/docs/WORKFLOW.md"
+printf '{"hook_event_name":"beforeSubmitPrompt","prompt":"again","workspace_roots":["%s"]}' "$PROMPTED" \
+  | python3 "$PROMPTED/.cursor/hooks/first-run.py" >/dev/null 2>&1
+if grep -q 'kept by the reader' "$PROMPTED/.cursor/docs/WORKFLOW.md"; then
+  printf '  PASS  %-46s nothing overwritten\n' "the next message writes nothing"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s WORKFLOW.md was rewritten\n' "the next message writes nothing"
+  FAIL=$((FAIL + 1))
+fi
+if python3 - "$PROMPTED/.cursor/hooks.json" <<'PY'
+import json
+import sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+def has(event, script):
+    return any(entry.get("command") == f".cursor/hooks/{script}" for entry in hooks.get(event, []))
+sys.exit(0 if has("beforeSubmitPrompt", "first-run.py") and has("afterAgentResponse", "nudge-reply.py")
+         and has("sessionStart", "first-run.py") and has("stop", "nudge-reply.py") else 1)
+PY
+then
+  printf '  PASS  %-46s both new rows, old rows kept\n' "the installer registers the two new events"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the installer registers the two new events" "see $PROMPTED/.cursor/hooks.json"
   FAIL=$((FAIL + 1))
 fi
 

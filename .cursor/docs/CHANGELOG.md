@@ -3,6 +3,15 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.101
+
+**A fresh install wakes up on the first message, and the length check stops counting the AI's thinking.**
+In airouter the kit was installed from the terminal of a chat already open. That chat never "started", so no
+documents were written and every hook stayed silent — no instructions at all. Now:
+- The first message you send writes the missing documents, the same as a new chat does. Nothing is overwritten.
+- The word count reads the reply Cursor hands over. Before, it read a saved copy that also held the AI's private
+  notes: a 120-word reply was sent back as 175 words. A `reply source` line in the log shows both counts.
+
 ## 2026-11-25.100
 
 **Replies sound like a person talking.** You said the explanations read like a report. The rules now tell every AI

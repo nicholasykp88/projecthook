@@ -69,6 +69,7 @@ PROTECTED_STATE = {
     ".approval.json",
     "reads.log",
     "decisions.log",
+    ".last-reply.json",
 }
 
 # A shell command that writes into `.cursor/`.
@@ -96,7 +97,7 @@ LAST_ARG = re.compile(r"\b(?:cp|mv|install|ln)\b([^|&;]*)$", re.I)
 # `cd .cursor/hooks && echo x > reads.log` names the folder before the verb.
 SHELL_WRITE_STATE = re.compile(
     r"(?:>>?(?!=)|\btee\b|\brm\b|\bsed\s+-i|\bperl\s+-pi|\btruncate\b|\bdd\b)[^|&;\n]*"
-    r"(?:\.approval\.json|reads\.log|decisions\.log)",
+    r"(?:" + "|".join(re.escape(name) for name in sorted(PROTECTED_STATE)) + r")",
     re.I,
 )
 
@@ -135,7 +136,7 @@ def writes_into_hooks(command: str) -> bool:
 
 
 def writes_state(command: str) -> bool:
-    """Whether a shell command appears to write `.approval.json`, `reads.log` or `decisions.log`.
+    """Whether a shell command appears to write a file in `PROTECTED_STATE`.
 
     `cp` and `mv` are judged by their destination, as in `writes_into_hooks`: copying the log out is a backup.
     """
@@ -169,9 +170,9 @@ def main() -> int:
     command = payload.get("command")
     if isinstance(command, str) and writes_state(command):
         return hookkit.deny(
-            "A shell command may not write the files that record your approval, this turn's reads, or the "
-            "gates' decisions.",
-            "Command refused: it writes `.approval.json`, `reads.log` or `decisions.log`. The gates trust "
+            "A shell command may not write the files that record your approval, this turn's reads, the "
+            "gates' decisions, or the reply being judged.",
+            "Command refused: it writes `.approval.json`, `reads.log`, `decisions.log` or `.last-reply.json`. The gates trust "
             "those files, so they are never put to the reader — the hook that owns each one writes it.",
         )
     # **A write into `.cursor/` is put to the reader, not refused.** Measured: refusing it meant every kit release

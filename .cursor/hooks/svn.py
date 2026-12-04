@@ -58,8 +58,8 @@ SCHEMES = ("svn+ssh://", "svn://", "http://", "https://", "file://")
 # **What svn must never commit:** the secrets, and the kit's runtime state, which changes on every turn — a
 # release gate that refuses uncommitted files would otherwise refuse every restart for its own log. Set as
 # `svn:global-ignores` on the working copy's root, which svn applies to every folder below it.
-KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.json", ".doc-hashes",
-               "__pycache__", ".ruff_cache", "*.pre-upgrade")
+KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.json", ".last-reply.json",
+               ".doc-hashes", "__pycache__", ".ruff_cache", "*.pre-upgrade")
 
 # A local command answers at once; the release gate itself is killed by Cursor after 10 seconds, so its own
 # `svn status` must give up first. A command that talks to the server is given longer, and ssh gives up on a host

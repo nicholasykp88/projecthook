@@ -21,13 +21,13 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | hook | event | what it does |
 |---|---|---|
 | `gate-understanding.py` | before a write, and before a shell command | refuses a code edit until the plan in `## What I understood` is complete (table below), approved for the plan as it now reads and in this chat, and the design documents exist, are no longer templates, and the drawing has a complete `## Contents` (until then it names `Generate Architecture`, and the documents and `.cursor/svn.conf` may be written with no plan); refuses a code edit in another project's folder (open that project's own window); judges a shell command that writes a code file (`write_text`, `sed -i`, `> file`, `cp` onto it) by the same chain; refuses the agent setting `Approved: yes` before the reader typed `approve` |
-| `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules and `hooks.json`; **asks the reader** before a shell command that writes into `.cursor/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a shell write to `.approval.json`, `reads.log` or `decisions.log`; a refused hook edit points to the bug-report page, because a local fix is overwritten by the next install |
+| `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules and `hooks.json`; **asks the reader** before a shell command that writes into `.cursor/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a write to `.approval.json`, `reads.log`, `decisions.log` or `.last-reply.json`; a refused hook edit points to the bug-report page, because a local fix is overwritten by the next install |
 | `gate-release.py` | before a service restart | refuses unless the release is documented — phase, approval, plan, `Tested:` and `Log:` at `VERIFY`/`RELEASE`, every `Edge:` case named in a `Tested:` line, every `Traces:` id present in `FLOW.md` and every changed code file named in one of those traces' `Involved:` lines (any trace when the plan names none), the project's `Docs:` checks, the stamp files it keeps, and nothing uncommitted in SVN — then **asks the reader** |
 | `gate-release.py` | after a service restart ran | records the release (and the SVN revision) and resets the task to PLAN |
 | `remember-prompt.py` | when a prompt is sent | `approve` / `approved` / `I approve` sets the approval for this chat only; a short `stop`, `cancel` or `not approved` clears it |
 | `read-journal.py` | after any tool call | records this turn's `Read`/`Grep`/`Glob`/`Shell` calls, and each `Grep` pattern as a `Search` line, so a claim (`Read:`, `Searched:`, a check) can be checked against what happened; after a `Shell` call, journals each code file it changed in an unapproved project as `ShellWrote` |
-| `nudge-reply.py` | when a reply ends | asks for a corrected reply when it is over 70 lines, over 150 words outside code blocks (a plan asking for `approve` exempt), has no TLDR, has no line starting with `Example` right after TLDR (short hi exempt), names code on its `Risk:` line, runs over 15 lines or names code after the reader said they do not understand, does not open with the `⚠ SETUP NOT FINISHED:` lines while an install-mustdo step is undone, is mostly Chinese (20% of the letters outside code), claims a check with no command run this turn, answers a history/wiring ask without opening CHANGELOG.md / FLOW.md, answers `update projecthook` without running `install.sh --force`, does not name a `ShellWrote` file, offers lettered choices with no `My pick:`, or offers lettered choices where an option does not say what happens (when→what, or a short name plus one plain sentence) |
-| `first-run.py` | when a new chat starts | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code; names any kit file in `.kit-manifest` that is gone (a `git checkout` can delete one) with the command that restores it; every session, gives the setup-warning lines while an install-mustdo step is undone |
+| `nudge-reply.py` | when a reply is written (saves its text) and when the turn ends | judges the reply text Cursor hands over, not the transcript copy that also holds the reasoning; asks for a corrected reply when it is over 70 lines, over 150 words outside code blocks (a plan asking for `approve` exempt), has no TLDR, has no line starting with `Example` right after TLDR (short hi exempt), names code on its `Risk:` line, runs over 15 lines or names code after the reader said they do not understand, does not open with the `⚠ SETUP NOT FINISHED:` lines while an install-mustdo step is undone, is mostly Chinese (20% of the letters outside code), claims a check with no command run this turn, answers a history/wiring ask without opening CHANGELOG.md / FLOW.md, answers `update projecthook` without running `install.sh --force`, does not name a `ShellWrote` file, offers lettered choices with no `My pick:`, or offers lettered choices where an option does not say what happens (when→what, or a short name plus one plain sentence) |
+| `first-run.py` | when a new chat starts, and when the reader sends a message | writes the missing documents into `.cursor/docs/` and tells the agent to fill them from the code; names any kit file in `.kit-manifest` that is gone (a `git checkout` can delete one) with the command that restores it; every session, gives the setup-warning lines while an install-mustdo step is undone |
 
 | tool | what it does |
 |---|---|
@@ -117,7 +117,8 @@ message shown. What a tool was handed is never written.
 | `ask` | a restart or a write into `.cursor/` was put to the reader |
 | `released` / `not recorded` | a restart ran and was recorded — or its checks no longer passed |
 | `nudge` | the reply check asked for a correction |
-| `first run` | a new chat wrote the missing documents |
+| `first run` | a new chat or message wrote the missing documents |
+| `reply source` | the reply Cursor handed over and the transcript copy differ in length (both word counts) |
 | `approval` | the reader's `approve` was set, spent or cleared |
 | `commit refused` | `svn.py commit` found a secret-shaped line (file:line only) |
 | `failed` | the release gate could not write its record of document hashes |
@@ -125,7 +126,8 @@ message shown. What a tool was handed is never written.
 **No log at all?** Check, in order:
 
 1. `.cursor/hooks.json` exists in the folder this window opened.
-2. A new chat was started after the install — an old chat never runs `first-run.py`.
+2. A message was sent after the install — `first-run.py` runs on a new chat and on each message, so a window
+   open during the install wakes up on the next message.
 3. `.cursor/docs/WORKFLOW.md` exists — without it the project is not governed.
 
 **Still unsure the kit works?** Run `.cursor/hooks/verify.sh`. It installs into a throwaway folder under
