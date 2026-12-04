@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.102
+
+**Your own notes go into the architecture, `Update Architecture` fills what was left out, and replies have a shape.**
+- Generate now reads the notes a project already has (its own `.md` files and each `README.md`) and carries their
+  facts into the design document, saying which note each came from. Passwords and keys stay out.
+- Type `Update Architecture` any time. The AI runs a list of what the documents never mention — one line per
+  folder — and fills it in, 20 at a time. In organization it found `static/events.js` and ten page templates;
+  in newbot, `mcp/stealth_init.js`. Backups and bundled libraries only need one line saying "not ours".
+  Nothing is blocked by the list.
+- Replies follow a fixed shape: TLDR in 2 sentences, an example, at most 4 short lines, a risk, next steps. The aim
+  stays 150 words, but a reply is only sent back past 180. Since `.101`, every miss was 165–214 words, and each
+  cost you a whole extra turn.
+
 ## 2026-11-25.101
 
 **A fresh install wakes up on the first message, and the length check stops counting the AI's thinking.**

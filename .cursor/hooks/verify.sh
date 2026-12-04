@@ -1104,6 +1104,30 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **What the documents leave out is listed, one line per folder, and never fails `--check`.** Measured on
+# 2026-12-04: Generate wrote documents that never named diagram's 20, newbot's 11 and organization's 19 places —
+# organization's `static/events.js` among them — and bot's own 65-line notes file sat beside them unread.
+GAPS="$PROBE/gaps"
+mkdir -p "$GAPS/.cursor/docs" "$GAPS/lib/vendor" "$GAPS/web" "$GAPS/tools"
+printf '# Flow\n\n| `app.py` | the entry |\n\n`web/` holds the pages, `web/index.html` the first one.\n' > "$GAPS/.cursor/docs/FLOW.md"
+printf '# Architecture\n' > "$GAPS/.cursor/docs/ARCHITECTURE.md"
+printf 'x = 1\n' > "$GAPS/app.py"
+printf 'a = 1\n' > "$GAPS/lib/vendor/a.py"; printf 'b = 1\n' > "$GAPS/lib/vendor/b.py"
+printf '<p>\n' > "$GAPS/web/index.html"; printf '<p>\n' > "$GAPS/web/settings.html"
+printf '# tools\n' > "$GAPS/tools/README.md"
+printf 'notes\n' > "$GAPS/.cursor/docs/DEFERRED_JOBS.md"
+listed="$(cd "$KIT" && python3 check-drift.py "$GAPS" 2>&1)"
+python3 "$KIT/check-drift.py" --check "$GAPS" >/dev/null 2>&1; gap_exit=$?
+if grep -qF '`lib/` (2 files)' <<< "$listed" && grep -qF '`web/settings.html`' <<< "$listed" \
+   && grep -qF '`tools/`' <<< "$listed" && grep -qF '`.cursor/docs/DEFERRED_JOBS.md`' <<< "$listed" \
+   && ! grep -qF '`app.py`' <<< "$listed" && ! grep -qF 'web/index.html' <<< "$listed" && [ "$gap_exit" = "0" ]; then
+  printf '  PASS  %-46s folder, file, README, note; --check exit 0\n' "what the documents leave out is listed"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s exit %s: %s\n' "what the documents leave out is listed" "$gap_exit" "$(tr '\n' ' ' <<< "$listed" | head -c 200)"
+  FAIL=$((FAIL + 1))
+fi
+
 # **The reply Cursor hands over is judged, not the record with the reasoning in it.** Measured in airouter
 # (2026-12-04): a reply of about 120 words was nudged as 175, because the transcript record holds the agent's
 # reasoning after the answer. Here the record is 190 words and the saved reply 6: the saved one is judged when the
@@ -1317,6 +1341,14 @@ mention = "organization run update projecthook., you check whether is correct"
 assert mod.ledger_gaps({"reader_words": mention, "transcript_path": ""}) == []
 quoted = "Your last reply broke the replying rules: the reader typed `update projecthook` and the update did not run"
 assert mod.ledger_gaps({"reader_words": quoted, "transcript_path": ""}) == []
+# `Update Architecture` must run the gap list; a sentence that mentions it is not the command.
+journal.write_text("Shell\tls\n")
+gaps = mod.ledger_gaps({"reader_words": "Update Architecture", "transcript_path": ""})
+assert any("check-drift.py" in g and "PROMPT D" in g for g in gaps), gaps
+journal.write_text("Shell\tpython3 .cursor/hooks/check-drift.py .\n")
+assert mod.ledger_gaps({"reader_words": "update architecture.", "transcript_path": ""}) == []
+journal.write_text("Shell\tls\n")
+assert mod.ledger_gaps({"reader_words": "can we update architecture later", "transcript_path": ""}) == []
 summary = {"role": "user", "message": {"content": [{"type": "text", "text": "summary: what has been done"}]}}
 assert mod._user_record_text(summary) == ""
 tagged = {"role": "user", "message": {"content": [{"type": "text", "text": "<user_query>\nhi\n</user_query>"}]}}
@@ -1394,7 +1426,7 @@ assert "install.sh --force" in journal.read_text(), journal.read_text()[-120:]
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-assert mod.ran_kit_install() is True
+assert mod.ran_command("install.sh --force") is True
 journal.write_text("")
 print("ok")
 PY
@@ -1463,10 +1495,12 @@ assert not mod.plain_reply_gaps(long_reply, "Your last reply broke the replying 
 assert mod.plain_reply_gaps("TLDR: x\nExample: see static/chat.js\n", "simple explaination please")
 short = "TLDR: x\nExample: Nicholas sees `cust123 · Mina`.\n```\n" + "block\n" * 20 + "```\n"
 assert not mod.plain_reply_gaps(short, "give me the example"), mod.plain_reply_gaps(short, "give me the example")
-# Spoken length: 150 words outside code blocks and the setup warning; a plan asking for approve is exempt.
-at_cap = "TLDR: x\n" + "word " * 148
+# Spoken length: aim for 150 words outside code blocks and the setup warning, sent back past 180; a plan asking
+# for approve is exempt.
+at_cap = "TLDR: x\n" + "word " * 178
 assert not mod.plain_reply_gaps(at_cap, ""), mod.plain_reply_gaps(at_cap, "")
-assert any("151 words" in gap for gap in mod.plain_reply_gaps(at_cap + "more", ""))
+over = mod.plain_reply_gaps(at_cap + "more", "")
+assert any("181 words" in gap and "Example in 1–2" in gap and "aim for 150" in gap for gap in over), over
 assert not mod.plain_reply_gaps("TLDR: plan\n" + "word " * 300 + "\nWhat you do next:\n- type `approve`\n", "")
 assert not mod.plain_reply_gaps("TLDR: done\n```\nReleased: x\n" + "word " * 300 + "\n```\n", "")
 assert mod.plain_reply_gaps("TLDR: x\nyou approved it earlier\n" + "word " * 200, "")

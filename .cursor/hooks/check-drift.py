@@ -14,6 +14,11 @@ this is the only part of it a script can actually verify.
 - a **citation** — `db.py:230` — where the file must exist and have that many lines;
 - the drawing's **`## Contents`** — every `##` and `###` heading listed, and no entry for a heading that is gone.
 
+And one omission, printed without `--check` and never failing it: every source file, `README.md` and project note
+the documents never mention, one line per folder they do not name — the list `Update Architecture` (PROMPT D in
+`install-mustdo.txt`) works through. Measured on 2026-12-04: the documents left out 20 places in diagram, 11 in
+newbot and 19 in organization, among them organization's `static/events.js` and two page templates.
+
 Nothing here can judge whether a sentence is still *true*. A function can change behaviour and keep its
 length, and a rule can be rewritten wrong in prose no tool will catch. Those are named in `README.md` as
 the limit; a check that pretended to cover them would be the worse failure.
@@ -22,7 +27,7 @@ the limit; a check that pretended to cover them would be the worse failure.
 reported; one naming a file this project does not carry is skipped, because a document may legitimately
 describe another folder. A project whose documents make no such claims passes, and is told so.
 
-    python3 check-drift.py <project>            print every stale claim, exit 0
+    python3 check-drift.py <project>            print every stale claim and what the documents leave out, exit 0
     python3 check-drift.py --check <project>    exit 1 if any, for `Docs:` in WORKFLOW.md
 """
 
@@ -61,6 +66,9 @@ NAMED_FUNCTION = re.compile(
 # A citation whose file is not beside the project may be describing another folder, so it is skipped
 # rather than reported. These are the folders worth looking in before deciding that.
 SKIP_PARTS = {"__pycache__", "node_modules", ".git", ".venv", "venv"}
+SOURCE_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css"}
+# The kit's own documents in `.cursor/docs/`; any other `.md` there is the project's own note.
+KIT_DOCUMENTS = {hookkit.STATE_FILE, hookkit.FACTS_FILE, "CHANGELOG.md", *hookkit.DESIGN_DOCS}
 
 
 def documents(project: Path) -> list[Path]:
@@ -82,7 +90,7 @@ def source_files(project: Path) -> tuple[dict[str, Path], set[str]]:
     for path in project.rglob("*"):
         if not path.is_file() or any(part in SKIP_PARTS for part in path.parts):
             continue
-        if path.suffix.lower() not in {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css"}:
+        if path.suffix.lower() not in SOURCE_SUFFIXES:
             continue
         relative = path.relative_to(project)
         for key in {path.name, relative.as_posix()}:
@@ -197,6 +205,41 @@ def stale_claims(project: Path) -> list[str]:
     return problems
 
 
+def undocumented(project: Path) -> list[str]:
+    """One line per place the design documents never mention: a source file, a `README.md`, or a note of the
+    project's own in `.cursor/docs/`.
+
+    **Grouped at the first folder the documents do not name**, so a bundled library is one line, not 54, and one
+    sentence naming the folder answers it. A file counts as mentioned by its path, or a source file by its name
+    alone; a `README.md` only by its path, because the bare name appears in almost every document.
+    """
+    text = "\n".join(doc.read_text(errors="replace") for doc in documents(project))
+    if not text:
+        return []
+    gaps: dict[str, int] = {}
+    for path in sorted(project.rglob("*")):
+        relative = path.relative_to(project)
+        if not path.is_file() or any(part in SKIP_PARTS or part == ".cursor" for part in relative.parts):
+            continue
+        is_readme = path.name == "README.md"
+        if not is_readme and path.suffix.lower() not in SOURCE_SUFFIXES:
+            continue
+        if relative.as_posix() in text or (not is_readme and path.name in text):
+            continue
+        place = relative.as_posix()
+        for depth in range(1, len(relative.parts)):
+            folder = "/".join(relative.parts[:depth])
+            if f"{folder}/" not in text and f"`{folder}`" not in text:
+                place = f"{folder}/"
+                break
+        gaps[place] = gaps.get(place, 0) + 1
+    notes = hookkit.doc(project, hookkit.STATE_FILE).parent
+    for note in sorted(notes.glob("*.md")):
+        if note.name not in KIT_DOCUMENTS and note.name not in text:
+            gaps[f"{hookkit.DOCS}/{note.name}"] = 1
+    return [f"`{place}` ({count} files)" if count > 1 else f"`{place}`" for place, count in gaps.items()]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", help="the project folder; defaults to the one above the hooks")
@@ -209,17 +252,23 @@ def main() -> int:
         return 2
 
     problems = stale_claims(project)
-    if not problems:
-        if not args.check:
-            checked = ", ".join(doc.name for doc in documents(project)) or "no design document"
-            print(f"no stale claim found in {checked}")
-        return 0
     for problem in problems:
         print(problem)
     if args.check:
+        if problems:
+            print()
+            print("Update the document in the same change as the code, or delete the claim it can no longer support.")
+        return 1 if problems else 0
+    if not problems:
+        checked = ", ".join(doc.name for doc in documents(project)) or "no design document"
+        print(f"no stale claim found in {checked}")
+    gaps = undocumented(project)
+    if gaps:
         print()
-        print("Update the document in the same change as the code, or delete the claim it can no longer support.")
-    return 1 if args.check else 0
+        print("Not in the documents — describe each, or name it once as not ours (data, backups, a bundled library):")
+        for gap in gaps:
+            print(f"  {gap}")
+    return 0
 
 
 if __name__ == "__main__":

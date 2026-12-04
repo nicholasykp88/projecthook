@@ -113,7 +113,7 @@ STEP 5 — CHECK
 
 
 ====================================================================================================
-PROMPTS (only for ERROR STEP 2 or 3)
+PROMPTS (A, B, C for ERROR STEP 2 or 3; D any time)
 ====================================================================================================
 
 You do not need to paste these: type  Generate Architecture  in the project's chat and the AI reads the right
@@ -126,6 +126,12 @@ You do nothing else: the AI reads it and fills in the documents.
 ========================================== COPY FROM HERE ==========================================
 This project already has code and the kit created three empty documents in .cursor/docs/. Fill them from
 what the code actually says — by discovery, not invention. The three are ARCHITECTURE.md, FLOW.md and AGENTS.md.
+
+**Read what the programmers already wrote, first.** Run  python3 .cursor/hooks/check-drift.py .  — its
+"Not in the documents" list names every note of the project's own (a `.md` in .cursor/docs/ that is not one of
+the kit's, and each `README.md`). Read each one. Carry every fact it states into the matching section below and
+end the sentence with `(from <note>)`. Keep the note itself. Never copy a password, key or token — write where it
+is kept instead.
 
 **Survey boundedly. Do not read the whole codebase.** In this order, and stop when the headings below can
 be answered:
@@ -182,7 +188,10 @@ Then write the documents, replacing every <!-- TODO: -->:
    - Rules that keep repeating: only what the code or its comments prove.
    Delete a heading you cannot answer from evidence rather than guessing.
 
-4. Fill "## What I understood" in WORKFLOW.md:
+4. Run  python3 .cursor/hooks/check-drift.py .  again and work through "Not in the documents" as PROMPT D says,
+   until the list is empty or every line left is named in the documents.
+
+5. Fill "## What I understood" in WORKFLOW.md:
    Asked: build the architecture, flow and facts documents for this project
    Reused: .cursor/hooks/README.md — it documents how the kit itself works
    Security: none because only documents are written
@@ -191,7 +200,7 @@ Then write the documents, replacing every <!-- TODO: -->:
    Searched: `<a word the next change touches>` → <every file holding it>, or → nothing else
    Docs: ARCHITECTURE.md and FLOW.md — these documents, written now
 
-5. Stop and show me what you wrote, in plain words. Do not code.
+6. Stop and show me what you wrote, in plain words. Do not code.
 =========================================== COPY TO HERE ==============================================
 
 
@@ -240,4 +249,27 @@ The design document in .cursor/docs/ (ARCHITECTURE.md, or AGENT_MEMORY.md if tha
    Fix each line it reports about Contents until it says nothing about Contents.
 
 Stop and show me the index you wrote. Do not change code.
+=========================================== COPY TO HERE ==============================================
+
+
+PROMPT D — UPDATE ARCHITECTURE: FILL WHAT THE DOCUMENTS LEFT OUT
+TYPE  Update Architecture  in the project's chat, any time. The AI runs this; you do nothing else.
+========================================== COPY FROM HERE ==========================================
+The documents in .cursor/docs/ have fallen behind the code. Bring them up to date — documents only, no code.
+
+1. Run:  python3 .cursor/hooks/check-drift.py .
+2. Fix each stale claim it prints first (a wrong line count, a citation past the end of a file, a function the
+   file does not define, a missing `## Contents` line).
+3. Then each line under "Not in the documents", at most 20 per run — say how many are left:
+   - a note of the project's own (a `.md` or `README.md`): read it, carry its facts into the matching section of
+     the design document with `(from <note>)`, keep the note, never copy a password, key or token;
+   - code: add its row to FLOW.md "Every file", add it to the `Involved:` line of the trace of the feature it
+     serves, and give it a section in the design document if it has a rule of its own;
+   - data, backups, output, or a library someone else wrote: name that exact place once, in the section it
+     belongs to (Data for uploads and backups, Stack for a bundled library), and say why it is not described.
+4. Replace any `unknown —` entry you can now answer. Update `## Contents` and the "Last verified" stamp.
+5. Run the command again. Done when "Not in the documents" is gone, or each line left is one you were told to
+   leave.
+
+Stop and show me, in plain words, what you added and what is left. Do not change code.
 =========================================== COPY TO HERE ==============================================

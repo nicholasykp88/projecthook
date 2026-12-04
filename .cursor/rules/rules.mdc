@@ -104,9 +104,12 @@ part. A project that has no document for a job is not asked for one.
   document step (STEP 2 or 3) is undone, do not start the task: ask the reader to type `Generate Architecture`,
   then follow PROMPT A, B or C in `install-mustdo.txt` yourself. For SVN, ask for the url, username and password
   or pem path, and write `.cursor/svn.conf` yourself.
-- **Keep it under 70 lines and 150 words — enforced.** `nudge-reply.py` asks for a shorter reply after a longer
-  one is sent — a whole turn spent on length. Words in code blocks do not count; a plan that asks the reader to
-  type `approve` may run longer, still under 70 lines. Say it the way you would say it out loud: short sentences,
+- **Keep it under 70 lines and 150 words — enforced.** You cannot count words while writing, so follow this shape:
+  **TLDR** at most 2 sentences · **Example** 1–2 sentences · then **at most 4 short sentences or bullets**
+  (lettered options take their place: one line each, plus `My pick:`) · **Risk** 1 sentence · **What you do next**
+  1–3 lines. It lands near 110 words. `nudge-reply.py` sends a reply back past 180 words — a whole turn spent on
+  length; measured, the misses after `.101` were 165–214. Words in code blocks do not count; a plan that asks the
+  reader to type `approve` may run longer, still under 70 lines. Say it the way you would say it out loud: short sentences,
   everyday words, no list of numbers nobody asked for. Not `Tests: 424 passed, 0 failed; drift 0; 20 traces, 4 with
   lists.` but `Done. Tests pass. Bot and newbot are updated.` Measured: the median organization reply ran 236
   words, and the reader called it too wordy. Answer in the short form first; detail only when asked for it.
@@ -114,6 +117,11 @@ part. A project that has no document for a job is not asked for one.
   the last release/deploy/edit, open `CHANGELOG.md` this turn and answer from it — `WORKFLOW.md` is only
   the current task. If they ask how something works or where a click goes, open `FLOW.md`.
   `nudge-reply.py` asks for a correction when those asks are answered without the matching open.
+- **`Update Architecture` keeps the documents whole — enforced.** When the reader types it, run
+  `python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in `.cursor/docs/install-mustdo.txt`: fix each stale
+  claim, describe each place it lists as not in the documents, or name it once as not ours. Documents only, so no
+  plan or `approve`. `nudge-reply.py` asks again when the list never ran. Measured: Generate left organization's
+  `static/events.js` and newbot's `mcp/stealth_init.js` out, and nothing went back for them.
 - **`update projecthook` updates the kit — enforced.** When the reader types it, print `.cursor/hooks/VERSION`,
  run this one line with `<root>` = this project's folder — it ends with the check, so run it as one command,
  never split into parallel calls:

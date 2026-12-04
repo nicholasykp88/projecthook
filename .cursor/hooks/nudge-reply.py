@@ -10,14 +10,16 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
 1. **TLDR first** — the reply must start with TLDR. While setup is unfinished (`hookkit.setup_warning`), the
    reply opens with the `⚠ SETUP NOT FINISHED:` lines instead, and the TLDR follows them.
 2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint; over
-   `MAX_WORDS` and it reads like a report, not like a person talking (a plan asking for `approve` is exempt).
+   `MAX_WORDS + WORD_MARGIN` and it reads like a report, not like a person talking (a plan asking for `approve`
+   is exempt).
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
 4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
 5. **Ledger docs for history / wiring asks** — when the reader asks what changed or what shipped, this turn
    must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
    `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
    memory and forgot the last edit and deploy. When the reader's message is just `update projecthook`, this turn must
-   have run `install.sh --force` (`hookkit.REINSTALL`), not just talked about it. Only the reader's words
+   have run `install.sh --force` (`hookkit.REINSTALL`), not just talked about it; when it is just
+   `Update Architecture`, `check-drift.py` (the gap list PROMPT D works through). Only the reader's words
    inside `<user_query>` count: a chat summary is a user record too, and it quotes old asks.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
    (same fixed-place idea as TLDR). Its wording is not judged: since `.87` a plain sentence with no "when" or
@@ -93,6 +95,7 @@ FLOW_ASK = re.compile(
 # projecthook., you check whether is correct" demanded a curl install over the kit source, and the nudge — which
 # quotes the phrase — then matched itself on every turn after.
 UPDATE_ASK = re.compile(r"^\s*update\s+projecthook\s*[.!]*\s*$", re.I)
+ARCH_UPDATE_ASK = re.compile(r"^\s*update\s+architecture\s*[.!]*\s*$", re.I)
 
 
 def mostly_chinese(text: str) -> bool:
@@ -176,11 +179,11 @@ def asks_about_flow(text: str) -> bool:
     return bool(text and FLOW_ASK.search(text))
 
 
-def ran_kit_install() -> bool | None:
+def ran_command(needle: str) -> bool | None:
     journaled = hookkit.journal_entries()
     if journaled is None:
         return None
-    return any(tool == "Shell" and "install.sh --force" in detail for tool, detail in journaled)
+    return any(tool == "Shell" and needle in detail for tool, detail in journaled)
 
 
 def _user_record_text(record: dict) -> str:
@@ -270,10 +273,15 @@ def ledger_gaps(payload: dict) -> list[str]:
                 "the reader asked how something works / where a click goes, and FLOW.md was not opened "
                 "this turn — open it and answer from the traces"
             )
-    if UPDATE_ASK.search(ask) and ran_kit_install() is False:
+    if UPDATE_ASK.search(ask) and ran_command("install.sh --force") is False:
         gaps.append(
             "the reader typed `update projecthook` and the update did not run — run "
             f"`{hookkit.REINSTALL.format(project=project)}` as one command, and report old → new VERSION"
+        )
+    if ARCH_UPDATE_ASK.search(ask) and ran_command("check-drift.py") is False:
+        gaps.append(
+            "the reader typed `Update Architecture` and the gap list did not run — run "
+            "`python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in `.cursor/docs/install-mustdo.txt`"
         )
     return gaps
 
@@ -365,6 +373,12 @@ FENCE = re.compile(r"```.*?```", re.S)
 # language. now too wordy." Measured in organization: median reply 236 words; 248 of 327 ordinary replies were over
 # 150. A plan that asks for `approve` must show the whole plan (rule 4), so only the 70-line cap holds it.
 MAX_WORDS = 150
+# **The aim is 150; a few words over cost no turn.** The AI cannot count its words while writing, so it follows the
+# shape in `rules.mdc` instead. Measured after `.101` made the count honest: the misses were 165, 175, 181 and 214
+# words — each sent back for a whole turn. Only a reply past the margin is.
+WORD_MARGIN = 30
+REPLY_SHAPE = ("TLDR in 2 sentences, Example in 1–2, at most 4 short lines, Risk in 1, then what to do next; "
+               f"aim for {MAX_WORDS} words outside code blocks")
 PLAN_REPLY = re.compile(r"\btype\s+[`*]*approve\b", re.I)
 # **A code name, not a name the reader sees.** A call, an absolute path, a file, or a private `_name`. A plain
 # `cust123_sourcing` is a group the reader sees on screen, so an underscore alone is not code. Measured: counting
@@ -434,7 +448,8 @@ def kit_note_gaps(text: str) -> list[str]:
 
 
 def plain_reply_gaps(text: str, ask: str) -> list[str]:
-    """Code names on the Risk line; over `MAX_WORDS` outside code blocks unless it is a plan asking for `approve`;
+    """Code names on the Risk line; over `MAX_WORDS + WORD_MARGIN` outside code blocks unless it is a plan asking
+    for `approve`;
     and, after the reader says they are lost, a long or code-heavy reply.
 
     **Only where it can be measured.** "Plain English" cannot be judged from words — `.80` tried and nudged good
@@ -449,9 +464,8 @@ def plain_reply_gaps(text: str, ask: str) -> list[str]:
                 gaps.append(f"its Risk line uses code names ({', '.join(names[:3])}) — say who does what, "
                             "and what they see")
     words = sum(len(line.split()) for line in after_setup(stripped_content_lines(prose)))
-    if words > MAX_WORDS and not PLAN_REPLY.search(prose):
-        gaps.append(f"it has {words} words — say it the way you would say it out loud: short sentences, everyday "
-                    f"words, at most {MAX_WORDS} words outside code blocks")
+    if words > MAX_WORDS + WORD_MARGIN and not PLAN_REPLY.search(prose):
+        gaps.append(f"it has {words} words — use the shape: {REPLY_SHAPE}")
     if ask and not ask.startswith("Your last reply broke") and LOST_ASK.search(ask):
         count = sum(1 for line in prose.splitlines() if line.strip())
         names = sorted({m.group(0) for m in CODE_NAME.finditer(prose)})
