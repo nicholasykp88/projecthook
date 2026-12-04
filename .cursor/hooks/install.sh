@@ -327,6 +327,7 @@ recorded_hash() {
 # `NGINX_DIR` exists so `verify.sh` can prove the nginx line without a live web root.
 NGINX_DIR="${NGINX_DIR:-/etc/nginx}"
 MUSTDO_ERRORS=0
+FIRST_STEP_LEFT=0
 mustdo_error() {
   echo "  ERROR  $1"
   MUSTDO_ERRORS=$((MUSTDO_ERRORS + 1))
@@ -354,7 +355,15 @@ PY
       [ -n "$line" ] && mustdo_error "STEP 4 (SVN) — $line"
     done <<< "$found"
   else
-    mustdo_error "STEP 2 — $TARGET has no .cursor/docs/WORKFLOW.md yet. Open it in Cursor (File > New Window); the first session writes the four documents. Then run this install again."
+    # **Right after an install this is the normal state, so it is said as the next step, not as an ERROR.** The
+    # reader, of `ERROR STEP 2 — … has no .cursor/docs/WORKFLOW.md yet … Then run this install again`: "this error
+    # message is scarry". Since `2026-11-25.101` any message in the chat writes the documents. Still counted, so the
+    # exit code and `--check` say the step is not done.
+    echo "  Installed. One step left:"
+    echo "    Open $TARGET in Cursor and send any message in its chat."
+    echo "    The AI sets up the project's documents there, and tells you anything else still missing."
+    FIRST_STEP_LEFT=1
+    MUSTDO_ERRORS=$((MUSTDO_ERRORS + 1))
   fi
   # **A web root serves dot-folders too, unless it is told not to.** Moving the documents into `.cursor/docs/`
   # takes them off the top level, but nginx serves `/.cursor/docs/ARCHITECTURE.md` as readily as
@@ -370,7 +379,7 @@ PY
   fi
   if [ "$MUSTDO_ERRORS" -eq 0 ]; then
     echo "  install-mustdo: every step a file can prove is done."
-  else
+  elif [ "$MUSTDO_ERRORS" -gt "$FIRST_STEP_LEFT" ]; then
     echo "  $MUSTDO_ERRORS install-mustdo step(s) not done — each ERROR names the step in"
     echo "  .cursor/docs/install-mustdo.txt and the fix. The kit's files are installed either way."
   fi
@@ -853,11 +862,6 @@ else
     echo "  $TARGET has no WORKFLOW.md, so an edit under its subfolders resolves to $TARGET,"
     echo "  which is not governed. Install into each project instead:"
     echo "      $HOOKS_DIR/install.sh --force <project>"
-  elif [ "$enrolled" -eq 0 ]; then
-    # **The footer already says what to do next; this says what the state means.** Measured: this block
-    # repeated the footer word for word, so a programmer read the same three sentences twice.
-    echo "  This install is not armed yet, and that is the expected state right after installing:"
-    echo "  a project is governed because it carries WORKFLOW.md, not because the hooks are present."
   fi
 fi
 

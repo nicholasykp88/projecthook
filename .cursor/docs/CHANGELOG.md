@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.103
+
+**A fresh install no longer looks broken.** Installing into a new folder used to end with `ERROR STEP 2`, "not
+armed yet" and "run this install again" — the normal state, said like a failure, with advice out of date since
+`.101`. Now it ends with:
+
+    Installed. One step left:
+      Open <your folder> in Cursor and send any message in its chat.
+
+A real problem, like a web server that would let anyone download `.cursor/`, is still an `ERROR`.
+
 ## 2026-11-25.102
 
 **Your own notes go into the architecture, `Update Architecture` fills what was left out, and replies have a shape.**

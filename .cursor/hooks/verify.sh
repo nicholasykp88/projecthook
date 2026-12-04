@@ -3131,6 +3131,24 @@ fi
 
 # **A message arms the kit, not only a new chat.** Measured in airouter (2026-12-04): installed from the terminal
 # of the window already open, so `sessionStart` had passed, no document was written, and every hook stayed silent.
+# **A fresh install names the next step in plain words.** The reader, of `ERROR STEP 2 — … has no
+# .cursor/docs/WORKFLOW.md yet` and "This install is not armed yet": "this error message is scarry". Still exit 1,
+# because a step is not done.
+FRESH="$PROBE/fresh"
+mkdir -p "$FRESH"
+fresh_out="$("$KIT/install.sh" "$FRESH" 2>&1)"; fresh_exit=$?
+fresh_check="$("$KIT/install.sh" --check "$FRESH" 2>&1)"; check_exit=$?
+if grep -q 'One step left' <<< "$fresh_out" && grep -qF "Open $FRESH in Cursor and send any message" <<< "$fresh_out" \
+   && ! grep -qE 'ERROR|armed|step\(s\) not done' <<< "$fresh_out" && [ "$fresh_exit" = "1" ] \
+   && grep -q 'One step left' <<< "$fresh_check" && [ "$check_exit" = "1" ]; then
+  printf '  PASS  %-46s no ERROR; install and --check exit 1\n' "a fresh install names the next step plainly"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s exit %s/%s: %s\n' "a fresh install names the next step plainly" "$fresh_exit" "$check_exit" \
+    "$(tr '\n' ' ' <<< "$fresh_out" | tail -c 200)"
+  FAIL=$((FAIL + 1))
+fi
+
 PROMPTED="$PROBE/prompted"
 mkdir -p "$PROMPTED"
 "$KIT/install.sh" "$PROMPTED" >/dev/null 2>&1
