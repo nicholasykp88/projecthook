@@ -28,6 +28,12 @@ or what a file says, stated with nothing behind it, goes unseen, so how often th
 rule and not a hook for that reason. **Doing more than the approved plan is drift**: the reader approved what
 they read, not what the agent added later.
 
+**A remembered line number is a guess about a file that has since changed.** Measured on 2026-12-06 in every
+saved chat: 953 reads of a project document started at a line, and 314 had no search or read of that file
+earlier in the turn; 271 more jumps went through `sed -n`. `.115` wrote "search the heading" into the rules, and
+8 of the next 23 jumps still skipped it — a rule fades, so since `.118` a hook refuses the jump instead. Cursor
+gives a hook the text a read returned, not the line it asked for; the hook finds that text in the file.
+
 ## 4. Ask, then act
 
 **When the reader's English is unclear, restate what you understood and let them confirm.** A wrong

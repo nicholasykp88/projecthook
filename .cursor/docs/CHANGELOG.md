@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.118
+
+**The AI can no longer open a document at a remembered line: it must search the heading (or read the file) in
+that turn first.**
+
+- Measured in every saved chat: 953 reads of a project document started at a line, and 314 had no search or read
+  of that file earlier in the turn; 271 more jumps went through `sed -n`. `.115` put "search the heading" in the
+  rules, and 8 of the next 23 jumps still skipped it. A rule fades; a check at the read does not.
+- Cursor tells a hook which file a read opened, never the line (its agent code passes `{file_path}` only, in all
+  seven installed builds) — what `.115` said. But it calls `beforeReadFile` after the read with the text that came
+  back, and obeys a refusal. The hook finds that text in the file, which gives the line.
+- Refused: a read or `sed -n` starting past line 1 of `.cursor/docs/*.md`, unless this turn searched or read that
+  file — and not edited it since, because an edit moves the lines. Reading from the top is always allowed.
+- Proved live: a jump to line 40 of a `FLOW.md` with no search was refused; after a `Grep` of its heading, the
+  read at the line the search showed went through.
+- Not covered: a jump by another command (`awk`, `python`); text the hook cannot find in the file is allowed
+  and logged as `read: cannot place`.
+- After updating, a new hook entry is added; restart the agent if reads are not checked.
+
 ## 2026-11-25.117
 
 **The AI states as fact only what it checked in that turn, and does only what you approved.**

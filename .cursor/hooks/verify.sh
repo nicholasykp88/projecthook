@@ -2320,6 +2320,56 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **A jump into a document needs a search or a read of it this turn.** 314 of 953 `Read` jumps had neither.
+# `beforeReadFile` gets the text a read returned; where it sits in the file is the line the read started at.
+JG_DOC="$GAPGATE/.cursor/docs/JUMPS.md"
+jg_lines() { python3 -c 'import sys; print("".join(f"line {n}\n" for n in range(int(sys.argv[1]), 41)), end="")' "$1"; }
+jg_lines 1 > "$JG_DOC"
+jg_lines 1 > "$GAPGATE/NOTES.md"
+jg_read() {  # <label> <want> <first line returned> [chat] [file]
+  KITDIR="$GG_HOOKS" check "$1" "$2" gate-understanding.py "$(python3 -c 'import json, sys
+print(json.dumps({"hook_event_name": "beforeReadFile", "conversation_id": sys.argv[1], "file_path": sys.argv[2],
+                  "content": sys.argv[3]}))' "${4:-j1}" "${5:-$JG_DOC}" "$(jg_lines "$3")")"
+}
+jg_tool() {  # <tool> <path or command> [chat]: journaled the way Cursor's postToolUse would
+  python3 -c 'import json, sys
+key = "command" if sys.argv[1] == "Shell" else "path"
+print(json.dumps({"tool_name": sys.argv[1], "conversation_id": sys.argv[3], "tool_input": {key: sys.argv[2]}}))' \
+    "$1" "$2" "${3:-j1}" | python3 "$GG_HOOKS/read-journal.py" >/dev/null 2>&1
+}
+jg_sed() {  # <label> <want> <first line>
+  KITDIR="$GG_HOOKS" check "$1" "$2" gate-understanding.py \
+    "{\"command\":\"cd $GAPGATE && sed -n $3,30p .cursor/docs/JUMPS.md\",\"conversation_id\":\"j1\"}"
+}
+: > "$GG_HOOKS/reads.log"
+jg_read "read a document from the top -> allowed" allow 1
+jg_tool Grep "$JG_DOC" j2
+jg_read "jump to line 20, another chat searched -> refused" deny 20
+jg_tool Grep "$JG_DOC"
+jg_read "Grep the document, then jump -> allowed" allow 20
+jg_tool StrReplace "$JG_DOC"
+jg_read "edit after the search, then jump -> refused" deny 20
+jg_tool Read "$JG_DOC"
+jg_read "read again after the edit, then jump -> allowed" allow 20
+: > "$GG_HOOKS/reads.log"
+jg_read "jump into a file outside .cursor/docs -> allowed" allow 20 j1 "$GAPGATE/NOTES.md"
+KITDIR="$GG_HOOKS" check "text not in the document -> allowed" allow gate-understanding.py \
+  "{\"hook_event_name\":\"beforeReadFile\",\"conversation_id\":\"j1\",\"file_path\":\"$JG_DOC\",\"content\":\"no such line\"}"
+if grep -q $'\tgate-understanding.py\tread\tcannot place: '"$JG_DOC" "$GG_HOOKS/decisions.log"; then
+  printf '  PASS  %-46s logged\n' "a read it cannot place is logged"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not logged\n' "a read it cannot place is logged"
+  FAIL=$((FAIL + 1))
+fi
+jg_sed "sed -n 1,30p of a document -> allowed" allow 1
+jg_sed "sed -n 20,30p, nothing this turn -> refused" deny 20
+jg_tool Shell "cd $GAPGATE && grep -n 'line 2' .cursor/docs/JUMPS.md"
+jg_sed "sed -n 20,30p after a grep of it -> allowed" allow 20
+rm -f "$GG_HOOKS/reads.log"
+jg_read "no journal -> allowed" allow 20
+: > "$GG_HOOKS/reads.log"
+
 # **Another project's code is changed from its own window.** Measured in `firewall`: an edit of
 # `organization`'s calendar code was allowed by every hook. Here `chatgate` is the window; `readgate` is a
 # sibling project with its own state file.
@@ -2881,6 +2931,17 @@ for hook in gate-release.py gate-understanding.py guard-hooks.py remember-prompt
     FAIL=$((FAIL + 1))
   fi
 done
+if python3 -c 'import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+assert any(e["command"].endswith("gate-understanding.py") for e in hooks["beforeReadFile"])
+assert any("StrReplace" in e["matcher"] for e in hooks["postToolUse"] if e["command"].endswith("read-journal.py"))' \
+   "$inst/.cursor/hooks.json" 2>/dev/null; then
+  printf '  PASS  %-46s registered\n' "the read gate and the edit journal"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not registered\n' "the read gate and the edit journal"
+  FAIL=$((FAIL + 1))
+fi
 
 # **"updated" means changed.** Measured: every install printed "10 updated" though nothing changed, and agents
 # told the reader to restart after a plain update.

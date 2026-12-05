@@ -99,10 +99,7 @@ def shell_code_targets(command: str, payload: dict) -> list[Path]:
         words = found.group(1).split()
         if words:
             named.append(words[-1].strip("'\""))
-    cwd = payload.get("cwd")
-    start = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
-    moves = hookkit.CHANGE_DIR.findall(command)
-    base = start / moves[-1] if moves else start
+    base = command_folder(command, payload)
     targets: list[Path] = []
     for name in named:
         path = Path(name).expanduser()
@@ -111,6 +108,14 @@ def shell_code_targets(command: str, payload: dict) -> list[Path]:
         if path.suffix.lower() in CODE_SUFFIXES and path not in targets:
             targets.append(path)
     return targets
+
+
+def command_folder(command: str, payload: dict) -> Path:
+    """The folder a shell command's relative paths start from: its last `cd`, else the payload's cwd."""
+    cwd = payload.get("cwd")
+    start = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
+    moves = hookkit.CHANGE_DIR.findall(command)
+    return start / moves[-1] if moves else start
 
 
 def exempt(target: str) -> bool:
@@ -639,6 +644,98 @@ def search_claim_problem(project: Path, chat: str | None) -> str | None:
     return None
 
 
+# **A line number is good for one version of a file, and the documents change every release.** Measured on
+# 2026-12-06 in every saved chat: 953 `Read` jumps into a project document, 314 with no search or read of that
+# file earlier in the turn, and 271 more by `sed -n N,Mp`; after `.115` put it in the rules, 8 of 23 still had
+# none. Cursor hands `preToolUse` a `Read`'s path only (`createToolInput: {file_path}` in its agent code), so a
+# read is judged on `beforeReadFile`, which Cursor calls after the read with the text it returned, and obeys.
+SED_RANGE = re.compile(r"\bsed\s+-n\s+['\"]?(\d+)\s*,\s*\$?\d*\s*p['\"]?\s+['\"]?([^\s'\";&|]+)")
+
+
+def resolved(raw: str) -> Path | None:
+    try:
+        return Path(raw).resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def project_document(path: Path) -> bool:
+    """Whether `path` is one of a project's documents, in its `.cursor/docs/`."""
+    return path.suffix.lower() == ".md" and path.parent.as_posix().endswith("/" + hookkit.DOCS)
+
+
+def located_this_turn(document: Path, chat: str | None) -> bool:
+    """Whether this chat's turn read or searched `document` after its last edit of it.
+
+    A `Read` of the file, a `Grep` over it or a folder holding it (no path: the whole workspace), or an
+    `rg`/`grep` command naming it or the documents folder. An edit voids what came before it: the lines moved.
+    No journal means "cannot tell", which allows, as every journal check here.
+    """
+    journaled = hookkit.journal_entries(chat)
+    if journaled is None:
+        return True
+    located = False
+    for tool, detail in journaled:
+        seen = resolved(detail) if detail else None
+        if tool in EDITING and seen == document:
+            located = False
+        elif tool == "Read" and seen == document:
+            located = True
+        elif tool == "Grep" and (seen is None or seen == document or seen in document.parents):
+            located = True
+        elif tool == "Shell" and SEARCH_COMMAND.search(detail) and (document.name in detail or hookkit.DOCS in detail):
+            located = True
+    return located
+
+
+def refuse_jump(document: Path, line: int, chat: str | None) -> int | None:
+    """A refusal (already printed) for a read that starts past line 1 of a document not located this turn."""
+    if line <= 1 or located_this_turn(document, chat):
+        return None
+    message = (f"{document.name} was opened at line {line} with no search or read of it earlier this turn, so "
+               "the line number came from memory and the file may have moved since. Grep its heading in that "
+               "file, then read from the line the search shows — or read the file from the top.")
+    return hookkit.deny(message, message)
+
+
+def start_line(document: Path, content: str) -> int | None:
+    """The line `content` starts at in `document`: 1 when it is the file's start, None when it is not in it."""
+    try:
+        text = document.read_text(errors="replace")
+    except OSError:
+        return None
+    if text.startswith(content):
+        return 1
+    found = text.find(content)
+    return None if found < 0 else text.count("\n", 0, found) + 1
+
+
+def judge_read(payload: dict, chat: str | None) -> int:
+    """`beforeReadFile`: refuse a jump into a project document that this turn has not located."""
+    raw, content = payload.get("file_path"), payload.get("content")
+    document = resolved(raw) if isinstance(raw, str) and raw else None
+    if document is None or not isinstance(content, str) or not project_document(document):
+        return hookkit.allow()
+    line = start_line(document, content)
+    if line is None:
+        hookkit.record("read", f"cannot place: {document} ({len(content)} characters returned)")
+        return hookkit.allow()
+    refused = refuse_jump(document, line, chat)
+    return refused if refused is not None else hookkit.allow()
+
+
+def sed_jumps(command: str, payload: dict) -> list[tuple[Path, int]]:
+    """Each `sed -n N,Mp <document>` in a shell command, as the document and N."""
+    base = command_folder(command, payload)
+    jumps: list[tuple[Path, int]] = []
+    for first, name in SED_RANGE.findall(command):
+        path = Path(name).expanduser()
+        document = resolved(str(path if path.is_absolute() else base / path))
+        if document is not None and project_document(document):
+            jumps.append((document, int(first)))
+    return jumps
+
+
 def drawing_is_template(project: Path) -> Path | None:
     """The project's facts, drawing or flow file when it still holds TODO markers, else None.
 
@@ -687,9 +784,13 @@ def unindexed_drawing(project: Path) -> Path | None:
 def main() -> int:
     payload = hookkit.read_payload()
 
-    # **Refuse a payload it cannot judge — and this hook listens on two events.** Measured: an empty
-    # payload returned `allow`, so one changed shape would switch this guard off silently. But it is
-    # registered on `preToolUse` *and* `beforeShellExecution`: a tool call carries `tool_name`, a shell
+    # `beforeReadFile` carries the file and the text the read returned, and neither a tool name nor a command.
+    if payload.get("hook_event_name") == "beforeReadFile" or ("file_path" in payload and "content" in payload):
+        return judge_read(payload, hookkit.conversation(payload))
+
+    # **Refuse a payload it cannot judge — and this hook listens on three events.** Measured: an empty
+    # payload returned `allow`, so one changed shape would switch this guard off silently. Past the read above,
+    # it is on `preToolUse` *and* `beforeShellExecution`: a tool call carries `tool_name`, a shell
     # command carries `command` and no tool name at all. Requiring `tool_name` refused `grep Approved`,
     # `cat WORKFLOW.md` and `sed -i 's/yes/no/'` — every read, and every revocation.
     if not (payload.get("tool_name") or payload.get("command")):
@@ -722,6 +823,10 @@ def main() -> int:
     # turn journal first, so `read-journal.py` can measure afterwards what the command really changed — the
     # part of a write that its text hides.
     if isinstance(command, str):
+        for document, line in sed_jumps(command, payload):
+            refused = refuse_jump(document, line, chat)
+            if refused is not None:
+                return refused
         hookkit.journal_line(chat, "ShellStart", f"{time.time():.3f}")
         for written in shell_code_targets(command, payload):
             refused = judge_edit(payload, str(written), chat)

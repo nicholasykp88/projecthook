@@ -23,7 +23,7 @@ erased it:
 
 This hook records each tool call as it completes, so the evidence survives both the flush delay and the
 nudge. `postToolUse` is the event for it: it fires after every tool and is not a permission step, unlike
-`beforeReadFile`, which can only allow or deny a read and cannot observe one.
+`beforeReadFile`, where `gate-understanding.py` allows or refuses a read that starts mid-document.
 
 **It never blocks anything.** It runs after the tool has already succeeded, and every failure is
 swallowed — a journal that cannot be written must not fail a turn that did its work.
@@ -40,9 +40,10 @@ import hookkit
 # records only its own work. The path itself lives in `hookkit`, which is what reads it back.
 # **The three tools whose evidence the gates ask for.** `Read`, `Grep` and `Glob` all prove a document was
 # looked at, which is what `opened_this_turn` accepts; `Shell` proves a command ran, which is what the
-# reply checker asks. A `Grep` also writes a `Search` line, for the `Searched:` claim. Any other tool is not
-# recorded: a journal of everything is a journal nobody reads.
-RECORDED = {"Read", "Grep", "Glob", "Shell"}
+# reply checker asks. A `Grep` also writes a `Search` line, for the `Searched:` claim. An edit is recorded
+# because it moves a document's lines: the read gate stops trusting line numbers seen before it. Any other
+# tool is not recorded: a journal of everything is a journal nobody reads.
+RECORDED = {"Read", "Grep", "Glob", "Shell", "Write", "StrReplace", "Edit", "Delete"}
 
 
 def detail(payload: dict) -> str:
