@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.112
+
+**Every real reply must come from the project's documents, whatever words you use. A setup warning is no longer
+repeated after setup is done.**
+
+- Measured in `sandbox` (2026-12-05): you asked "how it work?" and "why we cannot build something like Turnstile?".
+  The doc checks only knew fixed phrases ("how does … work", "why does …"), so neither matched, and the reply was
+  written with no file opened at all. Nothing made an agent open `AGENTS.md` either: the kit assumed Cursor loads
+  it, which stopped being true when the documents moved into `.cursor/docs/` (checked on all 8 projects).
+- Now any reply longer than a short "ok" (more than 3 lines, or lettered choices) from a turn that opened no file in
+  the project's `.cursor/docs/` gets a private note: open `AGENTS.md`, then the document for the question. The check
+  looks at what was opened, not at your words. Opening another project's docs, or `cat` in the shell, does not count.
+- Measured in the same chat: set up at 13:10, yet at 20:11 every reply still opened with five `⚠ SETUP NOT FINISHED`
+  lines, because the chat's starting message said "until they are fixed" and nothing ever said they were. The
+  starting message now says to repeat them only while `install.sh --check` still prints them, and a reply that
+  shows them after setup is done gets a note to drop them.
+- Tests: the old code fails all three new ones (450 passed, 3 failed); the new code passes 453.
+- After you update: answers can take a moment longer, because the agent opens a document first.
+
 ## 2026-11-25.111
 
 **Quoting the approve phrase no longer counts as asking for approve.**

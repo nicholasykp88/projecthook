@@ -8,7 +8,8 @@ breath, which is better than the reader having to point it out.
 The rules it enforces, all from `.cursor/rules/rules.mdc`:
 
 1. **TLDR first** — the reply must start with TLDR. While setup is unfinished (`hookkit.setup_warning`), the
-   reply opens with the `⚠ SETUP NOT FINISHED:` lines instead, and the TLDR follows them.
+   reply opens with the `⚠ SETUP NOT FINISHED:` lines instead, and the TLDR follows them; once setup is finished,
+   a reply that still opens with them is told to drop them.
 2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint; over
    `MAX_WORDS + WORD_MARGIN` and it reads like a report, not like a person talking (a plan asking for `approve`
    is exempt).
@@ -23,7 +24,8 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    message is just `update projecthook`, this turn must have run `install.sh --force` (`hookkit.REINSTALL`),
    not just talked about it; when it is just `Update Architecture`, `check-drift.py` (the gap list PROMPT D
    works through). Only the reader's words inside `<user_query>` count: a chat summary is a user record too,
-   and it quotes old asks.
+   and it quotes old asks. Whatever the words, a reply longer than a short ack must come from a turn that
+   opened a file in the project's `.cursor/docs/` — sandbox's "how it work?" matched no ask above.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
    (same fixed-place idea as TLDR). Its wording is not judged: since `.87` a plain sentence with no "when" or
    arrow passes — measured, organization's clear "the next release that changes `notes.py` will pass the gate,
@@ -298,10 +300,8 @@ def reader_words(payload: dict) -> str:
     return ask
 
 
-def ledger_gaps(payload: dict) -> list[str]:
+def ledger_gaps(payload: dict, text: str = "") -> list[str]:
     ask = reader_words(payload)
-    if not ask:
-        return []
     gaps: list[str] = []
     project = hookkit.ROOT
     head = ask[:ASK_HEAD]
@@ -325,6 +325,29 @@ def ledger_gaps(payload: dict) -> list[str]:
             gaps.append(
                 "the reader asked why / root cause / what the kit is or must not break, and "
                 "ARCHITECTURE.md was not opened this turn — open it and answer from the blueprint and traps"
+            )
+    # **Every real reply is written from the documents, whatever words the reader used.** Measured in sandbox
+    # (2026-12-05): "how it work?" and "why we cannot build something like Turnstile?" matched none of the asks
+    # above, and the reply after them was written with no file opened at all. A short "ok" or "hi" reply is
+    # exempt by the Example check's rule: at most 3 lines and no lettered choices.
+    body = [line for line in after_setup(stripped_content_lines(FENCE.sub("", text))) if line.strip()]
+    letters = {m.group(1) for m in OPTION_LINE.finditer(CODE.sub("", text))}
+    journaled = hookkit.journal_entries()
+    if not gaps and (len(body) > 3 or len(letters) >= 2) and hookkit.governed(project) and journaled is not None:
+        docs = (project / hookkit.DOCS).resolve()
+        opened = False
+        for tool, detail in journaled:
+            if tool not in ("Read", "Grep", "Glob") or not detail:
+                continue
+            path = Path(detail) if Path(detail).is_absolute() else project / detail
+            if path.resolve().is_relative_to(docs):
+                opened = True
+                break
+        if not opened:
+            gaps.append(
+                "it was written with no project document opened this turn — open `.cursor/docs/AGENTS.md` first, "
+                "then the document for the question (FLOW.md for how it works, ARCHITECTURE.md for why, "
+                "CHANGELOG.md for what changed, WORKFLOW.md for the plan) and answer from them"
             )
     if UPDATE_ASK.search(ask) and ran_command("install.sh --force") is False:
         gaps.append(
@@ -688,6 +711,11 @@ def main() -> int:
     opening = next((line for line in lines[warned:] if line.strip()), "")
     if warning and not warned:
         problems.append("it does not open with the setup warning")
+    # **The warning a chat started with goes stale.** Measured in sandbox (2026-12-05): set up at 13:10, and at
+    # 20:11 the agent still opened with all five lines, because its starting context said "until they are fixed".
+    if not warning and any(line.startswith("⚠ SETUP NOT FINISHED") for line in lines[:warned]):
+        problems.append("it opens with the setup warning, and setup is finished — `install.sh --check` prints no "
+                        "step now; drop those lines")
     if not opening.lower().startswith("tldr"):
         problems.append("it does not start with TLDR" + (" after the setup warning" if warning else ""))
     if text.count("\n") + 1 > MAX_LINES:
@@ -698,7 +726,7 @@ def main() -> int:
         problems.append(
             "it claims a check was run or a result was verified, and no tool call in this turn supports it"
         )
-    problems.extend(ledger_gaps(payload))
+    problems.extend(ledger_gaps(payload, text))
     problems.extend(choice_scenario_gaps(text))
     problems.extend(proposal_gaps(text))
     problems.extend(example_opening_gaps(text))

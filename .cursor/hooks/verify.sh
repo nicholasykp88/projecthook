@@ -1395,6 +1395,56 @@ else
   printf '  FAIL  %-46s unit\n' "history/wiring/blueprint ask without open -> gap"
   FAIL=$((FAIL + 1))
 fi
+# **Every real reply comes from a turn that opened a project document, whatever the words.** Measured in sandbox
+# (2026-12-05): "how it work?" matched no ask, and the reply was written with no file opened.
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util, shutil, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+root = Path(tempfile.mkdtemp())
+docs = root / ".cursor/docs"
+docs.mkdir(parents=True)
+(docs / "WORKFLOW.md").write_text("# Workflow state\n")
+mod.hookkit.ROOT = root
+journal = Path("reads.log")
+ask = {"reader_words": "how it work?", "transcript_path": ""}
+reply = "TLDR: it works like this.\nExample: Mina clicks Save → the row is stored.\n- one\n- two\nWhat you do next: nothing"
+choices = "TLDR: pick one.\nA. Same. Mina sees it.\nB. Split. John sees it."
+nudged = lambda gaps: any("no project document opened" in g for g in gaps)
+journal.write_text("")
+assert nudged(mod.ledger_gaps(ask, reply))
+assert nudged(mod.ledger_gaps(ask, choices))
+assert mod.ledger_gaps(ask, "TLDR: ok, done.") == []
+journal.write_text(f"Read\t{docs}/FLOW.md\n")
+assert mod.ledger_gaps(ask, reply) == []
+journal.write_text(f"Grep\t{docs}\n")
+assert mod.ledger_gaps(ask, reply) == []
+journal.write_text("Grep\t.cursor/docs/AGENTS.md\n")
+assert mod.ledger_gaps(ask, reply) == []
+journal.write_text(f"Read\t/tmp/elsewhere/.cursor/docs/FLOW.md\nShell\tcat {docs}/FLOW.md\nReplyNote\t\"x\"\n")
+assert nudged(mod.ledger_gaps(ask, reply))
+(docs / "CHANGELOG.md").write_text("# changelog\n")
+journal.write_text("")
+history = mod.ledger_gaps({"reader_words": "what has been done", "transcript_path": ""}, reply)
+assert len(history) == 1 and "CHANGELOG.md" in history[0], history
+(docs / "WORKFLOW.md").unlink()
+assert mod.ledger_gaps(ask, reply) == []
+(docs / "WORKFLOW.md").write_text("# Workflow state\n")
+journal.unlink()
+assert mod.ledger_gaps(ask, reply) == []
+journal.write_text("")
+shutil.rmtree(root)
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s nudged; doc, grep, ack, other folder\n' "a reply written with no document open -> gap"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "a reply written with no document open -> gap"
+  FAIL=$((FAIL + 1))
+fi
 : > "$KIT/reads.log"
 spoken="$( cd "$KIT" && python3 -c "
 import json, sys
@@ -4081,7 +4131,8 @@ else
 fi
 sv_first="$(printf '{"workspace_roots":["%s"]}' "$SV" | python3 "$SV/.cursor/hooks/first-run.py" 2>&1)"
 if grep -q 'additional_context' <<< "$sv_first" && grep -q 'SETUP NOT FINISHED: STEP 3' <<< "$sv_first" \
-   && grep -q 'before the TLDR' <<< "$sv_first" && grep -q 'type `Generate Architecture`' <<< "$sv_first" \
+   && grep -q 'before the TLDR' <<< "$sv_first" && grep -q 'install.sh --check .` still prints' <<< "$sv_first" \
+   && grep -q 'type `Generate Architecture`' <<< "$sv_first" \
    && grep -q 'svn.py checkout' <<< "$sv_first"; then
   printf '  PASS  %-46s given\n' "a new chat is told to open with the warning"
   PASS=$((PASS + 1))
@@ -4211,6 +4262,15 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
     PASS=$((PASS + 1))
   else
     printf '  FAIL  %-46s %s\n' "every step done: plain TLDR, no warning" "${sv_reply:-$sv_first}"
+    FAIL=$((FAIL + 1))
+  fi
+  # Measured in sandbox (2026-12-05): set up at 13:10, still opening with the warning at 20:11.
+  sv_reply="$(sv_nudge $'⚠ SETUP NOT FINISHED: STEP 3 — index\n\nTLDR: the plan is ready.')"
+  if grep -q 'setup is finished' <<< "$sv_reply" && ! grep -q 'Open the reply with these lines' <<< "$sv_reply"; then
+    printf '  PASS  %-46s nudged\n' "every step done: a stale warning is dropped"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "every step done: a stale warning is dropped" "${sv_reply:-quiet}"
     FAIL=$((FAIL + 1))
   fi
 

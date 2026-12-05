@@ -239,10 +239,13 @@ recreate the files by hand:
     {command}"""
 
 
-SETUP_UNFINISHED = """**Setup is not finished in this project.** Open every reply with these lines, before the TLDR, until
-they are fixed — `nudge-reply.py` asks for them when they are missing:
+SETUP_UNFINISHED = """**Setup was not finished when this chat started.** These lines were measured then:
 
 {lines}
+
+Open each reply with them, before the TLDR, only while `bash .cursor/hooks/install.sh --check .` still prints
+them — run it again after a step is done, and once it prints none, drop them. `nudge-reply.py` asks for them while
+a step is undone, and asks you to drop them once setup is finished.
 
 **A document step (STEP 2 or 3) comes before any other work.** Do not start the reader's task. Ask one question —
 with the question form if you have it: type `{generate}` to have the documents written now. On that phrase, follow
