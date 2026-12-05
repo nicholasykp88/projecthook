@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.124
+
+**After a release, the task file keeps only that release's test and log — older ones no longer pile up.**
+
+- The wipe after a release scraped every `Tested:` / `Log:` line in the section, including lines already under
+  the previous "last release" note. Measured: a second wipe left two of each under one heading.
+- Now it strips that old note first (same strip the rest of the kit already uses), then keeps only this task's
+  lines. The suite asserts a second wipe drops the old evidence.
+- Same change: the reload-alarm unit test now puts the hooks folder on the import path, so it finds the shared
+  library without relying on a leftover environment variable.
+
 ## 2026-11-25.123
 
 **After a kit update, you are told to restart the agent or open a new chat — so the new rules actually load.**

@@ -2716,6 +2716,44 @@ else
   printf '  FAIL  %-46s lost\n' "the test and log lines survive the release"
   FAIL=$((FAIL + 1))
 fi
+# **A second wipe must drop the previous note's Tested/Log.** Measured 2026-12-06: scraping the whole body
+# kept lines already under `### Last release`, so each release stacked old + new under one heading.
+python3 - "$RESET" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1]) / ".cursor/docs/WORKFLOW.md"
+text = path.read_text()
+text = text.replace(
+    "- (not written yet)",
+    "- Asked: second task\n- Tested: second test -> PASS\n- Log: second log line",
+    1,
+)
+# Bump the stamp so the new note is titled for this wipe.
+import re
+text = re.sub(r"^Release:\s*\S+", "Release: 2026-01-01-2", text, count=1, flags=re.M)
+path.write_text(text)
+PY
+python3 - "$RESET" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]) / ".cursor/hooks"))
+import importlib.util
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / ".cursor/hooks/gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+gr.reset_for_next_task(Path(sys.argv[1]))
+PY
+after2="$(cat "$RESET/.cursor/docs/WORKFLOW.md")"
+if printf '%s' "$after2" | grep -q 'second test' \
+   && ! printf '%s' "$after2" | grep -q 'PASS in 0.3s' \
+   && [ "$(printf '%s' "$after2" | grep -c 'Tested:')" = 1 ] \
+   && [ "$(printf '%s' "$after2" | grep -c '### Last release')" = 1 ]; then
+  printf '  PASS  %-46s old dropped\n' "a second wipe keeps only this release's evidence"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a second wipe keeps only this release's evidence" \
+    "$(printf '%s' "$after2" | grep -E 'Tested:|Last release' | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
 # **A project with no stamp records the deploy and no release.** An empty `Release:` line would read as a
 # release that was lost; `bot`, `newbot` and `diagram` keep no `release:` line.
 sed_i '/^Release:/d' "$RESET/.cursor/docs/WORKFLOW.md"
@@ -3634,6 +3672,7 @@ import importlib.util, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 hooks = root / ".cursor/hooks"
+sys.path.insert(0, str(hooks))
 journal = hooks / "reads.log"
 journal.write_text("")
 spec = importlib.util.spec_from_file_location("fr", hooks / "first-run.py")

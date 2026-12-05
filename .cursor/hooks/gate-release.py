@@ -518,10 +518,15 @@ def reset_for_next_task(project: Path) -> None:
     #
     # So: the answer is replaced, but the two evidence lines are carried forward into a short "last release"
     # block above the placeholder. A released task's test and log line are history, not the next task's answer.
+    #
+    # **Only this task's Tested/Log — not the previous note's.** Scraping the whole body also kept lines already
+    # under `### Last release`, so each wipe stacked old + new. Measured 2026-12-06: a second wipe left two
+    # Tested and two Log under one heading. Strip `RELEASE_BLOCK` first (same pattern `understood()` uses).
     body = re.search(r"(^## What I understood.*?$\n)(.*?)(?=^## |\Z)", text, re.M | re.S)
     if body:
         previous = body.group(2)
-        kept = [line.strip().lstrip("-*+ ").strip() for line in previous.splitlines()
+        this_task = hookkit.RELEASE_BLOCK.sub("", previous)
+        kept = [line.strip().lstrip("-*+ ").strip() for line in this_task.splitlines()
                 if re.match(r"^\s*[-*+]?\s*(Tested|Log):", line)]
         evidence = ""
         if kept:
