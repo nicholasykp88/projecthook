@@ -437,6 +437,16 @@ WORD_MARGIN = 30
 REPLY_SHAPE = ("TLDR in 2 sentences, Example in 1–2, at most 4 short lines, Risk in 1, then what to do next; "
                f"aim for {MAX_WORDS} words outside code blocks")
 PLAN_REPLY = re.compile(r"\btype\s+[`*]*approve\b", re.I)
+# **A quoted ask is not an ask.** Measured: two replies that described the `.110` fix quoted "My pick: then type
+# approve" and were judged plans — a Limits note for a reply that proposed nothing. Of 374 real replies holding
+# the phrase, dropping quoted spans changed only those two; 90 real asks sit outside "What you do next".
+QUOTED = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”")
+
+
+def asks_for_approve(text: str) -> bool:
+    """Whether the reply asks the reader to type `approve`, outside code fences and quoted spans."""
+    return bool(PLAN_REPLY.search(QUOTED.sub("", FENCE.sub("", text))))
+
 # **A code name, not a name the reader sees.** A call, an absolute path, a file, or a private `_name`. A plain
 # `cust123_sourcing` is a group the reader sees on screen, so an underscore alone is not code. Measured: counting
 # it nudged 83 of 447 organization replies; the Risk line with this shape, 8 of 447.
@@ -501,7 +511,7 @@ def proposal_gaps(text: str) -> list[str]:
     if not hookkit.governed(project):
         return []
     options = {m.group(1) for m in OPTION_LINE.finditer(CODE.sub("", text))}
-    if len(options) < 2 and not PLAN_REPLY.search(FENCE.sub("", text)):
+    if len(options) < 2 and not asks_for_approve(text):
         return []
     try:
         state = hookkit.state_path(project).read_text(errors="replace")
@@ -566,7 +576,7 @@ def plain_reply_gaps(text: str, ask: str) -> list[str]:
                 gaps.append(f"its Risk line uses code names ({', '.join(names[:3])}) — say who does what, "
                             "and what they see")
     words = sum(len(line.split()) for line in after_setup(stripped_content_lines(prose)))
-    if words > MAX_WORDS + WORD_MARGIN and not PLAN_REPLY.search(prose):
+    if words > MAX_WORDS + WORD_MARGIN and not asks_for_approve(text):
         gaps.append(f"it has {words} words — use the shape: {REPLY_SHAPE}")
     if ask and not ask.startswith("Your last reply broke") and LOST_ASK.search(ask):
         count = sum(1 for line in prose.splitlines() if line.strip())

@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.111
+
+**Quoting the approve phrase no longer counts as asking for approve.**
+
+- Measured: two replies that described `.110` quoted "My pick: then type approve" and were treated as plans, so
+  the agent got a note asking for your limits on a reply that proposed nothing.
+- The reply check now ignores text inside quote marks before deciding a reply asks you to type `approve`. Of 374
+  real replies holding the phrase, only those two changed. The same quote also no longer lets a long reply skip
+  the 180-word note.
+- No change for you after updating.
+
 ## 2026-11-25.110
 
 **The agent writes your goal and limits before it proposes, and its pick names an option.**

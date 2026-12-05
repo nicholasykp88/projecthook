@@ -1658,6 +1658,16 @@ mod.named_doc_opened = lambda name: False
 assert any("opened this turn" in g for g in mod.proposal_gaps(proposal)), mod.proposal_gaps(proposal)
 mod.named_doc_opened = lambda name: name == "WORKFLOW.md"
 assert mod.proposal_gaps(proposal) == [], mod.proposal_gaps(proposal)
+# A quoted "type approve" is not a plan: no Limits note, no word exemption; a real ask still is.
+mod.hookkit.ROOT = project
+state.write_text("# s\n\n## What I understood\n\n- Asked: x\n")
+quoting = 'TLDR: fixed.\nExample: the old reply said "My pick: then type approve" and passed.\n'
+assert mod.proposal_gaps(quoting) == [], mod.proposal_gaps(quoting)
+assert any("Limits:" in g for g in mod.proposal_gaps("TLDR: plan.\nType **`approve`** to go ahead.\n"))
+assert any("Limits:" in g for g in mod.proposal_gaps('TLDR: rename "the chat title"; type `approve` to go.\n'))
+assert not mod.asks_for_approve("TLDR: don't worry.\n“then type approve” was the old text.\n")
+assert any("words" in g for g in mod.plain_reply_gaps(quoting + "word " * 200, ""))
+assert not any("words" in g for g in mod.plain_reply_gaps("TLDR: plan\n" + "word " * 200 + "\n- type `approve`\n", ""))
 state.unlink()
 assert mod.proposal_gaps(proposal) == []
 print("ok")
