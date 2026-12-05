@@ -341,6 +341,27 @@ def write_docs_rule(project: Path) -> None:
     hookkit.record("docs rule", f"{project.name}: {len(text.split())} words")
 
 
+RELOAD_ALARM = HOOKS / ".reload-alarm"
+
+
+def claim_reload_alarm(chat: str | None) -> None:
+    """Turn install's `.reload-alarm` into one `KitNote` for this chat, then delete the marker.
+
+    **Install is a shell script** — it cannot journal for a conversation it does not know. The next
+    typed message (`beforeSubmitPrompt`) claims the marker so `read-journal.py` / `nudge-reply.py` can
+    make the agent tell the reader once (choice B, 2026-12-06).
+    """
+    try:
+        if not RELOAD_ALARM.is_file():
+            return
+        text = RELOAD_ALARM.read_text(errors="replace").strip()
+        RELOAD_ALARM.unlink()
+    except OSError:
+        return
+    if text:
+        hookkit.journal_line(chat, "KitNote", text)
+
+
 def project_for(payload: dict) -> Path:
     """The folder this session was opened on.
 
@@ -434,7 +455,12 @@ def main() -> int:
     # without `WORKFLOW.md` every hook stayed silent — "hi" got no setup instruction. On `beforeSubmitPrompt` only
     # the writes above run; `nudge-reply.py` then asks the reply for the setup warning, now that the project is
     # governed. That event takes `continue`, not context.
+    #
+    # **Reload alarm is claimed only on a real message.** `sessionStart` has no reader turn yet; claiming there
+    # left a `KitNote` in the journal that every later reply check in the same hooks folder saw (verify fixtures).
+    # The next typed message is when the agent must tell the reader to restart / open a new chat.
     if payload.get("hook_event_name") == "beforeSubmitPrompt":
+        claim_reload_alarm(hookkit.conversation(payload))
         print(json.dumps({"continue": True}))
         return 0
 

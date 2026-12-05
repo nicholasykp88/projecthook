@@ -836,6 +836,19 @@ echo
 echo "Hook code is re-read on each call, so a changed .py takes effect at once. A new or changed"
 echo "entry in hooks.json is untested — restart the agent after one."
 
+# **After a kit version bump, the open chat still holds the old rules.** Measured 2026-12-06: the docs rule
+# was rewritten four times while a chat kept an older release. Hook scripts reload each call; the rules
+# text in an open chat does not. So a version change always alarms — not only when hooks.json changed.
+# Same-version `--force` stays quiet (no sticky-rules gap). The marker is claimed by `first-run.py` into a
+# `KitNote` so the next answer must tell the reader once.
+if [ "$INSTALLED_VERSION" != "$KIT_VERSION" ]; then
+  echo
+  echo "⚠ RELOAD NEEDED: kit $INSTALLED_VERSION → $KIT_VERSION"
+  echo "  Restart the agent or open a new chat in this window so the new rules load."
+  printf '%s\n' "Kit was $INSTALLED_VERSION; now $KIT_VERSION — restart the agent or open a new chat so the new rules load." \
+    > "$HOOKS_DIR/.reload-alarm"
+fi
+
 # **Say whether this install governs anything.** A gate that governs nothing is the failure nobody
 # notices: measured, a kit installed at a folder that *holds* projects but is not one itself copied
 # every file, reported success, and every gate answered `allow`. `hookkit.ROOT` becomes that holding

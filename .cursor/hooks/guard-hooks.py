@@ -70,6 +70,7 @@ PROTECTED_STATE = {
     "reads.log",
     "decisions.log",
     ".last-reply.json",
+    ".reload-alarm",
 }
 
 # A shell command that writes into `.cursor/`.

@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.123
+
+**After a kit update, you are told to restart the agent or open a new chat — so the new rules actually load.**
+
+- An open chat keeps the old rules text from when it started. Measured: the docs snapshot was rewritten four
+  times while a chat still ran an older release. Hook scripts already reload each call; the rules do not.
+- A successful install that changes the kit version prints a loud reload line and leaves a marker. The next
+  message turns that into a note the AI must pass on once: restart the agent or open a new chat.
+- Same-version force stays quiet. The decision log still never stores markdown bodies — short lines only, last
+  2000 kept; the docs snapshot rewrites only when its text changed.
+
 ## 2026-11-25.122
 
 **The redo chat message is gone everywhere. Answers stay short, spoken, with an example and hard words

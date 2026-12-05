@@ -106,19 +106,24 @@ def reply_note_for_agent(chat: str | None) -> str:
 
 
 def kit_note_for_agent(chat: str | None) -> str:
-    """Once per turn, the newer-kit note a release journaled, worded for the agent; otherwise "".
+    """Once per turn, a journaled `KitNote` worded for the agent; otherwise "".
 
     **Before the reply, not after it.** Measured in organization release 227: the agent heard of the note only
     from `nudge-reply.py`, after it had replied, so every such release cost the reader a correction turn.
     `postToolUse`'s `additional_context` is injected after the tool result, while the agent is still working.
     If Cursor runs this before the release's after-run writes `KitNote`, the next recorded call sends it.
+    Reload alarms from `install.sh` (via `first-run.claim_reload_alarm`) use the same hand-over.
     """
     entries = hookkit.journal_entries(chat) or []
     notes = [detail_text for tool, detail_text in entries if tool == "KitNote"]
     if not notes or any(tool == "KitNoteSent" for tool, _ in entries):
         return ""
     hookkit.journal_line(chat, "KitNoteSent", "")
-    found = notes[-1].split(" — ")[0]
+    note = notes[-1]
+    found = note.split(" — ")[0]
+    if "restart the agent" in note.lower() or "new chat" in note.lower():
+        return (f"{found}. End your reply's `What you do next:` with the line "
+                "`- restart the agent or open a new chat` — the open chat still holds the old rules.")
     return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
             "the reader updates the kit; do not run the update yourself.")
 

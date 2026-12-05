@@ -3601,6 +3601,65 @@ else
   printf '  FAIL  %-46s refused or still behind\n' "an unstamped copy upgrades and gets a manifest"
   FAIL=$((FAIL + 1))
 fi
+# **Version bump → loud reload + marker; same version → quiet.** Choice B (2026-12-06): sticky rules in an
+# open chat need restart / new chat; the AI must be told via KitNote after first-run claims the marker.
+# Give the installer a real stamp on both sides — the probe's hooks may lack VERSION until a prior check.
+[ -f "$KIT/VERSION" ] || cp "$HERE/VERSION" "$KIT/VERSION"
+printf '2026-11-25.100\n' > "$BARE/.cursor/hooks/VERSION"
+rm -f "$BARE/.cursor/hooks/.reload-alarm"
+bare_out="$("$KIT/install.sh" --force "$BARE" 2>&1)"
+if printf '%s' "$bare_out" | grep -q 'RELOAD NEEDED' \
+   && [ -f "$BARE/.cursor/hooks/.reload-alarm" ] \
+   && grep -q 'restart the agent' "$BARE/.cursor/hooks/.reload-alarm"; then
+  printf '  PASS  %-46s printed and marked\n' "a version bump alarms for reload"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a version bump alarms for reload" "$(printf '%s' "$bare_out" | grep -E 'RELOAD|version:' | head -2 | tr '\n' ' ')"
+  FAIL=$((FAIL + 1))
+fi
+rm -f "$BARE/.cursor/hooks/.reload-alarm"
+same_out="$("$KIT/install.sh" --force "$BARE" 2>&1)"
+if ! printf '%s' "$same_out" | grep -q 'RELOAD NEEDED' && [ ! -f "$BARE/.cursor/hooks/.reload-alarm" ]; then
+  printf '  PASS  %-46s quiet\n' "same-version force does not alarm"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s still alarmed\n' "same-version force does not alarm"
+  FAIL=$((FAIL + 1))
+fi
+# Re-arm a marker and claim it into KitNote for this chat (installed first-run.py).
+printf 'Kit was old; now new — restart the agent or open a new chat so the new rules load.\n' \
+  > "$BARE/.cursor/hooks/.reload-alarm"
+if python3 - "$BARE" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+hooks = root / ".cursor/hooks"
+journal = hooks / "reads.log"
+journal.write_text("")
+spec = importlib.util.spec_from_file_location("fr", hooks / "first-run.py")
+fr = importlib.util.module_from_spec(spec); spec.loader.exec_module(fr)
+fr.hookkit.JOURNAL = journal
+fr.claim_reload_alarm("reload-chat")
+assert not fr.RELOAD_ALARM.is_file(), "marker left"
+text = journal.read_text()
+assert "KitNote" in text and "restart the agent" in text, text
+specn = importlib.util.spec_from_file_location("nudge", hooks / "nudge-reply.py")
+nudge = importlib.util.module_from_spec(specn); specn.loader.exec_module(nudge)
+nudge.hookkit.JOURNAL = journal
+gaps = nudge.kit_note_gaps("TLDR: done.\nWhat you do next:\n- nothing — it is finished", "reload-chat")
+assert gaps and "reload" in gaps[0], gaps
+assert nudge.kit_note_gaps(
+    "TLDR: done.\nWhat you do next:\n- restart the agent or open a new chat", "reload-chat"
+) == []
+print("ok")
+PY
+then
+  printf '  PASS  %-46s claimed; reply nudged\n' "reload alarm becomes a kit note"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "reload alarm becomes a kit note"
+  FAIL=$((FAIL + 1))
+fi
 
 # The instruction sheet this kit ships must reach the project. Measured: `*.txt` was missing from the
 # copy list, so every other file arrived and this one never did.

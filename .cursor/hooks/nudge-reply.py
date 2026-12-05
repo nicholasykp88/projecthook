@@ -557,12 +557,24 @@ def shell_write_gaps(text: str, chat: str | None) -> list[str]:
 
 
 def kit_note_gaps(text: str, chat: str | None) -> list[str]:
-    """A release this turn found a newer kit on GitHub (`KitNote` in the journal), and the reply does not say so."""
+    """A journaled `KitNote` the reply does not pass on — newer kit on GitHub, or a reload after install."""
     journaled = hookkit.journal_entries(chat) or []
     notes = [detail for tool, detail in journaled if tool == "KitNote"]
-    if not notes or "update projecthook" in text:
+    if not notes:
         return []
-    found = notes[-1].split(" — ")[0]
+    note = notes[-1]
+    found = note.split(" — ")[0]
+    lower = text.lower()
+    # Install version bump (choice B): reader must restart / new chat so sticky rules reload.
+    if "restart the agent" in note.lower() or "new chat" in note.lower():
+        if "restart the agent" in lower or "new chat" in lower:
+            return []
+        return [
+            f"the install needs a reload ({found}) and the reply does not tell the reader — add under "
+            "`What you do next:` the line `- restart the agent or open a new chat`"
+        ]
+    if "update projecthook" in lower:
+        return []
     return [
         f"the release found a newer kit ({found}) and the reply does not tell the reader — add under "
         "`What you do next:` the line `- type update projecthook`"
