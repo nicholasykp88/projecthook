@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.109
+
+**A pasted log no longer counts as a question.**
+
+- Measured on 11,135 real messages: 6 "you asked what changed / why" hits were pastes — server logs, a curl
+  session, a long text to convert — with "root cause" or "why … never" deep inside. The doc-open note now judges
+  only the reader's first 300 characters. Every real question was kept.
+- New tests: a pasted log gets no note; a project with no `ARCHITECTURE.md` gets no Architecture note. The old
+  code fails the pasted-log test.
+- No change for you after updating.
+
 ## 2026-11-25.108
 
 **Why / bug / “what is the kit” answers must open Architecture — talk without the docs gets a nudge.**

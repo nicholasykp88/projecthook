@@ -113,6 +113,12 @@ ARCHITECTURE_ASK = re.compile(
     re.I,
 )
 
+# **A doc ask is judged on the reader's opening words, not on what they paste.** Measured on 11,135 real
+# messages: searching the whole message, 6 history/architecture hits were pastes — server logs, a curl session,
+# a long text to convert — whose "root cause" or "why … never" sat deep inside. Every real ask had its question
+# in the first 300 characters.
+ASK_HEAD = 300
+
 # **The whole message is the command, not a sentence that mentions it.** Measured: "organization run update
 # projecthook., you check whether is correct" demanded a curl install over the kit source, and the nudge — which
 # quotes the phrase — then matched itself on every turn after.
@@ -295,21 +301,22 @@ def ledger_gaps(payload: dict) -> list[str]:
         return []
     gaps: list[str] = []
     project = hookkit.ROOT
-    if asks_about_history(ask) and hookkit.doc(project, "CHANGELOG.md").is_file():
+    head = ask[:ASK_HEAD]
+    if asks_about_history(head) and hookkit.doc(project, "CHANGELOG.md").is_file():
         opened = named_doc_opened("CHANGELOG.md")
         if opened is False:
             gaps.append(
                 "the reader asked what changed / what shipped, and CHANGELOG.md was not opened this turn — "
                 "open it and answer from the newest entries (WORKFLOW.md is not history)"
             )
-    if asks_about_flow(ask) and hookkit.doc(project, "FLOW.md").is_file():
+    if asks_about_flow(head) and hookkit.doc(project, "FLOW.md").is_file():
         opened = named_doc_opened("FLOW.md")
         if opened is False:
             gaps.append(
                 "the reader asked how something works / where a click goes / why it doesn't, and FLOW.md "
                 "was not opened this turn — open it and answer from the traces"
             )
-    if asks_about_architecture(ask) and hookkit.doc(project, "ARCHITECTURE.md").is_file():
+    if asks_about_architecture(head) and hookkit.doc(project, "ARCHITECTURE.md").is_file():
         opened = named_doc_opened("ARCHITECTURE.md")
         if opened is False:
             gaps.append(

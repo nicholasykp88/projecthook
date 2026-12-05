@@ -1379,6 +1379,13 @@ Path("reads.log").write_text("Read\t/tmp/probe/ARCHITECTURE.md\n")
 assert not any("ARCHITECTURE.md" in g for g in mod.ledger_gaps({"reader_words": "why this happen", "transcript_path": ""}))
 Path("reads.log").write_text("")
 assert mod.ledger_gaps({"reader_words": "hi", "transcript_path": ""}) == []
+pasted = "look at this:\n" + "May 26 00:04:12 host app[1]: INFO ok\n" * 20 + "root cause: why it never starts"
+assert mod.ledger_gaps({"reader_words": pasted, "transcript_path": ""}) == []
+architecture = mod.hookkit.doc(mod.hookkit.ROOT, "ARCHITECTURE.md")
+kept = architecture.read_text()
+architecture.unlink()
+assert not any("ARCHITECTURE.md" in g for g in mod.ledger_gaps({"reader_words": "why this happen", "transcript_path": ""}))
+architecture.write_text(kept)
 print("ok")
 PY
 ); then
