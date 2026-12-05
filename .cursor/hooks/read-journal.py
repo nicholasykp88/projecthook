@@ -90,7 +90,7 @@ def main() -> int:
         hookkit.journal_line(chat, "Search", pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
         record_code_written_by_shell(chat)
-    told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat)) if note]
+    told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat), shown_note_for_agent(chat)) if note]
     if told:
         print(json.dumps({"permission": "allow", "additional_context": "\n\n".join(told)}))
         return 0
@@ -121,6 +121,17 @@ def kit_note_for_agent(chat: str | None) -> str:
     found = notes[-1].split(" — ")[0]
     return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
             "the reader updates the kit; do not run the update yourself.")
+
+
+def shown_note_for_agent(chat: str | None) -> str:
+    """The notes `gate-understanding.py` journaled for a document a shell command printed unsearched, once; else ""."""
+    entries = hookkit.journal_entries(chat) or []
+    sent = max((index for index, (tool, _) in enumerate(entries) if tool == "ShellShowedSent"), default=-1)
+    notes = [detail_text for tool, detail_text in entries[sent + 1:] if tool == "ShellShowed"]
+    if not notes:
+        return ""
+    hookkit.journal_line(chat, "ShellShowedSent", "")
+    return "\n".join(notes)
 
 
 def record_code_written_by_shell(chat: str | None) -> None:

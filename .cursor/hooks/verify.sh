@@ -2337,9 +2337,9 @@ key = "command" if sys.argv[1] == "Shell" else "path"
 print(json.dumps({"tool_name": sys.argv[1], "conversation_id": sys.argv[3], "tool_input": {key: sys.argv[2]}}))' \
     "$1" "$2" "${3:-j1}" | python3 "$GG_HOOKS/read-journal.py" >/dev/null 2>&1
 }
-jg_sed() {  # <label> <want> <first line>
-  KITDIR="$GG_HOOKS" check "$1" "$2" gate-understanding.py \
-    "{\"command\":\"cd $GAPGATE && sed -n $3,30p .cursor/docs/JUMPS.md\",\"conversation_id\":\"j1\"}"
+jg_shell() {  # <label> <want> <command>: run in the fixture project, chat j1
+  KITDIR="$GG_HOOKS" check "$1" "$2" gate-understanding.py "$(python3 -c 'import json, sys
+print(json.dumps({"command": sys.argv[1], "conversation_id": "j1"}))' "cd $GAPGATE && $3")"
 }
 : > "$GG_HOOKS/reads.log"
 jg_read "read a document from the top -> allowed" allow 1
@@ -2362,12 +2362,80 @@ else
   printf '  FAIL  %-46s not logged\n' "a read it cannot place is logged"
   FAIL=$((FAIL + 1))
 fi
-jg_sed "sed -n 1,30p of a document -> allowed" allow 1
-jg_sed "sed -n 20,30p, nothing this turn -> refused" deny 20
+: > "$GG_HOOKS/reads.log"
+# **A shell command naming a document waits for a search of it, however it picks lines.**
+jg_shell "sed -n 20,30p of a document, unsearched -> refused" deny "sed -n 20,30p .cursor/docs/JUMPS.md"
+jg_shell "awk NR of a document, unsearched -> refused" deny "awk 'NR>=20' .cursor/docs/JUMPS.md"
+jg_shell "head | tail of a document -> refused" deny "head -n 30 .cursor/docs/JUMPS.md | tail -n 10"
+jg_shell "python naming a document -> refused" deny "python3 -c \"print(open('.cursor/docs/JUMPS.md').readlines()[20:25])\""
+jg_shell "cat of every document by wildcard -> refused" deny "cat .cursor/docs/*.md"
+jg_shell "a search elsewhere does not excuse it -> refused" deny "grep -n x NOTES.md; awk 'NR>=20' .cursor/docs/JUMPS.md"
+jg_shell "rg the document, piped to sed -> allowed" allow "rg -n 'line 2' .cursor/docs/JUMPS.md | sed -n 1,3p"
+jg_shell "a new document that does not exist yet -> allowed" allow "echo x > .cursor/docs/NEW.md"
+jg_shell "a command naming no document -> allowed" allow "ls -la"
 jg_tool Shell "cd $GAPGATE && grep -n 'line 2' .cursor/docs/JUMPS.md"
-jg_sed "sed -n 20,30p after a grep of it -> allowed" allow 20
+jg_shell "awk NR after a grep of it -> allowed" allow "awk 'NR>=20' .cursor/docs/JUMPS.md"
+jg_tool Write "$JG_DOC"
+jg_shell "an edit since the grep -> refused again" deny "awk 'NR>=20' .cursor/docs/JUMPS.md"
 rm -f "$GG_HOOKS/reads.log"
 jg_read "no journal -> allowed" allow 20
+: > "$GG_HOOKS/reads.log"
+
+# **A document reached without its name is caught from the output.** Cursor ignores `afterShellExecution`'s
+# answer, so the note goes to the agent at its next tool call, or as one follow-up if it answered first.
+jg_after() {  # <command> <output>: the afterShellExecution the fixture project would see, chat j1
+  python3 -c 'import json, sys
+print(json.dumps({"hook_event_name": "afterShellExecution", "conversation_id": "j1", "command": sys.argv[1],
+                  "output": sys.argv[2]}))' "$1" "$2" | python3 "$GG_HOOKS/gate-understanding.py" >/dev/null 2>&1
+}
+jg_shown() {  # <label> <want: yes|no>
+  local got=no
+  if ( cd "$GG_HOOKS" && python3 -c 'import hookkit, sys
+sys.exit(0 if any(t == "ShellShowed" for t, _ in hookkit.journal_entries("j1") or []) else 1)' ); then got=yes; fi
+  if [ "$got" = "$2" ]; then
+    printf '  PASS  %-46s %s\n' "$1" "$got"; PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$1" "$got" "$2"; FAIL=$((FAIL + 1))
+  fi
+  : > "$GG_HOOKS/reads.log"
+}
+jg_after "python3 show.py" "$(jg_lines 1 | head -n 5)"
+jg_shown "output from the document's top -> no note" no
+jg_after "python3 show.py" "$(jg_lines 20 | head -n 2)"
+jg_shown "two document lines in an output -> no note" no
+jg_after "grep -A4 'line 20' .cursor/docs/JUMPS.md" "$(jg_lines 20 | head -n 5)"
+jg_shown "a search of the document printed it -> no note" no
+jg_after "python3 show.py" "$(printf 'header\n'; jg_lines 20 | head -n 5)"
+jg_shown "mid-document lines, no name, no search -> note" yes
+if grep -q $'\tgate-understanding.py\tread\tshell showed '"$JG_DOC"' from line 20' "$GG_HOOKS/decisions.log"; then
+  printf '  PASS  %-46s logged\n' "the note's line number is logged"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not logged\n' "the note's line number is logged"; FAIL=$((FAIL + 1))
+fi
+jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
+told="$(printf '{"tool_name":"Read","conversation_id":"j1","tool_input":{"path":"%s/NOTES.md"}}' "$GAPGATE" \
+  | python3 "$GG_HOOKS/read-journal.py" 2>/dev/null)"
+again="$(printf '{"tool_name":"Read","conversation_id":"j1","tool_input":{"path":"%s/NOTES.md"}}' "$GAPGATE" \
+  | python3 "$GG_HOOKS/read-journal.py" 2>/dev/null)"
+if printf '%s' "$told" | grep -q 'printed JUMPS.md from line 20' && ! printf '%s' "$again" | grep -q 'printed'; then
+  printf '  PASS  %-46s once\n' "the agent is told at its next tool call"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the agent is told at its next tool call" "${told:0:80}"; FAIL=$((FAIL + 1))
+fi
+stop_out() { printf '{"hook_event_name":"stop","conversation_id":"j1","transcript_path":""}' \
+  | python3 "$GG_HOOKS/nudge-reply.py" 2>/dev/null; }
+first_stop="$(stop_out)"
+: > "$GG_HOOKS/reads.log"
+jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
+answered="$(stop_out)"
+second="$(stop_out)"
+if [ -z "$first_stop" ] && printf '%s' "$answered" | grep -q '"followup_message".*JUMPS.md from line 20' \
+   && [ -z "$second" ]; then
+  printf '  PASS  %-46s once\n' "an answer before the note gets one follow-up"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s | %s | %s\n' "an answer before the note gets one follow-up" "${first_stop:0:40}" \
+    "${answered:0:60}" "${second:0:40}"; FAIL=$((FAIL + 1))
+fi
 : > "$GG_HOOKS/reads.log"
 
 # **Another project's code is changed from its own window.** Measured in `firewall`: an edit of
@@ -2934,7 +3002,8 @@ done
 if python3 -c 'import json, sys
 hooks = json.load(open(sys.argv[1]))["hooks"]
 assert any(e["command"].endswith("gate-understanding.py") for e in hooks["beforeReadFile"])
-assert any("StrReplace" in e["matcher"] for e in hooks["postToolUse"] if e["command"].endswith("read-journal.py"))' \
+assert any("StrReplace" in e["matcher"] for e in hooks["postToolUse"] if e["command"].endswith("read-journal.py"))
+assert any(e["command"].endswith("gate-understanding.py") and e["matcher"] == ".*" for e in hooks["afterShellExecution"])' \
    "$inst/.cursor/hooks.json" 2>/dev/null; then
   printf '  PASS  %-46s registered\n' "the read gate and the edit journal"
   PASS=$((PASS + 1))

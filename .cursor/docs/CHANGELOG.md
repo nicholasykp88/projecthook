@@ -3,6 +3,24 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.119
+
+**A shell command can no longer jump into a document either — awk, head | tail and Python included.**
+
+- `.118` checked `sed -n` only. In the saved chats, 10 jumps went through `awk 'NR>=…'` and about 19 through
+  `head … | tail`; Python could do it in a way no pattern lists. Each extra form would be one more patch.
+- Now a shell command is judged by the documents it **names**, not by how it picks lines: each part of a command
+  (split at `&&`, `||`, `;`, `|`, newline) that names an existing `.cursor/docs/*.md` — a wildcard included — is
+  refused until this turn searched or read that file. A search (`rg`, `grep`) is always allowed: it is how a
+  document is found. Measured cost: of 1,152 past commands naming a document, 575 would have needed one search
+  first.
+- A document reached **without** its name (a path built in code) is caught from the output: 3 or more lines of
+  it in a row, starting past line 1, with no search first, → the AI is told at its next tool call to search the
+  heading and correct what it took from them; logged as `read: shell showed <doc> from line N`.
+- If the AI answered before that note reached it, one follow-up message is sent — the reader's choice ("B"), the
+  only note that appears in the chat; every other note stays private.
+- After updating, a new hook entry is added; restart the agent if shell output is not checked.
+
 ## 2026-11-25.118
 
 **The AI can no longer open a document at a remembered line: it must search the heading (or read the file) in

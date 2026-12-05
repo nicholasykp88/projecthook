@@ -649,7 +649,15 @@ def search_claim_problem(project: Path, chat: str | None) -> str | None:
 # file earlier in the turn, and 271 more by `sed -n N,Mp`; after `.115` put it in the rules, 8 of 23 still had
 # none. Cursor hands `preToolUse` a `Read`'s path only (`createToolInput: {file_path}` in its agent code), so a
 # read is judged on `beforeReadFile`, which Cursor calls after the read with the text it returned, and obeys.
-SED_RANGE = re.compile(r"\bsed\s+-n\s+['\"]?(\d+)\s*,\s*\$?\d*\s*p['\"]?\s+['\"]?([^\s'\";&|]+)")
+#
+# **A shell command is judged by the documents it names, not by how it picks lines.** `sed -n`, `awk 'NR>=…'`
+# (10 in the saved chats), `head … | tail` (about 19) and Python each pick lines differently, and a list of forms
+# is always one short. So a command naming a document waits until this turn has searched or read it — except a
+# search itself, which is how a document is located. A document reached without its name is caught from the
+# output on `afterShellExecution` (`note_shown_documents()`), the only event that sees it.
+DOCUMENT_PATH = re.compile(r"[\w./~*-]*\.md\b")
+COMMAND_SEGMENT = re.compile(r"&&|\|\||[;|\n]")
+SHOWN_RUN = 3
 
 
 def resolved(raw: str) -> Path | None:
@@ -688,14 +696,19 @@ def located_this_turn(document: Path, chat: str | None) -> bool:
     return located
 
 
+def refuse_unlocated(document: Path, how: str) -> int:
+    """A refusal (already printed) for using a document this turn has not located."""
+    message = (f"{document.name} {how} with no search or read of it earlier this turn, so a line number may "
+               "come from memory and the file may have moved since. Grep its heading in that file, then read "
+               "from the line the search shows — or read the file from the top.")
+    return hookkit.deny(message, message)
+
+
 def refuse_jump(document: Path, line: int, chat: str | None) -> int | None:
     """A refusal (already printed) for a read that starts past line 1 of a document not located this turn."""
     if line <= 1 or located_this_turn(document, chat):
         return None
-    message = (f"{document.name} was opened at line {line} with no search or read of it earlier this turn, so "
-               "the line number came from memory and the file may have moved since. Grep its heading in that "
-               "file, then read from the line the search shows — or read the file from the top.")
-    return hookkit.deny(message, message)
+    return refuse_unlocated(document, f"was opened at line {line}")
 
 
 def start_line(document: Path, content: str) -> int | None:
@@ -724,16 +737,85 @@ def judge_read(payload: dict, chat: str | None) -> int:
     return refused if refused is not None else hookkit.allow()
 
 
-def sed_jumps(command: str, payload: dict) -> list[tuple[Path, int]]:
-    """Each `sed -n N,Mp <document>` in a shell command, as the document and N."""
-    base = command_folder(command, payload)
-    jumps: list[tuple[Path, int]] = []
-    for first, name in SED_RANGE.findall(command):
+def named_documents(text: str, base: Path) -> list[Path]:
+    """The existing project documents a piece of shell text names, a wildcard expanded."""
+    found: list[Path] = []
+    for name in DOCUMENT_PATH.findall(text):
         path = Path(name).expanduser()
-        document = resolved(str(path if path.is_absolute() else base / path))
-        if document is not None and project_document(document):
-            jumps.append((document, int(first)))
-    return jumps
+        path = path if path.is_absolute() else base / path
+        candidates = path.parent.glob(path.name) if "*" in path.name else [path]
+        for candidate in candidates:
+            document = resolved(str(candidate))
+            if document is not None and project_document(document) and document.is_file() and document not in found:
+                found.append(document)
+    return found
+
+
+def refuse_unlocated_command(command: str, payload: dict, chat: str | None) -> int | None:
+    """A refusal (already printed) for a command naming a document this turn has not located, else None.
+
+    Each part between `&&`, `;`, `|` or a newline is judged alone, so `grep x README; awk 'NR>=9' FLOW.md` is not
+    excused by its search: only a part that is itself a search may name an unlocated document.
+    """
+    base = command_folder(command, payload)
+    for part in COMMAND_SEGMENT.split(command):
+        if SEARCH_COMMAND.search(" " + part):
+            continue
+        for document in named_documents(part, base):
+            if not located_this_turn(document, chat):
+                return refuse_unlocated(document, "is named by this shell command")
+    return None
+
+
+def shown_from(document: Path, output_lines: list[str]) -> int | None:
+    """The line a run of `SHOWN_RUN` or more of `document`'s non-blank lines in `output_lines` starts at, past 1."""
+    try:
+        lines = [line.rstrip() for line in document.read_text(errors="replace").splitlines()]
+    except OSError:
+        return None
+    where: dict[str, list[int]] = {}
+    for number, line in enumerate(lines):
+        if line.strip():
+            where.setdefault(line, []).append(number)
+    for start, line in enumerate(output_lines):
+        for number in where.get(line, []):
+            if start > 0 and number > 0 and output_lines[start - 1] == lines[number - 1]:
+                continue
+            run = 0
+            while (start + run < len(output_lines) and number + run < len(lines)
+                   and output_lines[start + run] == lines[number + run]):
+                run += 1
+            matched = [text for text in output_lines[start:start + run] if text.strip()]
+            if number > 0 and len(matched) >= SHOWN_RUN:
+                return number + 1
+    return None
+
+
+def note_shown_documents(payload: dict, chat: str | None) -> None:
+    """`afterShellExecution`: journal a document the output showed from mid-file, with no search or read first.
+
+    Cursor ignores this event's answer, so the note travels through the journal: `read-journal.py` hands it to the
+    agent at its next tool call, and `nudge-reply.py` sends it once as a follow-up if the agent answered first.
+    """
+    command, output = payload.get("command"), payload.get("output")
+    if not isinstance(command, str) or not isinstance(output, str) or output.count("\n") < SHOWN_RUN - 1:
+        return
+    output_lines = [line.rstrip() for line in output.splitlines()]
+    searched = [part for part in COMMAND_SEGMENT.split(command) if SEARCH_COMMAND.search(" " + part)]
+    root = hookkit.ROOT
+    projects = [root] if hookkit.governed(root) else [p for p in root.iterdir() if p.is_dir() and hookkit.governed(p)]
+    for project in projects:
+        for document in sorted(hookkit.doc(project, "").glob("*.md")):
+            if any(document.name in part for part in searched):
+                continue
+            line = shown_from(document, output_lines)
+            if line is None or located_this_turn(document, chat):
+                continue
+            note = (f"The last shell command printed {document.name} from line {line}, and this turn had not "
+                    "searched or read it, so those lines may not be the section you meant. Grep its heading, "
+                    "re-read from the line the search shows, and correct anything you took from them.")
+            hookkit.journal_line(chat, "ShellShowed", note)
+            hookkit.record("read", f"shell showed {document} from line {line}")
 
 
 def drawing_is_template(project: Path) -> Path | None:
@@ -787,6 +869,9 @@ def main() -> int:
     # `beforeReadFile` carries the file and the text the read returned, and neither a tool name nor a command.
     if payload.get("hook_event_name") == "beforeReadFile" or ("file_path" in payload and "content" in payload):
         return judge_read(payload, hookkit.conversation(payload))
+    if payload.get("hook_event_name") == "afterShellExecution":
+        note_shown_documents(payload, hookkit.conversation(payload))
+        return hookkit.allow()
 
     # **Refuse a payload it cannot judge — and this hook listens on three events.** Measured: an empty
     # payload returned `allow`, so one changed shape would switch this guard off silently. Past the read above,
@@ -823,10 +908,9 @@ def main() -> int:
     # turn journal first, so `read-journal.py` can measure afterwards what the command really changed — the
     # part of a write that its text hides.
     if isinstance(command, str):
-        for document, line in sed_jumps(command, payload):
-            refused = refuse_jump(document, line, chat)
-            if refused is not None:
-                return refused
+        refused = refuse_unlocated_command(command, payload, chat)
+        if refused is not None:
+            return refused
         hookkit.journal_line(chat, "ShellStart", f"{time.time():.3f}")
         for written in shell_code_targets(command, payload):
             refused = judge_edit(payload, str(written), chat)

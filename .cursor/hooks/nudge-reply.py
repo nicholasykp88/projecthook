@@ -657,6 +657,23 @@ def saved_reply(payload: dict) -> str:
     return text if isinstance(text, str) else ""
 
 
+def shown_followup(chat: str | None) -> str:
+    """A shell-printed document note the agent answered before receiving, as a follow-up message, once; else "".
+
+    **The one note that reaches the reader's chat.** Every other note stays private (above). This one exists because
+    the reader chose it on 2026-12-06: an answer may rest on lines printed from a document nobody searched, and
+    waiting for the next turn leaves that answer standing. `ShellShowedSent` and `loop_limit: 2` keep it to one.
+    """
+    entries = hookkit.journal_entries(chat) or []
+    sent = max((index for index, (tool, _) in enumerate(entries) if tool == "ShellShowedSent"), default=-1)
+    notes = [detail for tool, detail in entries[sent + 1:] if tool == "ShellShowed"]
+    if not notes:
+        return ""
+    hookkit.journal_line(chat, "ShellShowedSent", "")
+    hookkit.record("followup", "; ".join(notes))
+    return "\n".join(notes)
+
+
 def main() -> int:
     raw = sys.stdin.read()
     try:
@@ -669,6 +686,9 @@ def main() -> int:
     if payload.get("hook_event_name") == "afterAgentResponse":
         save_reply(payload)
         return 0
+    followup = shown_followup(hookkit.conversation(payload))
+    if followup:
+        print(json.dumps({"followup_message": followup}))
     text = reply_text(payload)
     if not text:
         path = payload.get("transcript_path")

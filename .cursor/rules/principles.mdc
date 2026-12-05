@@ -33,6 +33,10 @@ saved chat: 953 reads of a project document started at a line, and 314 had no se
 earlier in the turn; 271 more jumps went through `sed -n`. `.115` wrote "search the heading" into the rules, and
 8 of the next 23 jumps still skipped it — a rule fades, so since `.118` a hook refuses the jump instead. Cursor
 gives a hook the text a read returned, not the line it asked for; the hook finds that text in the file.
+`.118` checked `sed -n` alone, and 10 more jumps had gone through `awk 'NR>=…'`, about 19 through `head … | tail`;
+a list of forms is always one short. Since `.119` a shell command is judged by the documents it names — of 1,152
+past commands naming one, 575 would have needed a search first — and output showing a document unsearched is
+caught after the run.
 
 ## 4. Ask, then act
 
