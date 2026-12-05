@@ -21,6 +21,13 @@ Three "fixes" for the same keyboard problem were reported as verified this way; 
 actual phone, and the third broke a page that had worked. If the fault is device-specific, say what you
 measured and ask the reader to confirm — do not call it fixed.
 
+**A fact is what this turn showed; the rest is `unknown` or `my guess`.** Measured in `decisions.log` up to
+2026-12-06: the reply checker caught 15 replies claiming a check that no tool call in the turn backs —
+projectHook 12, firewall 2, organization 1. It sees only words like "verified" and "passed"; a cause, a number
+or what a file says, stated with nothing behind it, goes unseen, so how often that happens is unknown. It is a
+rule and not a hook for that reason. **Doing more than the approved plan is drift**: the reader approved what
+they read, not what the agent added later.
+
 ## 4. Ask, then act
 
 **When the reader's English is unclear, restate what you understood and let them confirm.** A wrong

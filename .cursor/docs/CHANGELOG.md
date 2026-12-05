@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.117
+
+**The AI states as fact only what it checked in that turn, and does only what you approved.**
+
+- Principle 3 gains two sentences: a fact comes from a command, a read or a search in this turn, and anything
+  else is said as `unknown` or `my guess`, once; work beyond the approved plan is a new plan.
+- Measured in `decisions.log`: the reply checker caught 15 replies claiming a check no tool call backed
+  (projectHook 12, firewall 2, organization 1). It looks only for words like "verified" and "passed", so how
+  often a cause or a number is stated with nothing behind it is unknown. That is why this is a rule, not a hook.
+- Text only; nothing new refuses. The evidence is in `principles.mdc` § 3.
+
 ## 2026-11-25.116
 
 **Code needs your `approve`, and nothing else gets past that: the hooks' own record decides, not a line the AI

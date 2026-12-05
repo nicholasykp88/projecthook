@@ -34,7 +34,8 @@ before answering from it. Update the document in the same change: a document nob
 2. **Smallest correct change.** Modify existing code. Justify every new file, function or dependency — if you
    cannot name what breaks without it, do not add it. Remove what you replaced.
 3. **Evidence, not theory.** Reproduce it, then measure it. When a fix is deployed, prove it arrived. If you
-   were wrong, say so plainly.
+   were wrong, say so plainly. State as fact only what a command, read or search showed in this turn; anything
+   else is `unknown` or `my guess`, said once. Do only what the approved plan says — anything more is a new plan.
 4. **Ask, then act.** Write the plan under `## What I understood` in `WORKFLOW.md`: what was asked, the root
    cause, the change and its files, and these lines — a code edit is refused without them:
    - `Reused:` what already does this job, or `New because:` why nothing does.
