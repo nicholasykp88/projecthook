@@ -124,6 +124,8 @@ ARCHITECTURE_ASK = re.compile(
 # a long text to convert — whose "root cause" or "why … never" sat deep inside. Every real ask had its question
 # in the first 300 characters.
 ASK_HEAD = 300
+# The redo's opening words; `remember-prompt.py` `HOOK_NUDGE` skips a prompt that starts with them.
+REDO_OPENING = "Your last reply broke the replying rules:"
 
 # **The whole message is the command, not a sentence that mentions it.** Measured: "organization run update
 # projecthook., you check whether is correct" demanded a curl install over the kit source, and the nudge — which
@@ -298,7 +300,8 @@ def reader_words(payload: dict) -> str:
         injected = payload.get("reader_words")
         if isinstance(injected, str):
             ask = injected.strip()
-    return ask
+    # The redo message arrives as a prompt, and it is the hook's words, not a question from the reader.
+    return "" if ask.lower().startswith(REDO_OPENING.lower()) else ask
 
 
 def ledger_gaps(payload: dict) -> list[str]:
@@ -430,6 +433,9 @@ LOST_ASK = re.compile(
 )
 LOST_MAX_LINES = 15
 FENCE = re.compile(r"```.*?```", re.S)
+# A single backticked word — `awk`, `afterShellExecution`. A backticked label with spaces (`cust123 · Mina`) is a
+# name the reader sees on screen, and passes.
+TICKED = re.compile(r"`[^`\s]+`")
 # **A reply says it the way a person would, out loud.** The reader: "explaination need to be like human oral
 # language. now too wordy." Measured in organization: median reply 236 words; 248 of 327 ordinary replies were over
 # 150. A plan that asks for `approve` must show the whole plan (rule 4), so only the 70-line cap holds it.
@@ -579,6 +585,14 @@ def plain_reply_gaps(text: str, ask: str) -> list[str]:
             if names:
                 gaps.append(f"its Risk line uses code names ({', '.join(names[:3])}) — say who does what, "
                             "and what they see")
+        # **The two lines everyone reads are said out loud.** Measured on 2026-12-06 with this exact test: 2,285 of
+        # 7,133 saved replies with a TLDR had a code word in their TLDR or Example line.
+        label = {"tldr": "TLDR", "example": "Example"}.get(line.split(":", 1)[0].strip().lower())
+        if label:
+            names = sorted({m.group(0) for m in CODE_NAME.finditer(line)} | set(TICKED.findall(line)))
+            if names:
+                gaps.append(f"its {label} line uses code words ({', '.join(names[:3])}) — say it in plain words: "
+                            "who does what, and what they see")
     words = sum(len(line.split()) for line in after_setup(stripped_content_lines(prose)))
     if words > MAX_WORDS + WORD_MARGIN and not asks_for_approve(text):
         gaps.append(f"it has {words} words — use the shape: {REPLY_SHAPE}")
@@ -657,21 +671,11 @@ def saved_reply(payload: dict) -> str:
     return text if isinstance(text, str) else ""
 
 
-def shown_followup(chat: str | None) -> str:
-    """A shell-printed document note the agent answered before receiving, as a follow-up message, once; else "".
-
-    **The one note that reaches the reader's chat.** Every other note stays private (above). This one exists because
-    the reader chose it on 2026-12-06: an answer may rest on lines printed from a document nobody searched, and
-    waiting for the next turn leaves that answer standing. `ShellShowedSent` and `loop_limit: 2` keep it to one.
-    """
+def unsent_shown_notes(chat: str | None) -> list[str]:
+    """The notes for a document a shell command printed unsearched that never reached the agent."""
     entries = hookkit.journal_entries(chat) or []
     sent = max((index for index, (tool, _) in enumerate(entries) if tool == "ShellShowedSent"), default=-1)
-    notes = [detail for tool, detail in entries[sent + 1:] if tool == "ShellShowed"]
-    if not notes:
-        return ""
-    hookkit.journal_line(chat, "ShellShowedSent", "")
-    hookkit.record("followup", "; ".join(notes))
-    return "\n".join(notes)
+    return [detail for tool, detail in entries[sent + 1:] if tool == "ShellShowed"]
 
 
 def main() -> int:
@@ -686,9 +690,6 @@ def main() -> int:
     if payload.get("hook_event_name") == "afterAgentResponse":
         save_reply(payload)
         return 0
-    followup = shown_followup(hookkit.conversation(payload))
-    if followup:
-        print(json.dumps({"followup_message": followup}))
     text = reply_text(payload)
     if not text:
         path = payload.get("transcript_path")
@@ -701,7 +702,7 @@ def main() -> int:
             text = saved
     if not text:
         hookkit.record("no reply found", "transcript " + str(payload.get("transcript_path"))[:200])
-        return 0
+        return answer(payload, hookkit.conversation(payload), [], [])
 
     problems: list[str] = []
     warning = hookkit.setup_warning(hookkit.ROOT)
@@ -737,12 +738,32 @@ def main() -> int:
     problems.extend(plain_reply_gaps(text, reader_words(payload)))
 
 
+    return answer(payload, chat, problems, warning)
+
+
+def answer(payload: dict, chat: str | None, problems: list[str], warning: list[str]) -> int:
+    """A first answer that broke a rule is redone at once; a redo that still breaks one gets a private note.
+
+    **The reader chose the redo on 2026-12-06 ("B"):** a broken answer should be fixed now, not next turn, even
+    though the redo shows in the chat as a second answer. It opens with `REDO_OPENING`, the words
+    `remember-prompt.py` skips, so it is never filed as the reader's prompt and never wipes the turn's journal —
+    `.119`'s shell note did both. Cursor sends `loop_count` 0 to a first answer and 1 to its redo, so there is one
+    redo at most; the private note below is what an earlier release sent every time, after the reader's "please
+    dont show this … it truncated user reading experience" about a note that came twice.
+    """
+    shown = [note.rstrip(".") for note in unsent_shown_notes(chat)]
+    if not payload.get("loop_count") and (problems or shown):
+        if shown:
+            hookkit.journal_line(chat, "ShellShowedSent", "")
+        hookkit.record("redo", "; ".join(problems + shown))
+        message = (f"{REDO_OPENING} {'; '.join(problems + shown)}. "
+                   "Send the reply again, fixed: the same answer, in the reply shape.")
+        if warning:
+            message += "\nOpen the reply with these lines, then the TLDR:\n" + "\n".join(warning)
+        print(json.dumps({"followup_message": message}))
+        return 0
     if not problems:
         return 0
-
-    # **The note goes to the agent, not the reader.** `followup_message` put it in the chat as if the reader had
-    # typed it, and when the correction broke a rule too, the same text came twice. The reader: "please dont show
-    # this … it truncated user reading experience". `read-journal.py` hands it over at the next turn's first tool call.
     hookkit.record("nudge", "; ".join(problems))
     note = (
         "Your previous reply broke the replying rules: " + "; ".join(problems) + ". "

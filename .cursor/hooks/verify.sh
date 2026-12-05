@@ -47,8 +47,8 @@ except Exception: print("no-json")')"
   fi
 }
 
-# **The reply check speaks to the agent, not the reader**, so its note lands in the turn journal, not on stdout.
-# Prints the note one run left; the journal is put back as it was, so the next check starts from the same state.
+# **The reply check redoes a first answer**, on stdout, and leaves a later one a note in the turn journal. Prints
+# whichever one run left; the journal is put back as it was, so the next check starts from the same state.
 nudge_note() {  # stdin: the hook payload; $1: the hooks folder, default $KIT
   local hooks="${1:-$KIT}" saved="" had=no payload chat
   payload="$(cat)"
@@ -57,8 +57,12 @@ nudge_note() {  # stdin: the hook payload; $1: the hooks folder, default $KIT
 try: print(json.load(sys.stdin).get("conversation_id") or "")
 except Exception: print("")' 2>/dev/null)"
   if [ -f "$hooks/reads.log" ]; then had=yes; saved="$(cat "$hooks/reads.log"; printf x)"; fi
-  printf '%s' "$payload" | python3 "$hooks/nudge-reply.py" >/dev/null 2>&1
-  ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None), end="")' "$chat" 2>/dev/null )
+  redone="$(printf '%s' "$payload" | python3 "$hooks/nudge-reply.py" 2>/dev/null)"
+  if [ -n "$redone" ]; then
+    printf '%s' "$redone" | python3 -c 'import json, sys; print(json.load(sys.stdin)["followup_message"], end="")'
+  else
+    ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None), end="")' "$chat" 2>/dev/null )
+  fi
   if [ "$had" = yes ]; then printf '%s' "${saved%x}" > "$hooks/reads.log"; else rm -f "$hooks/reads.log"; fi
 }
 
@@ -1118,17 +1122,43 @@ silence_probe "a 75-line reply -> refused" spoken \
   "TLDR: seventy-five lines.
 Example: Mina ticks Finance → companyA_finance opens.
 $(printf 'line %s\n' $(seq 1 72))"
-if grep -q $'\tnudge-reply.py\tnudge\tit does not start with TLDR' "$KIT/decisions.log" 2>/dev/null; then
+if grep -qE $'\tnudge-reply.py\t(redo|nudge)\tit does not start with TLDR' "$KIT/decisions.log" 2>/dev/null; then
   printf '  PASS  %-46s recorded\n' "a spoken nudge is logged"
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s missing from decisions.log\n' "a spoken nudge is logged"
   FAIL=$((FAIL + 1))
 fi
-# **The note reaches the agent once, and never the reader.** Measured in projectHook on 2026-12-04: the reader saw
-# each nudge as a message of their own, twice in nine seconds, and asked for it to stop.
+# **A first broken answer is redone at once, by one message the prompt hook does not take as the reader's.** The
+# reader chose this on 2026-12-06 ("B").
 rm -f "$KIT/reads.log"
-bad_reply='{"response":"a reply with no heading at all"}'
+redo="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
+redo_text="$(printf '%s' "$redo" | python3 -c 'import json, sys; print(json.load(sys.stdin)["followup_message"])' 2>/dev/null)"
+redo_note="$(grep -c '	ReplyNote	' "$KIT/reads.log" 2>/dev/null || true)"
+redo_note="${redo_note:-0}"
+printf '\tRead\t/kept/by/the/redo.md\n' >> "$KIT/reads.log"
+printf '%s' "$redo_text" | python3 -c 'import json, sys; print(json.dumps({"prompt": sys.stdin.read()}))' \
+  | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+if grep -q '^Your last reply broke the replying rules: it does not start with TLDR' <<< "$redo_text" \
+   && grep -q 'Send the reply again' <<< "$redo_text" && [ "$redo_note" = 0 ] \
+   && grep -q 'kept/by/the/redo.md' "$KIT/reads.log"; then
+  printf '  PASS  %-46s one message, not filed as a prompt\n' "a first broken answer is redone at once"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s [%s] notes=%s\n' "a first broken answer is redone at once" "${redo:0:90}" "$redo_note"
+  FAIL=$((FAIL + 1))
+fi
+clean="$(printf '{"response":"TLDR: Done.\\nExample: Mina saves the form and sees it again.","loop_count":0}' \
+  | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
+if [ -z "$clean" ]; then
+  printf '  PASS  %-46s no message\n' "an answer that broke no rule is not redone"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s [%s]\n' "an answer that broke no rule is not redone" "${clean:0:80}"; FAIL=$((FAIL + 1))
+fi
+# **The redo that still breaks a rule gets a private note, never a third answer.** Measured in projectHook on
+# 2026-12-04: the reader saw each nudge as a message of their own, twice in nine seconds, and asked for it to stop.
+rm -f "$KIT/reads.log"
+bad_reply='{"response":"a reply with no heading at all","loop_count":1}'
 stdout_of_nudge="$(printf '%s' "$bad_reply" | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
 printf '{"prompt":"what next"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
 kept_over_prompt="$(grep -c '^	ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
@@ -1136,8 +1166,8 @@ printf '{"prompt":"and then"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>
 kept_without_tool="$(grep -c '^	ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
 first_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/x.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
 second_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/y.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
-printf '{"response":"a first bad reply"}' | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
-printf '{"response":"TLDR: x\\n%s"}' "$(printf 'w%.0s ' $(seq 1 200))" | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
+printf '{"response":"a first bad reply","loop_count":1}' | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
+printf '{"response":"TLDR: x\\n%s","loop_count":1}' "$(printf 'w%.0s ' $(seq 1 200))" | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
 newest="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
 rm -f "$KIT/reads.log"
 if [ -z "$stdout_of_nudge" ] && [ "$kept_over_prompt" = 1 ] && [ "$kept_without_tool" = 1 ] \
@@ -1617,6 +1647,16 @@ assert mod.example_opening_gaps("TLDR: plan\nFor example, Nicholas ticks Mina\nl
 # Risk line: code names nudge, a group name the reader sees does not.
 assert mod.plain_reply_gaps("TLDR: x\n**Risk:** `routers/chat.py` changes, and `_room_identity()` too.\n", "")
 assert not mod.plain_reply_gaps("TLDR: x\nRisk: Mina stays in `cust123_sourcing`; Nicholas sees no change.\n", "")
+# TLDR and Example: said out loud — a code word sends it back; a code word lower down, in a block or a label does not.
+assert any("TLDR line uses code words" in g for g in mod.plain_reply_gaps("TLDR: `gate-understanding.py` refuses it.\nExample: Mina sees it.\n", ""))
+assert any("Example line uses code words" in g for g in mod.plain_reply_gaps("TLDR: done.\nExample: the `afterShellExecution` hook fires\n", ""))
+assert any("Example line" in g for g in mod.plain_reply_gaps("TLDR: done.\n**Example:** run `awk` on it\n", ""))
+assert not mod.plain_reply_gaps("TLDR: done.\nExample: Mina saves the form and sees it again.\n- `x.py` changed\n", "")
+assert not mod.plain_reply_gaps("TLDR: done.\n```\nTLDR: `x.py`\n```\n", "")
+assert not mod.plain_reply_gaps("TLDR: Hi — ready when you are.\n", "")
+# The redo arrives as a prompt; it is not the reader's question.
+assert mod.reader_words({"reader_words": "Your last reply broke the replying rules: why it fails"}) == ""
+assert mod.reader_words({"reader_words": "why does it fail"}) == "why does it fail"
 # A lost reader: long or code-named replies nudge; short plain ones do not; nudges and ordinary asks do not count.
 long_reply = "TLDR: x\nExample: Mina sees it.\n" + "line\n" * 16
 assert mod.plain_reply_gaps(long_reply, "i still dont understand")
@@ -2412,6 +2452,11 @@ if grep -q $'\tgate-understanding.py\tread\tshell showed '"$JG_DOC"' from line 2
 else
   printf '  FAIL  %-46s not logged\n' "the note's line number is logged"; FAIL=$((FAIL + 1))
 fi
+python3 -c 'import sys; print("".join(f"neighbour {n}\n" for n in range(1, 41)), end="")' \
+  > "$READGATE/.cursor/docs/NEIGHBOUR.md"
+jg_after "python3 show.py" "$(printf 'neighbour %s\n' 12 13 14 15)"
+jg_shown "a neighbour project's document, mid-file -> note" yes
+rm -f "$READGATE/.cursor/docs/NEIGHBOUR.md"
 jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
 told="$(printf '{"tool_name":"Read","conversation_id":"j1","tool_input":{"path":"%s/NOTES.md"}}' "$GAPGATE" \
   | python3 "$GG_HOOKS/read-journal.py" 2>/dev/null)"
@@ -2429,7 +2474,8 @@ first_stop="$(stop_out)"
 jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
 answered="$(stop_out)"
 second="$(stop_out)"
-if [ -z "$first_stop" ] && printf '%s' "$answered" | grep -q '"followup_message".*JUMPS.md from line 20' \
+if [ -z "$first_stop" ] \
+   && printf '%s' "$answered" | grep -q '"followup_message": "Your last reply broke the replying rules: .*JUMPS.md from line 20' \
    && [ -z "$second" ]; then
   printf '  PASS  %-46s once\n' "an answer before the note gets one follow-up"; PASS=$((PASS + 1))
 else

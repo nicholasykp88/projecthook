@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.120
+
+**The AI's answers are said out loud, a broken one is redone at once, and a hole it finds in its own work is
+fixed first.**
+
+- The first two lines of an answer — TLDR and Example — may hold no file, path, function or single tech word in
+  backticks. Measured with exactly that test: 2,285 of 7,133 saved answers broke it.
+- An answer that breaks a reply rule is redone straight away — the reader's choice ("B"). You see a second,
+  fixed answer. Only one: a redo that still breaks a rule gets the private note the kit used before.
+- Fixed while building, under the new rule "fix yourself first": `.119`'s follow-up message was taken for
+  something the reader typed, and wiped the AI's record of what it had already read that turn. Every follow-up
+  now opens with the words the kit knows are its own.
+- Fixed: `.119`'s Risk — a project printing a **neighbour** project's document unsearched got no note. Now it
+  does.
+- The rules said the hard-word rule was "enforced" while nothing checked it. Now the code-word half is checked;
+  the everyday-hard-word half says plainly it is the AI's job.
+- New rules: fix your own issue first, in the same turn, never ship it as a Risk; every release is tested with
+  one real example — a person doing one thing, and what they saw.
+
 ## 2026-11-25.119
 
 **A shell command can no longer jump into a document either — awk, head | tail and Python included.**

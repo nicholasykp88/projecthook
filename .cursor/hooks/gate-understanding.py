@@ -802,8 +802,12 @@ def note_shown_documents(payload: dict, chat: str | None) -> None:
         return
     output_lines = [line.rstrip() for line in output.splitlines()]
     searched = [part for part in COMMAND_SEGMENT.split(command) if SEARCH_COMMAND.search(" " + part)]
+    # **A project's chat can print a neighbour's document.** `.119` read only the open project's, so a path built in
+    # code to `../sandbox/.cursor/docs/FLOW.md` went unnoticed; the projects beside it are read too.
     root = hookkit.ROOT
-    projects = [root] if hookkit.governed(root) else [p for p in root.iterdir() if p.is_dir() and hookkit.governed(p)]
+    neighbours = root.parent if hookkit.governed(root) else root
+    projects = [root] if hookkit.governed(root) else []
+    projects += [p for p in sorted(neighbours.iterdir()) if p.is_dir() and p != root and hookkit.governed(p)]
     for project in projects:
         for document in sorted(hookkit.doc(project, "").glob("*.md")):
             if any(document.name in part for part in searched):

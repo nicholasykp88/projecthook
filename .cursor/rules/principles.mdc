@@ -38,6 +38,15 @@ a list of forms is always one short. Since `.119` a shell command is judged by t
 past commands naming one, 575 would have needed a search first — and output showing a document unsearched is
 caught after the run.
 
+**A hole you found in your own work is fixed, not listed.** `.119` shipped with "a project's output check reads
+its own documents, not another project's" under Risk — a gap the agent found and named instead of fixing; the
+reader: "when you see yourself have issue. you need to immediately fix yourself first". Building `.120` found a
+second: `.119`'s follow-up message was filed as the reader's prompt and wiped the turn's journal. Both were fixed
+in `.120`. And the rules said "English — enforced" while no hook checked a hard word — a claim about the kit with
+nothing behind it, the same fault as a claim about code. **Say it out loud:** of 7,133 saved replies with a TLDR,
+2,285 had a file, path, function or single backticked word in their TLDR or Example line; since `.120` those two
+lines are checked, and a first answer that breaks a reply rule is redone at once (the reader's "B").
+
 ## 4. Ask, then act
 
 **When the reader's English is unclear, restate what you understood and let them confirm.** A wrong
