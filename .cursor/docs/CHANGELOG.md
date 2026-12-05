@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.122
+
+**The redo chat message is gone everywhere. Answers stay short, spoken, with an example and hard words
+explained.**
+
+- You chose hide ("A"): the "Your last reply broke the replying rules" message no longer appears — not here, not
+  in any other project. A broken answer is a private note the AI sees; you never do.
+- The reply rules say it out loud again: short and clear like a person talking; always a scenario/example; one
+  hard word at most, with everyday meaning beside it (Word Wise).
+- "Fix yourself first" stays in this folder's notes for the AI; the reader still never sees the correction.
+
 ## 2026-11-25.121
 
 **The redo message and "fix yourself first" stay in projectHook only — every other project is quiet again.**

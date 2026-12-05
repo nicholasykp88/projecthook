@@ -47,8 +47,8 @@ except Exception: print("no-json")')"
   fi
 }
 
-# **The reply check redoes a first answer**, on stdout, and leaves a later one a note in the turn journal. Prints
-# whichever one run left; the journal is put back as it was, so the next check starts from the same state.
+# **The reply check leaves a private note in the turn journal** — never a chat message. Prints the note that
+# run left; the journal is put back as it was, so the next check starts from the same state.
 nudge_note() {  # stdin: the hook payload; $1: the hooks folder, default $KIT
   local hooks="${1:-$KIT}" saved="" had=no payload chat
   payload="$(cat)"
@@ -57,12 +57,8 @@ nudge_note() {  # stdin: the hook payload; $1: the hooks folder, default $KIT
 try: print(json.load(sys.stdin).get("conversation_id") or "")
 except Exception: print("")' 2>/dev/null)"
   if [ -f "$hooks/reads.log" ]; then had=yes; saved="$(cat "$hooks/reads.log"; printf x)"; fi
-  redone="$(printf '%s' "$payload" | python3 "$hooks/nudge-reply.py" 2>/dev/null)"
-  if [ -n "$redone" ]; then
-    printf '%s' "$redone" | python3 -c 'import json, sys; print(json.load(sys.stdin)["followup_message"], end="")'
-  else
-    ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None), end="")' "$chat" 2>/dev/null )
-  fi
+  printf '%s' "$payload" | python3 "$hooks/nudge-reply.py" >/dev/null 2>&1
+  ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None), end="")' "$chat" 2>/dev/null )
   if [ "$had" = yes ]; then printf '%s' "${saved%x}" > "$hooks/reads.log"; else rm -f "$hooks/reads.log"; fi
 }
 
@@ -1129,8 +1125,8 @@ else
   printf '  FAIL  %-46s missing from decisions.log\n' "a spoken nudge is logged"
   FAIL=$((FAIL + 1))
 fi
-# **In a project, a broken answer is a private note — never a message the reader sees.** The reader: "fix yourself
-# is for projecthook only. not for other project"; `.120` redid an answer in newbot within a minute.
+# **Everywhere, a broken answer is a private note — never a message the reader sees.** The reader: "nudge reply
+# message error hide" (2026-12-06, "A"); `.120` / `.121` had still redone here.
 rm -f "$KIT/reads.log"
 in_project="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
 project_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
@@ -1139,36 +1135,31 @@ if [ -z "$in_project" ] && grep -q 'does not start with TLDR' <<< "$project_note
 else
   printf '  FAIL  %-46s [%s]\n' "a project's broken answer is not redone" "${in_project:0:80}"; FAIL=$((FAIL + 1))
 fi
-# **In the kit's own folder a first broken answer is redone at once, by one message the prompt hook does not take
-# as the reader's.** The reader chose this on 2026-12-06 ("B"). The kit's folder: `ARCHITECTURE.md` names
-# `hookkit.py`.
+# **In the kit's own folder too: private note, no chat message.** Same hide choice.
 printf '# the kit\n\nhookkit.py is shared by every hook\n' > "$PROBE/.cursor/docs/ARCHITECTURE.md"
 rm -f "$KIT/reads.log"
-redo="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
-redo_text="$(printf '%s' "$redo" | python3 -c 'import json, sys; print(json.load(sys.stdin)["followup_message"])' 2>/dev/null)"
-redo_note="$(grep -c '	ReplyNote	' "$KIT/reads.log" 2>/dev/null || true)"
-redo_note="${redo_note:-0}"
-printf '\tRead\t/kept/by/the/redo.md\n' >> "$KIT/reads.log"
-printf '%s' "$redo_text" | python3 -c 'import json, sys; print(json.dumps({"prompt": sys.stdin.read()}))' \
-  | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-if grep -q '^Your last reply broke the replying rules: it does not start with TLDR' <<< "$redo_text" \
-   && grep -q 'Send the reply again' <<< "$redo_text" && [ "$redo_note" = 0 ] \
-   && grep -q 'kept/by/the/redo.md' "$KIT/reads.log"; then
-  printf '  PASS  %-46s one message, not filed as a prompt\n' "a first broken answer is redone at once"
+kit_out="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
+kit_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+if [ -z "$kit_out" ] && grep -q 'does not start with TLDR' <<< "$kit_note"; then
+  printf '  PASS  %-46s private note\n' "the kit folder's broken answer is not redone"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s [%s] notes=%s\n' "a first broken answer is redone at once" "${redo:0:90}" "$redo_note"
+  printf '  FAIL  %-46s [%s] note=[%s]\n' "the kit folder's broken answer is not redone" "${kit_out:0:90}" "${kit_note:0:60}"
   FAIL=$((FAIL + 1))
 fi
+rm -f "$KIT/reads.log"
 clean="$(printf '{"response":"TLDR: Done.\\nExample: Mina saves the form and sees it again.","loop_count":0}' \
   | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
-if [ -z "$clean" ]; then
+clean_note="$(grep -c '	ReplyNote	' "$KIT/reads.log" 2>/dev/null || true)"
+clean_note="${clean_note:-0}"
+if [ -z "$clean" ] && [ "$clean_note" = 0 ]; then
   printf '  PASS  %-46s no message\n' "an answer that broke no rule is not redone"; PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s [%s]\n' "an answer that broke no rule is not redone" "${clean:0:80}"; FAIL=$((FAIL + 1))
+  printf '  FAIL  %-46s [%s] notes=%s\n' "an answer that broke no rule is not redone" "${clean:0:80}" "$clean_note"
+  FAIL=$((FAIL + 1))
 fi
 rm -f "$PROBE/.cursor/docs/ARCHITECTURE.md"
-# **The redo that still breaks a rule gets a private note, never a third answer.** Measured in projectHook on
+# **A broken rule gets a private note, never a chat message.** Measured in projectHook on
 # 2026-12-04: the reader saw each nudge as a message of their own, twice in nine seconds, and asked for it to stop.
 rm -f "$KIT/reads.log"
 bad_reply='{"response":"a reply with no heading at all","loop_count":1}'
@@ -2494,19 +2485,18 @@ else
   printf '  FAIL  %-46s %s | %s\n' "a project's unsent shell note is kept, not sent" "${answered:0:60}" "${kept:0:60}"
   FAIL=$((FAIL + 1))
 fi
-# In the kit's own folder it goes into the one redo.
+# In the kit's own folder it also goes into the private note — never a chat message (hide choice, 2026-12-06).
 gg_arch="$GAPGATE/.cursor/docs/ARCHITECTURE.md"
 cp "$gg_arch" "$gg_arch.saved" && printf '\nhookkit.py is shared by every hook\n' >> "$gg_arch"
 : > "$GG_HOOKS/reads.log"
 jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
 answered="$(stop_out)"
-second="$(stop_out)"
+kept_kit="$( cd "$GG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("j1"))' 2>/dev/null )"
 mv "$gg_arch.saved" "$gg_arch"
-if printf '%s' "$answered" | grep -q '"followup_message": "Your last reply broke the replying rules: .*JUMPS.md from line 20' \
-   && [ -z "$second" ]; then
-  printf '  PASS  %-46s once\n' "kit folder: an answer before the note is redone"; PASS=$((PASS + 1))
+if [ -z "$answered" ] && grep -q 'JUMPS.md from line 20' <<< "$kept_kit"; then
+  printf '  PASS  %-46s private note\n' "kit folder: unsent shell note stays private"; PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s %s | %s\n' "kit folder: an answer before the note is redone" "${answered:0:60}" "${second:0:40}"
+  printf '  FAIL  %-46s %s | %s\n' "kit folder: unsent shell note stays private" "${answered:0:60}" "${kept_kit:0:60}"
   FAIL=$((FAIL + 1))
 fi
 : > "$GG_HOOKS/reads.log"

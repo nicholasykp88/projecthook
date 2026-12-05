@@ -72,9 +72,8 @@ updates is worse than none.
 
 ## Replying
 
-Say it the way you would say it out loud: short sentences, everyday words, the decision then the reason. A
-broken reply rule comes back as a private note at your next tool call — follow it, and do not mention it. (In the
-kit's own folder only, it comes back at once as "Your last reply broke the replying rules": answer again, fixed.)
+Speak like a person in the room: short, clear, easy — decision first, then why. A broken reply rule comes back
+as a private note at your next tool call — follow it, and do not mention it. The reader never sees that note.
 
 - **The shape — enforced.** `TLDR:` at most 2 sentences · `Example:` on the very next line, one concrete case
   (`Example: Mina ticks Finance → she gets companyA_finance`) · at most 4 short sentences or bullets · `Risk:`
@@ -100,8 +99,10 @@ kit's own folder only, it comes back at once as "Your last reply broke the reply
   root cause / what went wrong / what the kit is or must not break: open `ARCHITECTURE.md`.
 - **Claims — enforced.** Say "N passed" or "I verified" only in a turn that ran the command, search or read.
 - **Plain words — enforced in the TLDR and Example lines.** No file, path, function or single backticked
-  word there: say who does what, and what they see. Elsewhere, at most one hard word per reply, glossed plainly:
-  `idempotent (do again → same result)` — a hook cannot spot an everyday hard word, so that half is yours.
+  word there: say who does what, and what they see.
+- **Word Wise.** Elsewhere, at most one hard word per reply, and say what it means in everyday words right
+  beside it: `idempotent (do again → same result)`. A hook cannot spot an everyday hard word, so that half is
+  yours.
 - **Code written by the shell is code — enforced.** It meets the same plan gate. If a command changed code
   without an approved plan, name each file and say whether it is undone.
 - **`update projecthook` — enforced.** Only the bare message counts. Print `.cursor/hooks/VERSION`, then run
