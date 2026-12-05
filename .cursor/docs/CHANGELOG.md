@@ -3,6 +3,17 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.114
+
+**When the AI's plan is missing several lines, one refusal now names them all.**
+
+- Measured in every saved chat: each missing plan line (`Read:`, `Searched:`, `Docs:`, `Reused:`, `Security:`,
+  `Edge:`, `Traces:`) was refused on its own, so the AI fixed one, retried, and met the next. 66 code edits took 3
+  to 7 tries.
+- 115 of the 121 edits retried after a refusal were byte-identical, but 2 of the other 6 were real catches (a
+  secret web address kept out of a log, a duplicate setting reused), so every check stays, with the same test.
+- Unchanged: the approval refusals, the plan-changed refusal and the hook guard still refuse on their own.
+
 ## 2026-11-25.113
 
 **The project's instructions are in front of the AI on every message, whether or not it opens a file.**
@@ -18,8 +29,10 @@ it: what changed, and why it matters. A version with no entry here is a version 
 - Removed: `.112`'s "no document opened" note. Kept: the notes for "what changed / how / why" questions.
 - The file changes with every plan, so it is kept out of SVN; `svn.py commit` now sets the ignore list itself, so
   projects checked out earlier are covered too.
-- After you update: nothing to do. Not yet measured — whether Cursor rereads the rule within a chat; the release
-  is checked in a real chat before it is called done.
+- After you update: **reload each project's window once** (Cmd/Ctrl+Shift+P → `Developer: Reload Window`).
+  Measured in sandbox: before the reload a new chat did not have the rule; after it, a new chat gave the task,
+  phase, release and next step exactly, with no file opened. Not yet measured: whether a later change to the plan
+  reaches a window without another reload.
 
 ## 2026-11-25.112
 

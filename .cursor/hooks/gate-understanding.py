@@ -905,39 +905,46 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
     # **What was read, not just what was concluded.** Measured: a real session read 104 of 3,231 lines of
     # its design file and never opened its flow file. A `Read:` line naming the sections used is a claim a
     # reader can falsify quickly; an agent skimming cannot produce one by accident.
+    #
+    # **Every missing plan line is named in one refusal.** Measured on 2026-12-06 across every saved chat: each
+    # check below refused alone, so a plan missing three lines cost three refusals — 66 code edits took 3 to 7
+    # tries, and 115 of the 121 edits retried after a refusal were byte-identical. Each check keeps its test;
+    # `problems` collects their (reader, agent) sentences and the refusal after `Traces:` carries them all.
+    where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+    problems: list[tuple[str, str]] = []
     claim_text = read_claim(project)
     needed = needs_documents(project, Path(target))
     missing = [name for name in needed if name not in claim_text]
     if missing:
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         listed = ", ".join(f"`{name}`" for name in missing)
-        return hookkit.deny(
+        problems.append((
             f"`{where}` does not say what you read from {listed}. Add a line naming the sections, e.g. "
             "`Read: ARCHITECTURE.md — invariants 2, 15; logging`.",
             f"Edit blocked: the restatement in {where} has no `Read:` line for {listed}. The project "
             "keeps those documents so a change can be checked against them, and a section named in the "
             "restatement is something the reader can verify in seconds. Write what you took from each "
             "file — invariant numbers, section names, trace numbers — not just that you opened it.",
-        )
+        ))
 
     # **Naming the file is not reading it.** Measured: `Read: ARCHITECTURE.md and FLOW.md` was accepted,
     # so the claim cost one line and said nothing about what either document contains. The line must say
-    # what was taken from it — a section, an invariant number, a trace.
+    # what was taken from it — a section, an invariant number, a trace. A document with no claim at all is
+    # named by the refusal above, not this one.
     unnamed = [name for name in needed
-               if not SECTION_CLAIM.search(claim_for_document(claim_text, name))
-               # The skeleton's `<the sections you used>` is a placeholder, not a claim. Measured: the
-               # hint line in every new WORKFLOW.md satisfied the section test by containing a separator.
-               or hookkit.is_skeleton(claim_for_document(claim_text, name))]
+               if name not in missing
+               and (not SECTION_CLAIM.search(claim_for_document(claim_text, name))
+                    # The skeleton's `<the sections you used>` is a placeholder, not a claim. Measured: the
+                    # hint line in every new WORKFLOW.md satisfied the section test by containing a separator.
+                    or hookkit.is_skeleton(claim_for_document(claim_text, name)))]
     if unnamed:
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         listed = ", ".join(f"`{name}`" for name in unnamed)
-        return hookkit.deny(
+        problems.append((
             f"`{where}` names {listed} but not what you read in it. Say the section, e.g. "
             "`Read: ARCHITECTURE.md — invariants 2, 15; logging`.",
             f"Edit blocked: the `Read:` line for {listed} names the file and nothing in it. A document "
             "exists so a change can be checked against what it says; naming it proves only that the name "
             "was typed. Write the sections, invariant numbers or traces you actually used.",
-        )
+        ))
 
     # **A claim is checked against what the turn actually did.** Measured in a real session: both design
     # documents were written and then never opened again — zero `Read` calls — while the hooks kept being
@@ -958,27 +965,24 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
                 if document_name(project, name) != gated.name
                 and not opened_this_turn(payload, hookkit.doc(project, document_name(project, name)), project)]
     if unopened:
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         listed = ", ".join(f"`{name}`" for name in unopened)
-        return hookkit.deny(
-            f"Open {listed} in this turn before editing code — the restatement says what you read from it, "
-            "but nothing in this session shows it was opened.",
-            f"Edit blocked: the `Read:` claim in {where} names {listed}, and this turn's record holds "
-            "no `Read` of it. Read the file (or `Grep` it for the sections you need), then retry. A "
+        problems.append((
+            f"Open {listed} in this turn before editing code — nothing in this session shows it was opened.",
+            f"Edit blocked: this turn's record holds no `Read` of {listed}, which the `Read:` line in {where} "
+            "must name. Read the file (or `Grep` it for the sections you need), then retry. A "
             "restatement copied from memory is exactly the drift those documents exist to prevent — and "
             "this is the check that makes the claim mean something.",
-        )
+        ))
 
     # **Rule 8, checked.** After the documents, because a search is aimed by what the design says owns the thing.
     searched = search_claim_problem(project)
     if searched:
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-        return hookkit.deny(
+        problems.append((
             f"`{where}` {searched}",
             f"Edit blocked: the restatement in {where} {searched} A helper that exists must be found, not "
             "re-invented, and every copy of a rule changes together — measured: a change shipped with two "
             "copies of its instructions unedited, and a search for its own words would have found both.",
-        )
+        ))
 
     # **The document must be updated, not only read.** Measured: with the restatement filled and the work
     # approved, a code edit was allowed and `ARCHITECTURE.md` was never touched — so the drawing kept
@@ -990,8 +994,7 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
     # documentation. The claim exists to prove a document moved with the code; when the edit is to the
     # document, it has moved by definition.
     if gated.name not in design_names and updated_claim(project) == "missing":
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-        return hookkit.deny(
+        problems.append((
             f"`{where}` does not say what this change writes into the design documents. Add one line: "
             "`Docs: ARCHITECTURE.md — the Chat section, the new rule`, or "
             "`Docs unchanged because: <why nothing there is now wrong>`.",
@@ -999,12 +1002,10 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
             "document. A design document that keeps describing the old behaviour is worse than none: the "
             "next reader trusts it. Add `Docs: <file> — <what changed>` in this same change, or "
             "`Docs unchanged because: <reason>` when nothing in it is now wrong.",
-        )
+        ))
 
-    claim = reused_or_new(project)
-    if claim == "missing":
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-        return hookkit.deny(
+    if reused_or_new(project) == "missing":
+        problems.append((
             f"`{where}` does not say what already does this job. Add one line to the restatement: "
             "`Reused: <file> `function`` when something exists, or `New because: <why nothing fits>`.",
             f"Edit blocked: the restatement in {where} names no existing code. Before adding anything, "
@@ -1012,26 +1013,24 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
             "the rules. Then write either `Reused: <path> ``<name>``` or `New because: <reason>`. A "
             "second copy of a helper drifts from the first: five of eight `showError` copies were "
             "missed when the other three were fixed.",
-        )
+        ))
 
     if not plan_line_stated(project, "security"):
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-        return hookkit.deny(
+        problems.append((
             f"`{where}` does not say what this change risks. The AI must add a `Security:` line to the plan "
             "and show it to you before you approve.",
             f"Edit blocked: the restatement in {where} has no `Security:` line. Add one that names what the "
             "change exposes and how it is handled — input checked, permission enforced, no secret in code — "
             "or `Security: none because <reason>`. Show the reader the updated plan; a changed plan needs "
             "their `approve` again.",
-        )
+        ))
 
     # **The plan names its risky cases, and `gate-release.py` holds the restart until each is tested.**
     # Measured in organization release 211: its AI noted "a re-rendered form after an error may not show
     # Outsider as selected", tested 20 paths where the save works and none where it fails, and the first real
     # save that failed stored a staff record with no login.
     if not plan_line_stated(project, "edge"):
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-        return hookkit.deny(
+        problems.append((
             f"`{where}` does not name the risky cases this change must survive. The AI must add `Edge:` lines "
             "to the plan and show them to you before you approve.",
             f"Edit blocked: the restatement in {where} has no `Edge:` line. Add one per risky case, the case in "
@@ -1039,20 +1038,23 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
             "an empty input, a refused user, the second run; or `Edge: none because <reason>`. A restart waits "
             "until each backticked case appears in a `Tested:` line. Show the reader the updated plan; a changed "
             "plan needs their `approve` again.",
-        )
+        ))
 
     # **The plan names its features, and `gate-release.py` checks their file lists.** A project without FLOW.md
     # never gets here: the "design documents are not all written" refusal above comes first.
     if hookkit.plan_traces(project) is None:
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-        return hookkit.deny(
+        problems.append((
             f"`{where}` does not say which FLOW.md traces this change touches. The AI must add a `Traces:` line "
             "to the plan and show it to you before you approve.",
             f"Edit blocked: the restatement in {where} has no `Traces:` line. Add `Traces: <the FLOW.md trace "
             "numbers this change touches>` (e.g. `Traces: 1, 16b`), or `Traces: none because <reason>`. A restart "
             "waits until every changed code file is in the `Involved:` line of a named trace. Show the reader the "
             "updated plan; a changed plan needs their `approve` again.",
-        )
+        ))
+
+    if problems:
+        return hookkit.deny("\n\n".join(reader for reader, _ in problems),
+                            "\n\n".join(agent for _, agent in problems))
 
     # **Approval before code, at the edit and not only at the deploy.** Measured: fifteen edits went into
     # one project's file while its state said `Phase: PLAN`, `Approved: no`, because only

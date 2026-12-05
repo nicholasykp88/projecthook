@@ -2084,6 +2084,47 @@ KITDIR="$READGATE/.cursor/hooks" check "no Searched line -> refused" deny gate-u
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 
+# **Every missing plan line is named in one refusal.** Measured on 2026-12-06: each line refused alone, and 66 code
+# edits took 3 to 7 tries to learn what one refusal could have said.
+rg_refusal() {  # prints the reader's sentence of the gate's refusal of a cart.py edit, or nothing when allowed
+  printf '%s' "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}" \
+    | python3 "$READGATE/.cursor/hooks/gate-understanding.py" 2>/dev/null \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin).get("user_message", ""))'
+}
+sr_journal $'Search\tfixture'
+sed_i '/^- Security: /d; /^- Edge: /d; /^- Traces: /d' "$READGATE/.cursor/docs/WORKFLOW.md"
+said="$(rg_refusal)"
+if printf '%s' "$said" | grep -q 'Security:' && printf '%s' "$said" | grep -q 'Edge:' \
+   && printf '%s' "$said" | grep -q 'Traces:'; then
+  printf '  PASS  %-46s one refusal\n' "three plan lines missing: all named"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s got: %s\n' "three plan lines missing: all named" "$said"
+  FAIL=$((FAIL + 1))
+fi
+command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
+sed_i '/^- Security: /d' "$READGATE/.cursor/docs/WORKFLOW.md"
+said="$(rg_refusal)"
+if [ "$said" = "\`readgate/.cursor/docs/WORKFLOW.md\` does not say what this change risks. The AI must add a \`Security:\` line to the plan and show it to you before you approve." ]; then
+  printf '  PASS  %-46s same sentence\n' "one plan line missing: as before"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s got: %s\n' "one plan line missing: as before" "$said"
+  FAIL=$((FAIL + 1))
+fi
+command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
+sed_i 's/^Approved: yes$/Approved: no/' "$READGATE/.cursor/docs/WORKFLOW.md"
+said="$(rg_refusal)"
+case "$said" in
+  *"says \`Approved: no\`"*)
+    printf '  PASS  %-46s approval refusal\n' "plan lines complete, not approved"
+    PASS=$((PASS + 1)) ;;
+  *)
+    printf '  FAIL  %-46s got: %s\n' "plan lines complete, not approved" "$said"
+    FAIL=$((FAIL + 1)) ;;
+esac
+command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
+
 # **The release reset's placeholder does not empty a written plan.** Measured in organization: plan lines written
 # above the placeholder the reset left were refused as "Fill in What I understood".
 printf '\n### Last release (r1)\n- Tested: a -> b\n\n- (not written yet)\n' >> "$READGATE/.cursor/docs/WORKFLOW.md"
