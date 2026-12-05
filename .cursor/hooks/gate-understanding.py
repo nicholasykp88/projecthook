@@ -238,10 +238,12 @@ EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")\s
 
 
 def plan_fingerprint(text: str) -> str:
-    """A short hash of the restatement without its evidence lines (and their indented continuations)."""
+    """A short hash of the restatement without its evidence lines (and their indented continuations) and without
+    its `### Last release` notes — measured: deleting an old release note was refused as a changed plan."""
     kept: list[str] = []
     in_evidence = False
-    for line in hookkit.section(text, "## What I understood").splitlines():
+    restatement = hookkit.RELEASE_BLOCK.sub("", hookkit.section(text, "## What I understood"))
+    for line in restatement.splitlines():
         if EVIDENCE_LINE.match(line):
             in_evidence = True
             continue

@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.106
+
+**Two false stops gone, and the kit's release now comes before its deploy.**
+
+- Deleting an old `### Last release` note no longer counts as "the plan changed after you approved it". Those
+  notes were part of the plan's hash; now they are left out, as the rest of the gate already did.
+- A script's text inside a heredoc (`python3 - <<'PY'` … `PY`) is no longer read as a restart because it says
+  "start". A line there still counts when it names `systemctl` or `service`, so `bash <<EOF` with a restart
+  inside is checked as before.
+- The kit's own release steps (`AGENTS.md`) now commit to SVN before installing into the other projects.
+  Measured: `.105` reached six projects before its commit.
+- After you update: if your agent's plan was approved before the update, type `approve` once more.
+
 ## 2026-11-25.105
 
 **Fewer stops after you approve, shorter rules, and documents that say how things work today.** You asked for a

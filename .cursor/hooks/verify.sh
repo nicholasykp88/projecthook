@@ -644,6 +644,14 @@ check "a runtime-built unit, no project named -> refused" deny gate-release.py \
   '{"command":"systemctl restart $(cat unit.txt)"}'
 check "systemd-run --scope a restart -> judged" deny gate-release.py \
   '{"command":"systemd-run --scope systemctl restart opt"}'
+# **A heredoc's body is a program's text.** Measured: a release script whose text said "start" and named
+# `svn.py` was asked as a restart. A body line still counts when it names `systemctl` or `service`.
+check "script text saying start in a heredoc -> allowed" allow gate-release.py \
+  '{"command":"python3 - <<'"'"'PY'"'"'\nprint(\"start the svn.py check\")\nPY\nsystemctl status opt"}'
+check "bash heredoc running a restart -> judged" deny gate-release.py \
+  '{"command":"bash <<EOF\nsystemctl restart opt\nEOF"}'
+check "a restart after the heredoc marker -> judged" deny gate-release.py \
+  '{"command":"cat <<EOF && systemctl restart opt\nx\nEOF"}'
 # The other half: a harmless command must not be caught by the widened matcher.
 check "service --status-all -> allowed" allow gate-release.py \
   '{"command":"service --status-all"}'
@@ -2090,6 +2098,11 @@ printf '{"prompt": "approve"}' | python3 "$PG_HOOKS/remember-prompt.py" >/dev/nu
 pg_reads
 pg_code "a new approve covers the new plan" allow
 pg_code "and is spent: the same plan stays allowed" allow
+# Release notes are not the plan. Measured: deleting an old `### Last release` block was refused as a change.
+printf '\n### Last release (x)\n- SVN: r1\n' >> "$PG_STATE"
+pg_code "a release note added -> still the same plan" allow
+sed_i '/^### Last release (x)/,$d' "$PG_STATE"
+pg_code "a release note removed -> still the same plan" allow
 if ! approval_given "$PG_HOOKS"; then
   printf '  PASS  %-46s spent\n' "the second approve was used once"
   PASS=$((PASS + 1))

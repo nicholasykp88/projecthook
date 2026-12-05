@@ -65,6 +65,13 @@ HOOKS = Path(__file__).resolve().parent
 COMMAND_SEPARATOR = re.compile(r"&&|\|\||[;&\n]")
 RESTART_VERB = re.compile(r"\b(?:restart|start|reload)\b", re.I)
 WORD = re.compile(r"[A-Za-z][\w@.-]*")
+# A heredoc's body is a program's text, not commands. Measured: a release script whose text said "start" and
+# named `svn.py` was asked as a restart. A body line counts only when it also names a service manager, so
+# `bash <<EOF` with `systemctl restart x` inside is still a restart.
+HEREDOC = re.compile(
+    r"<<-?[ \t]*(['\"]?)(?P<tag>\w+)\1(?P<rest>[^\n]*)\n(?P<body>.*?)^[ \t]*(?P=tag)[ \t]*$", re.M | re.S
+)
+SERVICE_MANAGER = re.compile(r"\b(?:systemctl|service)\b")
 # `svn.py commit`, the script's path, and the words after it up to the next command.
 SVN_COMMIT = re.compile(r"(?P<script>[^\s'\";&|]*svn\.py)\s+commit\b(?P<rest>[^;&|\n]*)")
 
@@ -904,8 +911,16 @@ def newer_kit_note() -> str:
 
 
 def restart_segments(command: str) -> list[str]:
-    """The commands in `command` that say restart, start or reload."""
-    return [part for part in COMMAND_SEPARATOR.split(command) if RESTART_VERB.search(part)]
+    """The commands in `command` that say restart, start or reload; in a heredoc body, only those that also
+    name `systemctl` or `service`."""
+    bodies = [match.group("body") for match in HEREDOC.finditer(command)]
+    outside = HEREDOC.sub(lambda match: match.group("rest") + "\n", command)
+    segments = [part for part in COMMAND_SEPARATOR.split(outside) if RESTART_VERB.search(part)]
+    for body in bodies:
+        for part in COMMAND_SEPARATOR.split(body):
+            if RESTART_VERB.search(part) and SERVICE_MANAGER.search(part):
+                segments.append(part)
+    return segments
 
 
 def named_project(segments: list[str]) -> Path | None:
