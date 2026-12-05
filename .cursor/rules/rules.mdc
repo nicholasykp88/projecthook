@@ -9,9 +9,10 @@ what to fix.
 
 ## Which document answers which question
 
-Documents live in the project's `.cursor/docs/`. **Read `.cursor/docs/AGENTS.md` first, every session** — Cursor
-does not load it from there, and it names the file for each job below. Read the document before the job and
-update it in the same change: a document nobody updates is worse than none.
+Documents live in the project's `.cursor/docs/`. **`AGENTS.md`, the current plan and each document's section list
+are copied into the rule `project-docs.mdc` before every message** — answer from them, and open the section a
+job needs before answering from it. Update the document in the same change: a document nobody updates is worse
+than none.
 
 | the job | read first | update in the same change |
 |---|---|---|

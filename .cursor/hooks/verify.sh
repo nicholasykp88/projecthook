@@ -1395,56 +1395,6 @@ else
   printf '  FAIL  %-46s unit\n' "history/wiring/blueprint ask without open -> gap"
   FAIL=$((FAIL + 1))
 fi
-# **Every real reply comes from a turn that opened a project document, whatever the words.** Measured in sandbox
-# (2026-12-05): "how it work?" matched no ask, and the reply was written with no file opened.
-if ( cd "$KIT" && python3 - <<'PY'
-import importlib.util, shutil, tempfile
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-root = Path(tempfile.mkdtemp())
-docs = root / ".cursor/docs"
-docs.mkdir(parents=True)
-(docs / "WORKFLOW.md").write_text("# Workflow state\n")
-mod.hookkit.ROOT = root
-journal = Path("reads.log")
-ask = {"reader_words": "how it work?", "transcript_path": ""}
-reply = "TLDR: it works like this.\nExample: Mina clicks Save → the row is stored.\n- one\n- two\nWhat you do next: nothing"
-choices = "TLDR: pick one.\nA. Same. Mina sees it.\nB. Split. John sees it."
-nudged = lambda gaps: any("no project document opened" in g for g in gaps)
-journal.write_text("")
-assert nudged(mod.ledger_gaps(ask, reply))
-assert nudged(mod.ledger_gaps(ask, choices))
-assert mod.ledger_gaps(ask, "TLDR: ok, done.") == []
-journal.write_text(f"Read\t{docs}/FLOW.md\n")
-assert mod.ledger_gaps(ask, reply) == []
-journal.write_text(f"Grep\t{docs}\n")
-assert mod.ledger_gaps(ask, reply) == []
-journal.write_text("Grep\t.cursor/docs/AGENTS.md\n")
-assert mod.ledger_gaps(ask, reply) == []
-journal.write_text(f"Read\t/tmp/elsewhere/.cursor/docs/FLOW.md\nShell\tcat {docs}/FLOW.md\nReplyNote\t\"x\"\n")
-assert nudged(mod.ledger_gaps(ask, reply))
-(docs / "CHANGELOG.md").write_text("# changelog\n")
-journal.write_text("")
-history = mod.ledger_gaps({"reader_words": "what has been done", "transcript_path": ""}, reply)
-assert len(history) == 1 and "CHANGELOG.md" in history[0], history
-(docs / "WORKFLOW.md").unlink()
-assert mod.ledger_gaps(ask, reply) == []
-(docs / "WORKFLOW.md").write_text("# Workflow state\n")
-journal.unlink()
-assert mod.ledger_gaps(ask, reply) == []
-journal.write_text("")
-shutil.rmtree(root)
-print("ok")
-PY
-); then
-  printf '  PASS  %-46s nudged; doc, grep, ack, other folder\n' "a reply written with no document open -> gap"
-  PASS=$((PASS + 1))
-else
-  printf '  FAIL  %-46s unit\n' "a reply written with no document open -> gap"
-  FAIL=$((FAIL + 1))
-fi
 : > "$KIT/reads.log"
 spoken="$( cd "$KIT" && python3 -c "
 import json, sys
@@ -4140,6 +4090,56 @@ else
   printf '  FAIL  %-46s %s\n' "a new chat is told to open with the warning" "$(head -c 200 <<< "$sv_first")"
   FAIL=$((FAIL + 1))
 fi
+# **The documents ride on every message as a rule Cursor always loads.** Measured in sandbox (2026-12-05): "how it
+# work?" was answered with no file opened, and a note asking for one arrives only at a tool call.
+DR="$PROBE/docsrule"
+mkdir -p "$DR/.cursor/docs"
+printf '# AGENTS\n\nfact-one: release with svn.py commit\n' > "$DR/.cursor/docs/AGENTS.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: PLAN\nTask: fixture-task\n\n## What I understood\n\n- Asked: fixture-ask\n' \
+  > "$DR/.cursor/docs/WORKFLOW.md"
+printf '# A\n\n## Contents\n\n- Data — the rows\n\n## Data\n\nbody-only-sentence\n' > "$DR/.cursor/docs/ARCHITECTURE.md"
+printf '# Flow\n\n## Traces\n\n**1. Send a message.**\nstep-detail\n2. **Connect** — open site\n' > "$DR/.cursor/docs/FLOW.md"
+if python3 - "$DR" "$KIT" <<'PY'
+import subprocess, sys
+from pathlib import Path
+root, kit = Path(sys.argv[1]), Path(sys.argv[2])
+rule = root / ".cursor/rules/project-docs.mdc"
+docs = root / ".cursor/docs"
+payload = '{"hook_event_name":"beforeSubmitPrompt","workspace_roots":["%s"]}' % root
+run = lambda: subprocess.run([sys.executable, str(kit / "first-run.py")], input=payload, text=True,
+                             capture_output=True).stdout
+log = lambda: (kit / "decisions.log").read_text().count("\tdocs rule\t")
+assert '"continue": true' in run()
+text = rule.read_text()
+assert text.startswith("---\n") and "alwaysApply: true" in text.split("---")[1], text[:80]
+for wanted in ("fact-one", "fixture-task", "fixture-ask", "- Data — the rows", "**1. Send a message.**", "2. **Connect**"):
+    assert wanted in text, wanted
+assert "body-only-sentence" not in text and "step-detail" not in text
+before, stamp = log(), rule.stat().st_mtime_ns
+run()
+assert log() == before and rule.stat().st_mtime_ns == stamp, "rewritten with nothing changed"
+(docs / "AGENTS.md").write_text("# AGENTS\n\nfact-two\n")
+run()
+assert "fact-two" in rule.read_text() and "fact-one" not in rule.read_text() and log() == before + 1
+(docs / "WORKFLOW.md").write_text("# Workflow state\n\n## Where we are\n\nPhase: PLAN\n\n## What I understood\n\n"
+                                  + "- word\n" * 3000)
+run()
+assert "cut at 2000 words — open `.cursor/docs/WORKFLOW.md` for the rest" in rule.read_text()
+(docs / "AGENTS.md").unlink()
+run()
+assert "fact-two" not in rule.read_text() and "- Data — the rows" in rule.read_text()
+print("ok")
+PY
+then
+  printf '  PASS  %-46s written, kept, rewritten, cut\n' "the documents ride on every message as a rule"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s see above\n' "the documents ride on every message as a rule"
+  FAIL=$((FAIL + 1))
+fi
+check "the generated docs rule -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/.cursor/rules/project-docs.mdc\"}}"
+rm -rf "$DR"
 sv_nudge() { python3 -c 'import json, sys; print(json.dumps({"response": sys.argv[1]}))' "$1" \
   | nudge_note "$SV/.cursor/hooks"; }
 sv_reply="$(sv_nudge 'TLDR: the plan is ready.')"
@@ -4325,6 +4325,9 @@ print(result['permission'], result.get('user_message', ''))
     FAIL=$((FAIL + 1))
   fi
   printf 'import os\napi_key = os.environ["API_KEY"]\n' > "$SV/app.py"
+  # A working copy checked out before the generated rule joined the ignores: the commit sets it, never uploads it.
+  svn propset svn:global-ignores "$(svn propget svn:global-ignores "$SV" | grep -v '^project-docs.mdc$')" "$SV" >/dev/null
+  mkdir -p "$SV/.cursor/rules" && printf -- '---\nalwaysApply: true\n---\nold\n' > "$SV/.cursor/rules/project-docs.mdc"
   commit_out="$(python3 "$KIT/svn.py" commit "$SV" -m "release 1" 2>&1)"
   gate_out="$(sv_gate)"
   if [ "$gate_out" = "allow " ]; then
@@ -4334,11 +4337,13 @@ print(result['permission'], result.get('user_message', ''))
     printf '  FAIL  %-46s %s / %s\n' "after svn.py commit the restart may go" "$gate_out" "$(tail -1 <<< "$commit_out")"
     FAIL=$((FAIL + 1))
   fi
-  if svn list -R "file://$PROBE/repos/svnproj" 2>/dev/null | grep -qE '(^|/)(svn\.conf|decisions\.log|reads\.log)$'; then
-    printf '  FAIL  %-46s committed\n' "svn.conf and the logs never reach the repository"
+  if svn list -R "file://$PROBE/repos/svnproj" 2>/dev/null \
+       | grep -qE '(^|/)(svn\.conf|decisions\.log|reads\.log|project-docs\.mdc)$' \
+     || ! svn propget svn:global-ignores "$SV" 2>/dev/null | grep -qx 'project-docs.mdc'; then
+    printf '  FAIL  %-46s committed\n' "svn.conf, the logs and the docs rule stay out"
     FAIL=$((FAIL + 1))
   else
-    printf '  PASS  %-46s absent\n' "svn.conf and the logs never reach the repository"
+    printf '  PASS  %-46s absent\n' "svn.conf, the logs and the docs rule stay out"
     PASS=$((PASS + 1))
   fi
   mime="$(svn propget svn:mime-type "file://$PROBE/repos/svnproj/.cursor/hooks.json" 2>/dev/null)"

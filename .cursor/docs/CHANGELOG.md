@@ -3,6 +3,24 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.113
+
+**The project's instructions are in front of the AI on every message, whether or not it opens a file.**
+
+- Measured tonight: `.112`'s note ("you answered without opening a document") fired 5 times in `sandbox` and
+  changed nothing. A note reaches the AI only when it next runs a tool, and a chat answer runs none — two notes
+  were still undelivered at 22:20.
+- Cursor's own docs: no hook runs before a reply, and a file named in a rule is only a pointer. What Cursor always
+  loads is a rule's text. So before every message the kit now writes `.cursor/rules/project-docs.mdc` holding the
+  whole `AGENTS.md`, the current plan, the design document's Contents and FLOW.md's list of traces.
+- Whole design documents are not copied — organization's is 46,216 words. Each part is cut at 2,000 words, and the
+  lists tell the AI which section to open.
+- Removed: `.112`'s "no document opened" note. Kept: the notes for "what changed / how / why" questions.
+- The file changes with every plan, so it is kept out of SVN; `svn.py commit` now sets the ignore list itself, so
+  projects checked out earlier are covered too.
+- After you update: nothing to do. Not yet measured — whether Cursor rereads the rule within a chat; the release
+  is checked in a real chat before it is called done.
+
 ## 2026-11-25.112
 
 **Every real reply must come from the project's documents, whatever words you use. A setup warning is no longer

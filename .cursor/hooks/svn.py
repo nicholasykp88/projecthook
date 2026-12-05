@@ -59,7 +59,7 @@ SCHEMES = ("svn+ssh://", "svn://", "http://", "https://", "file://")
 # release gate that refuses uncommitted files would otherwise refuse every restart for its own log. Set as
 # `svn:global-ignores` on the working copy's root, which svn applies to every folder below it.
 KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.json", ".last-reply.json",
-               ".doc-hashes", "__pycache__", ".ruff_cache", "*.pre-upgrade")
+               ".doc-hashes", "__pycache__", ".ruff_cache", "*.pre-upgrade", Path(hookkit.DOCS_RULE).name)
 
 # A local command answers at once; the release gate itself is killed by Cursor after 10 seconds, so its own
 # `svn status` must give up first. A command that talks to the server is given longer, and ssh gives up on a host
@@ -436,7 +436,12 @@ def commit(project: Path, config: SvnConfig, message: str) -> int:
         print("the project is not checked out yet — run: python3 .cursor/hooks/svn.py checkout")
         return 1
     # **A release is the whole folder.** New files are added and deleted ones removed, so what the gate checks
-    # (`svn status` empty) is what a commit leaves. The ignores keep secrets and kit state out.
+    # (`svn status` empty) is what a commit leaves. The ignores keep secrets and kit state out — set again here,
+    # because a working copy checked out before a name joined `KIT_IGNORES` would otherwise commit it.
+    failure = set_ignores(project)
+    if failure:
+        print(failure)
+        return 1
     # Without libmagic svn decides text or binary from the bytes; libmagic calls JSON `application/json`, which
     # svn stores as binary, so `svn diff` stops showing it.
     added = run(project, None, ["svn", "add", "--force", "--quiet",
