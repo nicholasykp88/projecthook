@@ -14,13 +14,16 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    is exempt).
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
 4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
-5. **Ledger docs for history / wiring asks** — when the reader asks what changed or what shipped, this turn
-   must have opened `CHANGELOG.md`; when they ask how something works or where a click goes, `FLOW.md`.
-   `WORKFLOW.md` is current-task state, not history. Measured: organization agents answered from chat
-   memory and forgot the last edit and deploy. When the reader's message is just `update projecthook`, this turn must
-   have run `install.sh --force` (`hookkit.REINSTALL`), not just talked about it; when it is just
-   `Update Architecture`, `check-drift.py` (the gap list PROMPT D works through). Only the reader's words
-   inside `<user_query>` count: a chat summary is a user record too, and it quotes old asks.
+5. **Ledger docs for history / wiring / blueprint asks** — when the reader asks what changed or what shipped,
+   this turn must have opened `CHANGELOG.md`; when they ask how something works, where a click goes, or why
+   something doesn't / never works, `FLOW.md`; when they ask why / root cause / what went wrong / what the kit
+   is or must not break, `ARCHITECTURE.md`. Matches the AGENTS.md table. `WORKFLOW.md` is current-task state,
+   not history. Measured: organization agents answered from chat memory and forgot the last edit and deploy;
+   projectHook answered "why sandbox doesnt checkout svn" from hooks with no doc open. When the reader's
+   message is just `update projecthook`, this turn must have run `install.sh --force` (`hookkit.REINSTALL`),
+   not just talked about it; when it is just `Update Architecture`, `check-drift.py` (the gap list PROMPT D
+   works through). Only the reader's words inside `<user_query>` count: a chat summary is a user record too,
+   and it quotes old asks.
 6. **Example right under TLDR** — after the TLDR line, the next content line must start with `Example:`
    (same fixed-place idea as TLDR). Its wording is not judged: since `.87` a plain sentence with no "when" or
    arrow passes — measured, organization's clear "the next release that changes `notes.py` will pass the gate,
@@ -86,7 +89,26 @@ FLOW_ASK = re.compile(
     r"|flow\s+of\b"
     r"|event\s+order"
     r"|where\s+does\s+a\s+click"
+    r"|why\s+.+\s+(?:doesn'?t|does\s+not|never)\b"
     r"|怎么走|谁调用谁|流程"
+    r")",
+    re.I,
+)
+
+# Blueprint / why asks → ARCHITECTURE.md (AGENTS table: what the kit is, what must not break).
+# Measured: "why sandbox doesnt checkout svn", "check bug", "why this happen" matched neither HISTORY nor FLOW.
+ARCHITECTURE_ASK = re.compile(
+    r"(?:"
+    r"why\s+(?:this\s+)?happen"
+    r"|why\s+(?:does|did|is|do)\b"
+    r"|root\s+cause"
+    r"|what\s+went\s+wrong"
+    r"|check\s+(?:the\s+)?bug"
+    r"|what\s+must\s+not\s+break"
+    r"|what\s+is\s+the\s+(?:kit|rule|process|standard)"
+    r"|industrial\s+standard"
+    r"|discussion\s+without"
+    r"|为什么|根因|出了什么问题"
     r")",
     re.I,
 )
@@ -189,6 +211,10 @@ def asks_about_flow(text: str) -> bool:
     return bool(text and FLOW_ASK.search(text))
 
 
+def asks_about_architecture(text: str) -> bool:
+    return bool(text and ARCHITECTURE_ASK.search(text))
+
+
 def ran_command(needle: str) -> bool | None:
     journaled = hookkit.journal_entries()
     if journaled is None:
@@ -280,8 +306,15 @@ def ledger_gaps(payload: dict) -> list[str]:
         opened = named_doc_opened("FLOW.md")
         if opened is False:
             gaps.append(
-                "the reader asked how something works / where a click goes, and FLOW.md was not opened "
-                "this turn — open it and answer from the traces"
+                "the reader asked how something works / where a click goes / why it doesn't, and FLOW.md "
+                "was not opened this turn — open it and answer from the traces"
+            )
+    if asks_about_architecture(ask) and hookkit.doc(project, "ARCHITECTURE.md").is_file():
+        opened = named_doc_opened("ARCHITECTURE.md")
+        if opened is False:
+            gaps.append(
+                "the reader asked why / root cause / what the kit is or must not break, and "
+                "ARCHITECTURE.md was not opened this turn — open it and answer from the blueprint and traps"
             )
     if UPDATE_ASK.search(ask) and ran_command("install.sh --force") is False:
         gaps.append(

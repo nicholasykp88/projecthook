@@ -1342,14 +1342,16 @@ check_language "English with one Chinese gloss -> quiet" quiet \
 check_language "English quoting a Chinese log in code -> quiet" quiet \
   'TLDR: The service logged an error. `错误：数据库连接失败，请检查配置文件和网络设置` is the line, at 10:42.'
 
-# **History / wiring asks need the ledger docs open.** Measured: organization agents answered "what has been
-# done" from chat memory while CHANGELOG held the releases. WORKFLOW is not history. `hi` must stay quiet.
+# **History / wiring / blueprint asks need the ledger docs open.** Measured: organization agents answered
+# "what has been done" from chat memory while CHANGELOG held the releases; projectHook answered "why sandbox
+# doesnt checkout svn" with no ARCHITECTURE open. WORKFLOW is not history. `hi` must stay quiet.
 echo
-echo "8c. History and wiring asks require CHANGELOG / FLOW opens"
+echo "8c. History, wiring and blueprint asks require CHANGELOG / FLOW / ARCHITECTURE opens"
 # The probe's ROOT is `$PROBE`; ledger_gaps looks under `.cursor/docs/` there (same as a real project).
 mkdir -p "$PROBE/.cursor/docs"
 printf '# changelog\n\n## 1\n\nok\n' > "$PROBE/.cursor/docs/CHANGELOG.md"
 printf '# flow\n\n## Traces\n\n1. one\n' > "$PROBE/.cursor/docs/FLOW.md"
+printf '# architecture\n\n## Traps\n\nok\n' > "$PROBE/.cursor/docs/ARCHITECTURE.md"
 if ( cd "$KIT" && python3 - <<'PY'
 import importlib.util
 from pathlib import Path
@@ -1361,20 +1363,29 @@ assert mod.asks_about_history("what has been done")
 assert not mod.asks_about_history("hi")
 assert not mod.asks_about_history("please change the outsider form")
 assert mod.asks_about_flow("how does the request nudge work")
+assert mod.asks_about_flow("why sandbox doesnt checkout svn")
+assert mod.asks_about_architecture("why this happen")
+assert mod.asks_about_architecture("check bug")
+assert not mod.asks_about_architecture("hi")
 gaps = mod.ledger_gaps({"reader_words": "what has been done", "transcript_path": ""})
 assert any("CHANGELOG.md" in g for g in gaps), gaps
 Path("reads.log").write_text("Read\t/tmp/probe/CHANGELOG.md\n")
 assert mod.ledger_gaps({"reader_words": "what has been done", "transcript_path": ""}) == []
 Path("reads.log").write_text("")
 assert any("FLOW.md" in g for g in mod.ledger_gaps({"reader_words": "how does the gate work", "transcript_path": ""}))
+assert any("FLOW.md" in g for g in mod.ledger_gaps({"reader_words": "why sandbox doesnt checkout svn", "transcript_path": ""}))
+assert any("ARCHITECTURE.md" in g for g in mod.ledger_gaps({"reader_words": "why this happen", "transcript_path": ""}))
+Path("reads.log").write_text("Read\t/tmp/probe/ARCHITECTURE.md\n")
+assert not any("ARCHITECTURE.md" in g for g in mod.ledger_gaps({"reader_words": "why this happen", "transcript_path": ""}))
+Path("reads.log").write_text("")
 assert mod.ledger_gaps({"reader_words": "hi", "transcript_path": ""}) == []
 print("ok")
 PY
 ); then
-  printf '  PASS  %-46s detectors+gaps\n' "history/wiring ask without open -> gap"
+  printf '  PASS  %-46s detectors+gaps\n' "history/wiring/blueprint ask without open -> gap"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s unit\n' "history/wiring ask without open -> gap"
+  printf '  FAIL  %-46s unit\n' "history/wiring/blueprint ask without open -> gap"
   FAIL=$((FAIL + 1))
 fi
 : > "$KIT/reads.log"

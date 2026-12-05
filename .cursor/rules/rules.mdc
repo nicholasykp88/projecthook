@@ -83,8 +83,9 @@ broken reply rule comes back as a private note at your next tool call — follow
 - **Risk — enforced.** One line: who does what, and what they see. No function, file or path names.
 - **A lost reader — enforced.** After "dont understand", "simple", "explain" or "give me an example": at most
   15 lines, no code names, one person doing one thing and what they see.
-- **History and wiring — enforced.** Asked what changed or shipped: open `CHANGELOG.md` this turn. Asked how
-  something works or where a click goes: open `FLOW.md`.
+- **History, wiring and blueprint — enforced.** Asked what changed or shipped: open `CHANGELOG.md` this turn.
+  Asked how something works, where a click goes, or why it doesn't / never works: open `FLOW.md`. Asked why /
+  root cause / what went wrong / what the kit is or must not break: open `ARCHITECTURE.md`.
 - **Claims — enforced.** Say "N passed" or "I verified" only in a turn that ran the command, search or read.
 - **English — enforced.** At most one hard word per reply, glossed plainly: `idempotent (do again → same result)`.
 - **Code written by the shell is code — enforced.** It meets the same plan gate. If a command changed code

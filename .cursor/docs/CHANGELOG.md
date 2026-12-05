@@ -3,6 +3,18 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.108
+
+**Why / bug / “what is the kit” answers must open Architecture — talk without the docs gets a nudge.**
+
+- Measured: history asks already needed `CHANGELOG.md`, wiring asks needed `FLOW.md`, but “why sandbox doesnt
+  checkout svn”, “check bug”, and “why this happen” matched neither — so the reply could skip every design
+  document and still pass.
+- `nudge-reply.py` now treats why / root cause / what went wrong / what the kit is or must not break as an
+  Architecture ask, and “why … doesn't / never” as a Flow ask too. Same after-reply nudge (cannot unsend).
+- `rules.mdc` matches the AGENTS.md table. `hi` stays free.
+- After you update: a why-ask answered with no Architecture open gets a private note to open it and correct.
+
 ## 2026-11-25.107
 
 **A project's install check no longer dies on the kit's changelog — so SVN setup can be seen again.**
