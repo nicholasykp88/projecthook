@@ -999,7 +999,7 @@ def commit_release(project: Path, payload: dict) -> int:
         if result["permission"] != "allow":
             hookkit.record("not recorded", f"{project.name}: {result['user_message']}")
             return hookkit.allow()
-        record_release(project)
+        record_release(project, hookkit.conversation(payload))
         return hookkit.allow()
     result = verdict(project, committing=True)
     if result["permission"] != "allow":
@@ -1019,8 +1019,9 @@ def commit_release(project: Path, payload: dict) -> int:
     )
 
 
-def record_release(project: Path) -> None:
-    """Write down a release that went out: the stamp, the SVN revision, the document hashes, and a fresh task."""
+def record_release(project: Path, chat: str | None) -> None:
+    """Write down a release that went out: the stamp, the SVN revision, the document hashes, and a fresh task.
+    A newer kit on GitHub is journaled for `chat`, the chat that ran the release."""
     stamp = read_config_release(project)
     revision = svn.revision(project)
     record_deploy(project, stamp, datetime.now().strftime("%Y-%m-%d %H:%M"), revision)
@@ -1035,7 +1036,7 @@ def record_release(project: Path) -> None:
     # request in `agent_message` never arrived. `nudge-reply.py` reads this line.
     note = newer_kit_note()
     if note:
-        hookkit.log_line(hookkit.JOURNAL, f"KitNote\t{note}")
+        hookkit.journal_line(chat, "KitNote", note)
 
 
 def main() -> int:
@@ -1075,7 +1076,7 @@ def main() -> int:
         if result["permission"] != "allow":
             hookkit.record("not recorded", f"{project.name}: {result['user_message']}")
             return hookkit.allow()
-        record_release(project)
+        record_release(project, hookkit.conversation(payload))
         return hookkit.allow()
 
     if project is None:

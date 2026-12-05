@@ -50,10 +50,15 @@ except Exception: print("no-json")')"
 # **The reply check speaks to the agent, not the reader**, so its note lands in the turn journal, not on stdout.
 # Prints the note one run left; the journal is put back as it was, so the next check starts from the same state.
 nudge_note() {  # stdin: the hook payload; $1: the hooks folder, default $KIT
-  local hooks="${1:-$KIT}" saved="" had=no
+  local hooks="${1:-$KIT}" saved="" had=no payload chat
+  payload="$(cat)"
+  # The note is journaled for the payload's chat, so it is read back for that chat.
+  chat="$(printf '%s' "$payload" | python3 -c 'import json, sys
+try: print(json.load(sys.stdin).get("conversation_id") or "")
+except Exception: print("")' 2>/dev/null)"
   if [ -f "$hooks/reads.log" ]; then had=yes; saved="$(cat "$hooks/reads.log"; printf x)"; fi
-  python3 "$hooks/nudge-reply.py" >/dev/null 2>&1
-  ( cd "$hooks" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(), end="")' 2>/dev/null )
+  printf '%s' "$payload" | python3 "$hooks/nudge-reply.py" >/dev/null 2>&1
+  ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None), end="")' "$chat" 2>/dev/null )
   if [ "$had" = yes ]; then printf '%s' "${saved%x}" > "$hooks/reads.log"; else rm -f "$hooks/reads.log"; fi
 }
 
@@ -206,16 +211,16 @@ check "'yes / ok / go' are not approval -> refused" deny gate-understanding.py \
 # had to type the word twice. Each change of the flag is logged with the word and the length, never the text.
 rm -f "$KIT/decisions.log"
 printf '{"prompt": "approve"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-injected="$(printf 'Available subagent types. If the user requests a model that is NOT in the list, do NOT substitute a different model. %.0s' $(seq 1 6))"
+injected="$(printf 'Available subagent types. If the user requests a model that is NOT in the list, do NOT substitute a different model, and do not stop to ask. %.0s' $(seq 1 6))"
 printf '{"prompt": "%s"}' "$injected" | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-check "a long system text with 'do NOT' keeps it" allow gate-understanding.py \
+check "a long system text with 'stop' keeps it" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
 printf '{"prompt": "approve"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
 printf '{"prompt": "stop, do not do it"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
 check "a short 'stop' from the reader clears it" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
 if grep -q $'\tremember-prompt.py\tapproval\tset: ' "$KIT/decisions.log" 2>/dev/null \
-   && grep -q $'\tremember-prompt.py\tapproval\tkept: `do NOT` in a [0-9]*-character' "$KIT/decisions.log" \
+   && grep -q $'\tremember-prompt.py\tapproval\tkept: `stop` in a [0-9]*-character' "$KIT/decisions.log" \
    && grep -q $'\tremember-prompt.py\tapproval\tcleared: `stop` in a 18-character' "$KIT/decisions.log" \
    && grep -q $'\tgate-understanding.py\tapproval\tspent on gov' "$KIT/decisions.log" \
    && ! grep -q 'substitute' "$KIT/decisions.log"; then
@@ -1126,14 +1131,14 @@ rm -f "$KIT/reads.log"
 bad_reply='{"response":"a reply with no heading at all"}'
 stdout_of_nudge="$(printf '%s' "$bad_reply" | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
 printf '{"prompt":"what next"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-kept_over_prompt="$(grep -c '^ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
+kept_over_prompt="$(grep -c '^	ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
 printf '{"prompt":"and then"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-kept_without_tool="$(grep -c '^ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
+kept_without_tool="$(grep -c '^	ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
 first_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/x.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
 second_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/y.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
 printf '{"response":"a first bad reply"}' | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
 printf '{"response":"TLDR: x\\n%s"}' "$(printf 'w%.0s ' $(seq 1 200))" | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
-newest="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note())' 2>/dev/null )"
+newest="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
 rm -f "$KIT/reads.log"
 if [ -z "$stdout_of_nudge" ] && [ "$kept_over_prompt" = 1 ] && [ "$kept_without_tool" = 1 ] \
    && grep -q 'does not start with TLDR' <<< "$first_call" && grep -q 'additional_context' <<< "$first_call" \
@@ -1508,15 +1513,15 @@ journal.write_text(f"ShellStart\t{time.time() - 1:.3f}\n")
 payload = {"tool_name": "Shell", "tool_input": {"command": "python3 build.py"}}
 subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
 lines = journal.read_text().splitlines()
-assert any(l.startswith("ShellWrote\t") and l.endswith("gov3/lib/m.py") for l in lines), lines
+assert any(l.startswith("\tShellWrote\t") and l.endswith("gov3/lib/m.py") for l in lines), lines
 assert not any(l.endswith("gov2/lib/n.py") for l in lines), lines
 subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
 assert sum(l.endswith("gov3/lib/m.py") for l in journal.read_text().splitlines()) == 1
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-assert any("m.py" in g for g in mod.shell_write_gaps("TLDR: done.")), "unnamed file must nudge"
-assert mod.shell_write_gaps("TLDR: I changed `lib/m.py` without a plan; undoing it.") == []
+assert any("m.py" in g for g in mod.shell_write_gaps("TLDR: done.", None)), "unnamed file must nudge"
+assert mod.shell_write_gaps("TLDR: I changed `lib/m.py` without a plan; undoing it.", None) == []
 # Changed before this command started (an editor edit, then a release): not this command's write.
 journal.write_text(f"ShellStart\t{time.time() - 30:.3f}\n")
 (probe / "gov3/lib/early.py").write_text("z = 1\n")
@@ -1525,7 +1530,7 @@ journal.write_text(journal.read_text() + f"ShellStart\t{time.time():.3f}\n")
 subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
 assert not any(l.endswith("gov3/lib/early.py") for l in journal.read_text().splitlines()), journal.read_text()
 journal.write_text("")
-assert mod.shell_write_gaps("TLDR: done.") == []
+assert mod.shell_write_gaps("TLDR: done.", None) == []
 print("ok")
 PY
 ); then
@@ -1551,7 +1556,7 @@ assert "install.sh --force" in journal.read_text(), journal.read_text()[-120:]
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-assert mod.ran_command("install.sh --force") is True
+assert mod.ran_command("install.sh --force", None) is True
 journal.write_text("")
 print("ok")
 PY
@@ -1650,26 +1655,26 @@ state = project / ".cursor/docs/WORKFLOW.md"
 mod.hookkit.ROOT = project
 proposal = menu + "My pick: N1, because diagram stays up.\n"
 state.write_text("# s\n\n## What I understood\n\n- Asked: sandbox on 443\n")
-assert any("Limits:" in g for g in mod.proposal_gaps(proposal)), mod.proposal_gaps(proposal)
-assert any("Limits:" in g for g in mod.proposal_gaps("TLDR: plan\nWhat you do next:\n- type `approve`\n"))
-assert mod.proposal_gaps("TLDR: it works.\nExample: open the site → pong.\n") == []
+assert any("Limits:" in g for g in mod.proposal_gaps(proposal, None)), mod.proposal_gaps(proposal, None)
+assert any("Limits:" in g for g in mod.proposal_gaps("TLDR: plan\nWhat you do next:\n- type `approve`\n", None))
+assert mod.proposal_gaps("TLDR: it works.\nExample: open the site → pong.\n", None) == []
 state.write_text("# s\n\n## What I understood\n\n- Asked: sandbox on 443\n- Limits: no cookie; no login\n")
-mod.named_doc_opened = lambda name: False
-assert any("opened this turn" in g for g in mod.proposal_gaps(proposal)), mod.proposal_gaps(proposal)
-mod.named_doc_opened = lambda name: name == "WORKFLOW.md"
-assert mod.proposal_gaps(proposal) == [], mod.proposal_gaps(proposal)
+mod.named_doc_opened = lambda name, chat: False
+assert any("opened this turn" in g for g in mod.proposal_gaps(proposal, None)), mod.proposal_gaps(proposal, None)
+mod.named_doc_opened = lambda name, chat: name == "WORKFLOW.md"
+assert mod.proposal_gaps(proposal, None) == [], mod.proposal_gaps(proposal, None)
 # A quoted "type approve" is not a plan: no Limits note, no word exemption; a real ask still is.
 mod.hookkit.ROOT = project
 state.write_text("# s\n\n## What I understood\n\n- Asked: x\n")
 quoting = 'TLDR: fixed.\nExample: the old reply said "My pick: then type approve" and passed.\n'
-assert mod.proposal_gaps(quoting) == [], mod.proposal_gaps(quoting)
-assert any("Limits:" in g for g in mod.proposal_gaps("TLDR: plan.\nType **`approve`** to go ahead.\n"))
-assert any("Limits:" in g for g in mod.proposal_gaps('TLDR: rename "the chat title"; type `approve` to go.\n'))
+assert mod.proposal_gaps(quoting, None) == [], mod.proposal_gaps(quoting, None)
+assert any("Limits:" in g for g in mod.proposal_gaps("TLDR: plan.\nType **`approve`** to go ahead.\n", None))
+assert any("Limits:" in g for g in mod.proposal_gaps('TLDR: rename "the chat title"; type `approve` to go.\n', None))
 assert not mod.asks_for_approve("TLDR: don't worry.\n“then type approve” was the old text.\n")
 assert any("words" in g for g in mod.plain_reply_gaps(quoting + "word " * 200, ""))
 assert not any("words" in g for g in mod.plain_reply_gaps("TLDR: plan\n" + "word " * 200 + "\n- type `approve`\n", ""))
 state.unlink()
-assert mod.proposal_gaps(proposal) == []
+assert mod.proposal_gaps(proposal, None) == []
 print("ok")
 PY
 ); then
@@ -2116,7 +2121,7 @@ command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 sed_i 's/^Approved: yes$/Approved: no/' "$READGATE/.cursor/docs/WORKFLOW.md"
 said="$(rg_refusal)"
 case "$said" in
-  *"says \`Approved: no\`"*)
+  *"does not say \`Approved: yes\`"*)
     printf '  PASS  %-46s approval refusal\n' "plan lines complete, not approved"
     PASS=$((PASS + 1)) ;;
   *)
@@ -2156,7 +2161,7 @@ command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 : > "$JOURNAL"
 printf '{"tool_name":"Grep","tool_input":{"pattern":"cartTotal","path":"%s/cart.py"}}' "$READGATE" \
   | python3 "$READGATE/.cursor/hooks/read-journal.py" >/dev/null 2>&1
-if [ "$(cat "$JOURNAL")" = "$(printf 'Grep\t%s/cart.py\nSearch\tcartTotal' "$READGATE")" ]; then
+if [ "$(cat "$JOURNAL")" = "$(printf '\tGrep\t%s/cart.py\n\tSearch\tcartTotal' "$READGATE")" ]; then
   printf '  PASS  %-46s path, then pattern\n' "a Grep journals its pattern as a Search line"
   PASS=$((PASS + 1))
 else
@@ -2219,7 +2224,7 @@ sed_i 's/^Approved: yes/Approved: no/' "$CHATGATE/.cursor/docs/WORKFLOW.md"
 CG_HOOKS="$CHATGATE/.cursor/hooks"
 CG_STATE="$CHATGATE/.cursor/docs/WORKFLOW.md"
 rm -f "$CG_HOOKS/.approval.json"
-cg_reads() { printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$CHATGATE" "$CHATGATE" > "$CG_HOOKS/reads.log"; }
+cg_reads() { : > "$CG_HOOKS/reads.log"; for chat in chat-a chat-b ""; do printf '%s\tRead\t%s/.cursor/docs/ARCHITECTURE.md\n%s\tRead\t%s/.cursor/docs/FLOW.md\n%s\tSearch\tfixture\n' "$chat" "$CHATGATE" "$chat" "$CHATGATE" "$chat" >> "$CG_HOOKS/reads.log"; done; }
 cg_code() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"$3\",\"tool_input\":{\"path\":\"$CHATGATE/cart.py\"}}"; }
 cg_line() { KITDIR="$CG_HOOKS" check "$1" "$2" gate-understanding.py \
@@ -2252,6 +2257,68 @@ PY
 cg_code "an approval kept with no chat -> refused" deny chat-a
 KITDIR="$CG_HOOKS" check "no chat in the payload -> as before" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CHATGATE/cart.py\"}}"
+
+# **The gaps the 2026-12-06 review found, one check each; every one passed the gate on `.115`.** The line in
+# WORKFLOW.md is the agent's; the record behind it (`.approval.json`) is what lets code through.
+GAPGATE="$PROBE/gapgate"
+command cp -a "$READGATE" "$GAPGATE"
+GG_HOOKS="$GAPGATE/.cursor/hooks"
+GG_STATE="$GAPGATE/.cursor/docs/WORKFLOW.md"
+rm -f "$GG_HOOKS/.approval.json"
+sed_i 's/^Approved: yes/Approved: no/' "$GG_STATE"
+mkdir -p "$GAPGATE/templates"
+# The reads in both line shapes, so `.115`, which reads only `<tool>\t<detail>`, refuses these for their own reason.
+gg_reads() { : > "$GG_HOOKS/reads.log"; for chat in "g1	" ""; do printf '%sRead\t%s/.cursor/docs/ARCHITECTURE.md\n%sRead\t%s/.cursor/docs/FLOW.md\n%sSearch\tfixture\n' "$chat" "$GAPGATE" "$chat" "$GAPGATE" "$chat" >> "$GG_HOOKS/reads.log"; done; }
+gg_code() { KITDIR="$GG_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"g1\",\"tool_input\":{\"path\":\"$GAPGATE/${3:-cart.py}\"}}"; }
+gg_say() { printf '{"prompt": "%s", "conversation_id": "%s"}' "$1" "${2:-g1}" | python3 "$GG_HOOKS/remember-prompt.py" >/dev/null 2>&1; }
+gg_reads
+KITDIR="$GG_HOOKS" check "'d: no' -> 'd: yes' with no approve -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"g1\",\"tool_input\":{\"path\":\"$GG_STATE\",\"old_string\":\"d: no\",\"new_string\":\"d: yes\"}}"
+gg_code "templates/page.html, not approved -> refused" deny templates/page.html
+sed_i '/^Approved:/d' "$GG_STATE"
+gg_code "the Approved line deleted -> refused" deny
+sed_i 's/^Next: -$/Approved:/' "$GG_STATE"
+gg_code "the Approved line blank -> refused" deny
+sed_i 's/^Approved:$/Approved: no/' "$GG_STATE"
+gg_say approve
+KITDIR="$GG_HOOKS" check "approve, then the line is set" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"conversation_id\":\"g1\",\"tool_input\":{\"path\":\"$GG_STATE\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+sed_i 's/^Approved: no/Approved: yes/' "$GG_STATE"
+gg_code "code after the approve -> allowed" allow
+gg_code "templates/page.html after the approve -> allowed" allow templates/page.html
+gg_say stop
+gg_reads
+gg_code "'stop' after the approve was used -> refused" deny
+gg_say approve
+gg_code "a new approve after 'stop' -> allowed" allow
+gg_say approve
+gg_say "I don't understand step 2"
+if approval_given "$GG_HOOKS"; then
+  printf '  PASS  %-46s kept\n' "\"I don't understand\" keeps an unused approve"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s cleared\n' "\"I don't understand\" keeps an unused approve"
+  FAIL=$((FAIL + 1))
+fi
+# Two chats in one project: a prompt in one leaves the other's reads and reply note alone.
+: > "$GG_HOOKS/reads.log"
+printf '{"tool_name":"Read","conversation_id":"g1","tool_input":{"path":"%s/.cursor/docs/FLOW.md"}}' "$GAPGATE" \
+  | python3 "$GG_HOOKS/read-journal.py" >/dev/null 2>&1
+( cd "$GG_HOOKS" && python3 -c 'import hookkit; hookkit.journal_reply_note("for g1", "g1")' )
+gg_say "hello" g2
+if ( cd "$GG_HOOKS" && python3 -c '
+import hookkit
+assert ("Read", "'"$GAPGATE"'/.cursor/docs/FLOW.md") in hookkit.journal_entries("g1"), hookkit.journal_entries("g1")
+assert hookkit.pending_reply_note("g1") == "for g1"
+assert hookkit.journal_entries("g2") == [] and hookkit.pending_reply_note("g2") == ""
+' ); then
+  printf '  PASS  %-46s each chat its own\n' "a prompt in chat B keeps chat A's journal"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s shared\n' "a prompt in chat B keeps chat A's journal"
+  FAIL=$((FAIL + 1))
+fi
 
 # **Another project's code is changed from its own window.** Measured in `firewall`: an edit of
 # `organization`'s calendar code was allowed by every hook. Here `chatgate` is the window; `readgate` is a
@@ -2634,13 +2701,13 @@ run()
 assert "KitNote" not in journal.read_text(), journal.read_text()
 gr.newer_kit_note = lambda: "Kit 2026-11-25.80; GitHub has 2026-11-25.91 — type `update projecthook` after this release. "
 run()
-assert journal.read_text().startswith("KitNote\tKit 2026-11-25.80; GitHub has 2026-11-25.91"), journal.read_text()
+assert journal.read_text().startswith("\tKitNote\tKit 2026-11-25.80; GitHub has 2026-11-25.91"), journal.read_text()
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
 nudge = importlib.util.module_from_spec(spec); spec.loader.exec_module(nudge)
 nudge.hookkit.JOURNAL = journal
-gaps = nudge.kit_note_gaps("TLDR: released.\nWhat you do next:\n- nothing — it is finished")
+gaps = nudge.kit_note_gaps("TLDR: released.\nWhat you do next:\n- nothing — it is finished", None)
 assert gaps and "2026-11-25.91" in gaps[0], gaps
-assert nudge.kit_note_gaps("TLDR: released.\n- Kit .91 is out: type update projecthook") == []
+assert nudge.kit_note_gaps("TLDR: released.\n- Kit .91 is out: type update projecthook", None) == []
 # The after-tool hook tells the agent once, before it replies.
 import json, subprocess, sys
 journal.write_text("KitNote\tKit 2026-11-25.80; GitHub has 2026-11-25.91 — type `update projecthook` after this release. \n")
@@ -2655,7 +2722,7 @@ assert "2026-11-25.91" in told.get("additional_context", "") and "update project
 assert "additional_context" not in after_tool(), "sent twice"
 journal.write_text("")
 assert "additional_context" not in after_tool(), "sent with no note"
-assert nudge.kit_note_gaps("TLDR: released.") == []
+assert nudge.kit_note_gaps("TLDR: released.", None) == []
 print("ok")
 PY
 ); then
@@ -2786,7 +2853,7 @@ printf 'x = 1\n' > "$AWAY/app.py"
 KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""
-printf '## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf 'Approved: yes\n\n## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Edge: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
 printf -- '- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' >> "$AWAY/.cursor/docs/WORKFLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
 printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. one\n' > "$AWAY/.cursor/docs/ARCHITECTURE.md"

@@ -74,36 +74,37 @@ def main() -> int:
     if tool not in RECORDED:
         return hookkit.allow()
 
-    # One line per call: which tool, and what it touched. Tab-separated because a path may hold spaces but
-    # not a tab, so the two fields stay readable without escaping. No timestamp: the file **is** the turn,
-    # and `remember-prompt.py` empties it when the reader prompts — a clock comparison would be a second,
-    # drifting notion of when a turn began.
-    hookkit.log_line(hookkit.JOURNAL, f"{tool}\t{detail(payload)}")
+    # One line per call: the chat, which tool, and what it touched. Tab-separated because a path may hold spaces
+    # but not a tab, so the fields stay readable without escaping. No timestamp: the file **is** the turn, and
+    # `remember-prompt.py` empties the chat's lines when the reader prompts — a clock comparison would be a
+    # second, drifting notion of when a turn began.
+    chat = hookkit.conversation(payload)
+    hookkit.journal_line(chat, tool, detail(payload))
     # **What a `Grep` looked for gets its own line, named `Search`.** The `Searched:` claim needs the pattern,
     # and recording it as the `Grep` detail is the bypass `detail()` closed. No gate counts a `Search` line as
     # a file opened or a command run, so the pattern proves a search and nothing else.
     tool_input = payload.get("tool_input")
     pattern = tool_input.get("pattern") if isinstance(tool_input, dict) else None
     if tool == "Grep" and isinstance(pattern, str) and pattern:
-        hookkit.log_line(hookkit.JOURNAL, "Search\t" + pattern.replace("\t", " ").replace("\n", " "))
+        hookkit.journal_line(chat, "Search", pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
-        record_code_written_by_shell()
-    told = [note for note in (reply_note_for_agent(), kit_note_for_agent()) if note]
+        record_code_written_by_shell(chat)
+    told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat)) if note]
     if told:
         print(json.dumps({"permission": "allow", "additional_context": "\n\n".join(told)}))
         return 0
     return hookkit.allow()
 
 
-def reply_note_for_agent() -> str:
-    """The reply checker's note about the previous reply, once; otherwise ""."""
-    note = hookkit.pending_reply_note()
+def reply_note_for_agent(chat: str | None) -> str:
+    """The reply checker's note about this chat's previous reply, once; otherwise ""."""
+    note = hookkit.pending_reply_note(chat)
     if note:
-        hookkit.log_line(hookkit.JOURNAL, "ReplyNoteSent\t")
+        hookkit.journal_line(chat, "ReplyNoteSent", "")
     return note
 
 
-def kit_note_for_agent() -> str:
+def kit_note_for_agent(chat: str | None) -> str:
     """Once per turn, the newer-kit note a release journaled, worded for the agent; otherwise "".
 
     **Before the reply, not after it.** Measured in organization release 227: the agent heard of the note only
@@ -111,17 +112,17 @@ def kit_note_for_agent() -> str:
     `postToolUse`'s `additional_context` is injected after the tool result, while the agent is still working.
     If Cursor runs this before the release's after-run writes `KitNote`, the next recorded call sends it.
     """
-    entries = hookkit.journal_entries() or []
+    entries = hookkit.journal_entries(chat) or []
     notes = [detail_text for tool, detail_text in entries if tool == "KitNote"]
     if not notes or any(tool == "KitNoteSent" for tool, _ in entries):
         return ""
-    hookkit.log_line(hookkit.JOURNAL, "KitNoteSent\t")
+    hookkit.journal_line(chat, "KitNoteSent", "")
     found = notes[-1].split(" — ")[0]
     return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
             "the reader updates the kit; do not run the update yourself.")
 
 
-def record_code_written_by_shell() -> None:
+def record_code_written_by_shell(chat: str | None) -> None:
     """Journal each code file changed since this shell command started, in a project that is not approved.
 
     **Measured, not parsed.** `gate-understanding.py` reads a command's text, and a file name built from pieces
@@ -133,7 +134,7 @@ def record_code_written_by_shell() -> None:
     journaled as shell writes. The latest `ShellStart` is this command's; two commands running at once can
     hide the earlier one's late write, which is the known limit.
     """
-    entries = hookkit.journal_entries() or []
+    entries = hookkit.journal_entries(chat) or []
     starts: list[float] = []
     for tool, detail_text in entries:
         if tool == "ShellStart":
@@ -151,9 +152,9 @@ def record_code_written_by_shell() -> None:
         if word and word[0] == "yes":
             continue
         for path in hookkit.code_changed_since(project, starts[-1]):
-            if "templates" in path.parts or str(path) in already:
+            if str(path) in already:
                 continue
-            hookkit.log_line(hookkit.JOURNAL, f"ShellWrote\t{path}")
+            hookkit.journal_line(chat, "ShellWrote", str(path))
             hookkit.record("shell-wrote", f"{path} changed by a shell command while {project.name} has no approved plan")
 
 

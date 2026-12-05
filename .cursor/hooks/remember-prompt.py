@@ -44,11 +44,14 @@ NEGATION_BEFORE = re.compile(
 )
 
 
-# **Revoking is its own phrase, not a negation test.** `approved` sets the flag; `not approved` and
-# `stop` clear it. Written as a separate pattern because `NEGATION_BEFORE` only looks at the words
+# **Revoking is its own phrase, not a negation test.** `approved` sets the flag; `not approved`, `stop` and
+# `cancel` clear it. Written as a separate pattern because `NEGATION_BEFORE` only looks at the words
 # immediately before `approved`, which is the right test for reading a single message and the wrong one
 # for asking "is this message a refusal?".
-REVOKE = re.compile(r"\b(?:not\s+approved|unapproved|stop|cancel|don't|do\s+not|hold\s+on)\b", re.I)
+# **Exactly the words `rules.mdc` names.** Measured on 2026-12-06: the pattern also held `don't`, `do not`, `hold on`
+# and `unapproved`, so "I don't understand step 2" cleared an approve the reader had not seen used; firewall's two
+# clears were both `do not`.
+REVOKE = re.compile(r"\b(?:not\s+approved|stop|cancel)\b", re.I)
 
 # **A refusal is a short message.** Measured in `organization`: the reader typed `approve`, then Cursor delivered
 # its 14,364-character subagent list as a user record — it says "do NOT substitute a different model" — and the
@@ -71,11 +74,24 @@ def reader_approved(prompt: str) -> bool:
 
 
 def set_approval(given: bool, chat: str | None) -> None:
-    """Give or take back the word, with the chat it was typed in. The `plans` and `chats` the gate stored are
-    kept: they say what the last approval covered."""
+    """Give or take back the word, with the chat it was typed in.
+
+    **Taking it back also withdraws what this chat's word already approved.** Measured on 2026-12-06: after a used
+    `approve`, "stop" cleared only the unused flag, the gate still found this chat's plan and chat on record, and
+    code edits went on. Every project whose approval came from this chat loses its record, so the gate refuses
+    until a new `approve`. A payload with no chat names no record, and the records stay.
+    """
     state = hookkit.approval_state()
     state["approved"] = given
     state["conversation"] = chat
+    if not given and chat:
+        chats = state.get("chats") if isinstance(state.get("chats"), dict) else {}
+        plans = state.get("plans") if isinstance(state.get("plans"), dict) else {}
+        for project in [name for name, kept in chats.items() if kept == chat]:
+            chats.pop(project)
+            plans.pop(project, None)
+        state["chats"] = chats
+        state["plans"] = plans
     try:
         hookkit.APPROVAL.write_text(json.dumps(state))
     except OSError:
@@ -102,6 +118,7 @@ def main() -> int:
         # they had just typed. It is skipped entirely.
         if not is_hook_nudge(prompt):
             approving = reader_approved(typed)
+            chat = hookkit.conversation(payload)
             # **A real prompt starts a new turn, so the record of what the last one did is emptied.** This is
             # the turn boundary the gates use. It lives here because this is the only event that sees the
             # reader's own words: a nudge is skipped above, so a nudge cannot wipe the evidence a turn has
@@ -111,11 +128,10 @@ def main() -> int:
             # "not opened / not searched this turn" refusals came within five minutes of an approve, the agent
             # re-reading what it had read one message earlier. The plan's fingerprint still guards the code.
             if not approving:
-                hookkit.reset_journal()
+                hookkit.reset_journal(chat)
             # The flag outlives unrelated messages and is spent by the gate that uses it. Each change is logged
             # with the word and the length only — a prompt can hold a pasted password.
             revoke = REVOKE.search(typed)
-            chat = hookkit.conversation(payload)
             if approving:
                 set_approval(True, chat)
                 hookkit.record("approval", f"set: the reader's message ({len(typed)} characters) says approve "

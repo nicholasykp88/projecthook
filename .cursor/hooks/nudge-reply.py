@@ -183,7 +183,7 @@ def claims_unverified_check(text: str, payload: dict) -> bool:
     def claims(pattern: re.Pattern[str]) -> bool:
         return any(not denied(text, found.start()) for found in pattern.finditer(text))
 
-    tools = tools_used()
+    tools = tools_used(hookkit.conversation(payload))
     if tools is None:
         return False
     if claims(CLAIM_TEST_RESULT) and "Shell" not in tools:
@@ -191,16 +191,16 @@ def claims_unverified_check(text: str, payload: dict) -> bool:
     return claims(CLAIM_INSPECTED) and not tools & INSPECTING_TOOLS
 
 
-def tools_used() -> set[str] | None:
-    """The tools this turn's journal recorded, or None when there is no journal."""
-    journaled = hookkit.journal_entries()
+def tools_used(chat: str | None) -> set[str] | None:
+    """The tools this chat's journal recorded this turn, or None when there is no journal."""
+    journaled = hookkit.journal_entries(chat)
     if journaled is None:
         return None
     return {tool for tool, _ in journaled}
 
 
-def named_doc_opened(filename: str) -> bool | None:
-    journaled = hookkit.journal_entries()
+def named_doc_opened(filename: str, chat: str | None) -> bool | None:
+    journaled = hookkit.journal_entries(chat)
     if journaled is None:
         return None
     wanted = filename.lower()
@@ -227,8 +227,8 @@ def asks_about_architecture(text: str) -> bool:
     return bool(text and ARCHITECTURE_ASK.search(text))
 
 
-def ran_command(needle: str) -> bool | None:
-    journaled = hookkit.journal_entries()
+def ran_command(needle: str, chat: str | None) -> bool | None:
+    journaled = hookkit.journal_entries(chat)
     if journaled is None:
         return None
     return any(tool == "Shell" and needle in detail for tool, detail in journaled)
@@ -307,34 +307,35 @@ def ledger_gaps(payload: dict) -> list[str]:
         return []
     gaps: list[str] = []
     project = hookkit.ROOT
+    chat = hookkit.conversation(payload)
     head = ask[:ASK_HEAD]
     if asks_about_history(head) and hookkit.doc(project, "CHANGELOG.md").is_file():
-        opened = named_doc_opened("CHANGELOG.md")
+        opened = named_doc_opened("CHANGELOG.md", chat)
         if opened is False:
             gaps.append(
                 "the reader asked what changed / what shipped, and CHANGELOG.md was not opened this turn — "
                 "open it and answer from the newest entries (WORKFLOW.md is not history)"
             )
     if asks_about_flow(head) and hookkit.doc(project, "FLOW.md").is_file():
-        opened = named_doc_opened("FLOW.md")
+        opened = named_doc_opened("FLOW.md", chat)
         if opened is False:
             gaps.append(
                 "the reader asked how something works / where a click goes / why it doesn't, and FLOW.md "
                 "was not opened this turn — open it and answer from the traces"
             )
     if asks_about_architecture(head) and hookkit.doc(project, "ARCHITECTURE.md").is_file():
-        opened = named_doc_opened("ARCHITECTURE.md")
+        opened = named_doc_opened("ARCHITECTURE.md", chat)
         if opened is False:
             gaps.append(
                 "the reader asked why / root cause / what the kit is or must not break, and "
                 "ARCHITECTURE.md was not opened this turn — open it and answer from the blueprint and traps"
             )
-    if UPDATE_ASK.search(ask) and ran_command("install.sh --force") is False:
+    if UPDATE_ASK.search(ask) and ran_command("install.sh --force", chat) is False:
         gaps.append(
             "the reader typed `update projecthook` and the update did not run — run "
             f"`{hookkit.REINSTALL.format(project=project)}` as one command, and report old → new VERSION"
         )
-    if ARCH_UPDATE_ASK.search(ask) and ran_command("check-drift.py") is False:
+    if ARCH_UPDATE_ASK.search(ask) and ran_command("check-drift.py", chat) is False:
         gaps.append(
             "the reader typed `Update Architecture` and the gap list did not run — run "
             "`python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in `.cursor/docs/install-mustdo.txt`"
@@ -508,7 +509,7 @@ def names_a_pick(prose: str, letters: set[str], options: list[str]) -> bool:
 LIMITS_LINE = re.compile(r"^\W*limits:(.*)$", re.I | re.M)
 
 
-def proposal_gaps(text: str) -> list[str]:
+def proposal_gaps(text: str, chat: str | None) -> list[str]:
     """A reply with two or more options, or one asking for `approve`, needs `Limits:` written and WORKFLOW.md read."""
     project = hookkit.ROOT
     if not hookkit.governed(project):
@@ -527,7 +528,7 @@ def proposal_gaps(text: str) -> list[str]:
             "`Asked:` (the goal, their words) and `Limits:` (each thing they required or ruled out), then make every "
             "option fit every limit, or say which limit blocks it"
         ]
-    if named_doc_opened(hookkit.STATE_FILE) is False:
+    if named_doc_opened(hookkit.STATE_FILE, chat) is False:
         return [
             "it proposes without WORKFLOW.md opened this turn — read the `Limits:` line, add any limit the reader "
             "just gave, and check each option against it"
@@ -535,9 +536,9 @@ def proposal_gaps(text: str) -> list[str]:
     return []
 
 
-def shell_write_gaps(text: str) -> list[str]:
+def shell_write_gaps(text: str, chat: str | None) -> list[str]:
     """Code files a shell command changed while the plan was not approved, that the reply does not name."""
-    journaled = hookkit.journal_entries() or []
+    journaled = hookkit.journal_entries(chat) or []
     written = sorted({Path(detail).name for tool, detail in journaled if tool == "ShellWrote"})
     unnamed = [name for name in written if name not in text]
     if not unnamed:
@@ -549,9 +550,9 @@ def shell_write_gaps(text: str) -> list[str]:
     ]
 
 
-def kit_note_gaps(text: str) -> list[str]:
+def kit_note_gaps(text: str, chat: str | None) -> list[str]:
     """A release this turn found a newer kit on GitHub (`KitNote` in the journal), and the reply does not say so."""
-    journaled = hookkit.journal_entries() or []
+    journaled = hookkit.journal_entries(chat) or []
     notes = [detail for tool, detail in journaled if tool == "KitNote"]
     if not notes or "update projecthook" in text:
         return []
@@ -706,12 +707,13 @@ def main() -> int:
         problems.append(
             "it claims a check was run or a result was verified, and no tool call in this turn supports it"
         )
+    chat = hookkit.conversation(payload)
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
-    problems.extend(proposal_gaps(text))
+    problems.extend(proposal_gaps(text, chat))
     problems.extend(example_opening_gaps(text))
-    problems.extend(shell_write_gaps(text))
-    problems.extend(kit_note_gaps(text))
+    problems.extend(shell_write_gaps(text, chat))
+    problems.extend(kit_note_gaps(text, chat))
     problems.extend(plain_reply_gaps(text, reader_words(payload)))
 
 
@@ -728,7 +730,7 @@ def main() -> int:
     )
     if warning:
         note += "\nOpen the reply with these lines, then the TLDR:\n" + "\n".join(warning)
-    hookkit.journal_reply_note(note)
+    hookkit.journal_reply_note(note, chat)
     return 0
 
 

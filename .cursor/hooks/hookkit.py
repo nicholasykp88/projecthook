@@ -612,35 +612,55 @@ def code_changed_since(project: Path, when: float) -> list[Path]:
 # cannot clear it. That is what makes the evidence survive both failures.
 JOURNAL = Path(__file__).resolve().parent / "reads.log"
 
+# **Each line names the chat it belongs to: `<chat>\t<tool>\t<detail>`.** Measured on 2026-12-06: chats' lifetimes
+# overlapped in firewall, organization, projectHook and sandbox, and one shared file let a prompt in one chat empty
+# another chat's reads, and one chat's reads or reply note count for another. Cursor sends `conversation_id` to every
+# agent hook. A payload without one is the chat "", and a line from before this format (`<tool>\t<detail>`) is too.
 
-def journal_entries() -> list[tuple[str, str]] | None:
-    """This turn's journaled calls as (tool, detail), oldest first, or None when there is no journal.
 
-    `None` means "cannot tell": the journal is written by a hook, so a project that has not installed this
-    version has none. The caller must treat that as permission to continue, or an upgrade would refuse every
-    edit until the next prompt. An **empty** list is different and is a real answer: the reader has prompted,
-    so the file exists, and nothing has been done yet this turn.
-    """
+def journal_lines() -> list[tuple[str, str, str]] | None:
+    """Every journal line as (chat, tool, detail), oldest first, or None when there is no journal."""
     try:
         text = JOURNAL.read_text(errors="replace")
     except OSError:
         return None
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, str]] = []
     for line in text.splitlines():
-        parts = line.split("\t", 1)
-        if len(parts) == 2:
-            found.append((parts[0], parts[1]))
+        parts = line.split("\t", 2)
+        if len(parts) == 3:
+            found.append((parts[0], parts[1], parts[2]))
+        elif len(parts) == 2:
+            found.append(("", parts[0], parts[1]))
     return found
 
 
-def pending_reply_note() -> str:
-    """The reply checker's last note that has not reached the agent yet, or "".
+def journal_entries(chat: str | None) -> list[tuple[str, str]] | None:
+    """This chat's journaled calls this turn as (tool, detail), oldest first, or None when there is no journal.
+
+    `None` means "cannot tell": the journal is written by a hook, so a project that has not installed this
+    version has none. The caller must treat that as permission to continue, or an upgrade would refuse every
+    edit until the next prompt. An **empty** list is different and is a real answer: the file exists, and this
+    chat has done nothing yet this turn.
+    """
+    lines = journal_lines()
+    if lines is None:
+        return None
+    return [(tool, detail) for owner, tool, detail in lines if owner == (chat or "")]
+
+
+def journal_line(chat: str | None, tool: str, detail: str) -> None:
+    """Journal one call for `chat`."""
+    log_line(JOURNAL, f"{chat or ''}\t{tool}\t{detail}")
+
+
+def pending_reply_note(chat: str | None) -> str:
+    """The reply checker's last note for this chat that has not reached the agent yet, or "".
 
     A `ReplyNote` line is cancelled by a later `ReplyNoteSent`; a newer note replaces an older one. The note is
     stored as a JSON string, because it can hold line breaks and the journal is one call per line.
     """
     pending = ""
-    for tool, detail in journal_entries() or []:
+    for tool, detail in journal_entries(chat) or []:
         if tool == "ReplyNote":
             pending = detail
         elif tool == "ReplyNoteSent":
@@ -652,20 +672,26 @@ def pending_reply_note() -> str:
     return note if isinstance(note, str) else ""
 
 
-def journal_reply_note(note: str) -> None:
-    """Leave a note for the agent's next turn, in the journal's one-line form."""
-    log_line(JOURNAL, "ReplyNote\t" + json.dumps(note))
+def journal_reply_note(note: str, chat: str | None) -> None:
+    """Leave a note for this chat's next turn, in the journal's one-line form."""
+    journal_line(chat, "ReplyNote", json.dumps(note))
 
 
-def reset_journal() -> None:
-    """Mark the start of a new reader turn. Called by `remember-prompt.py`, never by a nudge.
+def reset_journal(chat: str | None) -> None:
+    """Mark the start of a new reader turn in this chat. Called by `remember-prompt.py`, never by a nudge.
 
-    **The reply checker's unsent note survives the reset.** It is written when a turn ends and read at the next
-    turn's first tool call, so the reader's prompt falls between the two.
+    Only this chat's lines go; another chat's turn is not this prompt's to end. **The reply checker's unsent note
+    survives the reset.** It is written when a turn ends and read at the next turn's first tool call, so the
+    reader's prompt falls between the two.
     """
-    note = pending_reply_note()
+    note = pending_reply_note(chat)
+    owner = chat or ""
+    kept = [f"{line_chat}\t{tool}\t{detail}" for line_chat, tool, detail in journal_lines() or []
+            if line_chat != owner]
+    if note:
+        kept.append(f"{owner}\tReplyNote\t{json.dumps(note)}")
     try:
-        JOURNAL.write_text(f"ReplyNote\t{json.dumps(note)}\n" if note else "")
+        JOURNAL.write_text("".join(line + "\n" for line in kept))
     except OSError:
         pass
 

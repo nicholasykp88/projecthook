@@ -22,9 +22,8 @@ places it applies is half a rule.
 
 **Where the line is.** An edit to a *document* is not code and stays free: writing the restatement, the
 release page, or a note is how a plan gets agreed. The gate judges code by extension, and only for a
-project that has opted in. A state file with no `Approved:` line is left alone rather than refused —
-that is a hand-written or older file, and inventing a rule for it would block work the kit never
-governed that way.
+project that has opted in. A state file with no `Approved:` line, or a blank one, is not approved: the
+file is free to edit, so a missing line passing was a way past the rule (measured on 2026-12-06).
 
 **It refuses the agent approving its own work.** Measured: a session asked to *discuss* a ticket
 wrote `Phase: APPROVED, Approved: yes` itself and then edited six code files. Checking the flag is not
@@ -145,20 +144,32 @@ def approved_value(project: Path) -> str:
     The field is a word, not a sentence, so both sites read the first token. Anything after it is a comment
     the reader may write, and it cannot change what the word says.
     """
-    raw = hookkit.read_state(project).get("approved", "").strip().lower()
-    return raw.split()[0] if raw.split() else ""
+    try:
+        return approved_word(hookkit.state_path(project).read_text(errors="replace"))
+    except OSError:
+        return ""
 
 
-def approved_by_this_edit(project: Path, payload: dict) -> bool:
+def approved_word(text: str) -> str:
+    """The approval field of a state file's text as one word, lower-cased; "" when there is no such line."""
+    words = dict(hookkit.field_pairs(text)).get("approved", "").lower().split()
+    return words[0] if words else ""
+
+
+def approved_by_this_edit(project: Path, payload: dict, path: Path) -> bool:
     """Whether this write would set `Approved: yes` where the file does not already say it.
 
-    Read from the payload's own content, which is the only place the new text exists at this point.
-    A `StrReplace` carries `old_string`/`new_string`; a `Write` carries the whole file. Either way, the
-    question is the same: does the result gain an approval the file did not have?
+    **Judged on the file as the write would leave it.** Measured on 2026-12-06: the check read only the new text,
+    so a `StrReplace` of `d: no` with `d: yes` — no field name in it — set the line unseen. A `Write` carries the
+    whole file; a `StrReplace` is applied to the file on disk (`text_after_edit`). When that cannot be worked out
+    (the old text is not in the file), the new text alone is judged, as before.
     """
     if approved_value(project) == "yes":
         # Already approved. Re-writing the line changes nothing, so it is not an act of approval.
         return False
+    after = text_after_edit(path, payload)
+    if after is not None:
+        return approved_word(after) == "yes"
 
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
@@ -521,8 +532,8 @@ def needs_documents(project: Path, target: Path) -> list[str]:
 # were written and then never opened again — zero `Read` calls — while the hooks kept being edited, and every
 # check passed. The question is therefore worth asking: did this turn open the document it claims to have used?
 
-def read_paths_this_turn() -> set[str] | None:
-    """The paths read this turn, or None when that cannot be told.
+def read_paths_this_turn(chat: str | None) -> set[str] | None:
+    """The paths this chat read this turn, or None when that cannot be told.
 
     **The transcript used to answer this, and it cannot.** Measured on a live session: the file was 5,917,500
     bytes and did not grow across eight samples over 24 seconds, because it is written when the turn *ends* —
@@ -542,7 +553,7 @@ def read_paths_this_turn() -> set[str] | None:
     before the journal existed has no `reads.log`, and an upgrade must not refuse every edit until the reader
     happens to prompt again.
     """
-    journaled = hookkit.journal_entries()
+    journaled = hookkit.journal_entries(chat)
     if journaled is None:
         return None
     return {detail for tool, detail in journaled if tool in ("Read", "Grep", "Glob") and detail}
@@ -564,9 +575,9 @@ def document_name(project: Path, name: str) -> str:
 def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     """Whether this turn read the given document.
 
-    A `Read` of the file, or a `Grep`/`Glob` naming it, counts.
+    A `Read` of the file, or a `Grep`/`Glob` naming it, counts — in this payload's chat only.
     """
-    paths = read_paths_this_turn()
+    paths = read_paths_this_turn(hookkit.conversation(payload))
     if paths is None:
         return True
 
@@ -599,7 +610,7 @@ SEARCH_TERM = re.compile(r"`([^`]+)`")
 SEARCH_COMMAND = re.compile(r"(?:^|[\s|;&(])(?:rg|grep|egrep|fgrep|git\s+grep)\s")
 
 
-def search_claim_problem(project: Path) -> str | None:
+def search_claim_problem(project: Path, chat: str | None) -> str | None:
     """What is wrong with the `Searched:` claim, for the agent to fix, or None when it holds."""
     try:
         text = hookkit.state_path(project).read_text(errors="replace")
@@ -615,7 +626,7 @@ def search_claim_problem(project: Path) -> str | None:
     if not terms:
         return ("has a `Searched:` line with no term in backticks. Write the words you searched for, e.g. "
                 "Searched: `showError` → app.js, admin.js.")
-    journaled = hookkit.journal_entries()
+    journaled = hookkit.journal_entries(chat)
     if journaled is None:
         return None
     searches = [detail.lower() for tool, detail in journaled
@@ -711,7 +722,7 @@ def main() -> int:
     # turn journal first, so `read-journal.py` can measure afterwards what the command really changed — the
     # part of a write that its text hides.
     if isinstance(command, str):
-        hookkit.log_line(hookkit.JOURNAL, f"ShellStart\t{time.time():.3f}")
+        hookkit.journal_line(chat, "ShellStart", f"{time.time():.3f}")
         for written in shell_code_targets(command, payload):
             refused = judge_edit(payload, str(written), chat)
             if refused is not None:
@@ -719,7 +730,7 @@ def main() -> int:
     return hookkit.allow()
 
 
-def judge_edit(payload: dict, target: str, chat: str) -> int | None:
+def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
     """The plan gate for one written file: a refusal (already printed), or None when the write may go ahead.
 
     **An editor edit and a shell write are one decision.** Measured in organization release 215: 30 code
@@ -750,7 +761,7 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
     # tool call, and the code that followed was gated on a flag the agent had just set.
     project_of_edit = hookkit.project_of_path(target)
     if hookkit.governed(project_of_edit) and gated.name == hookkit.STATE_FILE:
-        if approved_by_this_edit(project_of_edit, payload):
+        if approved_by_this_edit(project_of_edit, payload, gated):
             if reader_said_approved(chat):
                 after = text_after_edit(gated, payload)
                 spend_approval(project_of_edit, plan_fingerprint(after) if after is not None else None, chat)
@@ -810,8 +821,10 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
             pass
         else:
             return None
-    elif gated.suffix.lower() in {".md", ".txt", ".rst"} \
-            or "tests" in gated.parts or "templates" in gated.parts:
+    # **A page under `templates/` is product code.** Measured on 2026-12-06: it was exempt here with no test and
+    # no reason in any document, so `templates/page.html` was written with `Approved: no`. The Release page is
+    # written during a release, while the plan is approved.
+    elif gated.suffix.lower() in {".md", ".txt", ".rst"} or "tests" in gated.parts:
         return None
 
     if exempt(target):
@@ -975,7 +988,7 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
         ))
 
     # **Rule 8, checked.** After the documents, because a search is aimed by what the design says owns the thing.
-    searched = search_claim_problem(project)
+    searched = search_claim_problem(project, chat)
     if searched:
         problems.append((
             f"`{where}` {searched}",
@@ -1060,61 +1073,73 @@ def judge_edit(payload: dict, target: str, chat: str) -> int | None:
     # one project's file while its state said `Phase: PLAN`, `Approved: no`, because only
     # `gate-release.py` looked at that line and it guards restarts. A document is not code — writing the
     # restatement or the release page is how a plan gets agreed, so those stay free.
-    approved = hookkit.read_state(project).get("approved", "").lower().split()
-    approved = approved[0] if approved else ""
-    in_templates = "templates" in Path(target).parts
-    if approved and approved != "yes" and not in_templates and Path(target).suffix.lower() in CODE_SUFFIXES:
-        where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+    if Path(target).suffix.lower() not in CODE_SUFFIXES:
+        return None
+    where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
+    # **No line, or a blank one, is not approval.** Measured on 2026-12-06: a missing or empty `Approved:` line
+    # skipped every approval check, and the state file is free to edit — so deleting the line let code through
+    # with no `approve`. `first-run.py` writes the line into every state file it creates.
+    if approved_value(project) != "yes":
         return hookkit.deny(
-            f"{where} says `Approved: no`. Read the plan in it; if you agree, type `approve` in the chat "
+            f"{where} does not say `Approved: yes`. Read the plan in it; if you agree, type `approve` in the chat "
             "and the AI will carry on.",
-            f"Edit blocked: {where} does not record approval. Rule 4 says stop for the reader's word "
-            "before writing code. Show the plan and ask the reader to type `approve`; after they do, set "
-            "`Approved: yes` in that file yourself and retry. Never ask the reader to edit the file.",
+            f"Edit blocked: {where} does not record approval — its `Approved:` line says something else, is "
+            "blank, or is missing. Rule 4 says stop for the reader's word before writing code. Show the plan and "
+            "ask the reader to type `approve`; after they do, set `Approved: yes` in that file yourself and "
+            "retry. Never ask the reader to edit the file.",
         )
 
-    # **A plan changed after the reader approved it is a plan they have not seen.** No fingerprint kept (an
-    # approval from before this check, or a state file it could not read) means "cannot tell", not "refuse".
-    if approved == "yes" and not in_templates and Path(target).suffix.lower() in CODE_SUFFIXES:
-        kept = approved_plan(project)
-        try:
-            current = plan_fingerprint(hookkit.state_path(project).read_text(errors="replace"))
-        except OSError:
-            current = kept
-        if kept and current != kept:
-            if reader_said_approved(chat):
-                spend_approval(project, current, chat)
-            else:
-                where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-                return hookkit.deny(
-                    f"The plan in {where} changed after you approved it. The AI must show you what changed "
-                    "and wait for `approve` again.",
-                    f"Edit blocked: the restatement in {where} is not the one the reader approved (plan "
-                    f"{kept}, now {current}). Show the reader what changed in the plan, in plain words, and "
-                    "ask them to type `approve`; then retry. Filling in `Read:`, `Searched:`, `Docs:`, "
-                    "`Tested:` or `Log:` does not count as a change.",
-                )
+    # **The line is the agent's; the record behind it is the hooks'.** The approval this gate trusts is the plan
+    # fingerprint and chat that `spend_approval()` kept when the reader's word was used. A plan changed after it
+    # is a plan the reader has not seen. **With a chat ID, no fingerprint kept is no approval:** "stop" or
+    # "cancel" withdrew it (`remember-prompt.py`), or the line was set without the word. Without a chat ID (an
+    # older Cursor) none can be kept per chat, so it still means "cannot tell".
+    kept = approved_plan(project)
+    try:
+        current = plan_fingerprint(hookkit.state_path(project).read_text(errors="replace"))
+    except OSError:
+        current = kept
+    if current != kept and (kept or chat):
+        if reader_said_approved(chat):
+            spend_approval(project, current, chat)
+        elif kept:
+            return hookkit.deny(
+                f"The plan in {where} changed after you approved it. The AI must show you what changed "
+                "and wait for `approve` again.",
+                f"Edit blocked: the restatement in {where} is not the one the reader approved (plan "
+                f"{kept}, now {current}). Show the reader what changed in the plan, in plain words, and "
+                "ask them to type `approve`; then retry. Filling in `Read:`, `Searched:`, `Docs:`, "
+                "`Tested:` or `Log:` does not count as a change.",
+            )
+        else:
+            hookkit.record("approval", f"none on record: {project.name}, edit from chat {chat}")
+            return hookkit.deny(
+                f"No approval is on record for the plan in {where} — none was given in this chat, or you took it "
+                "back. The AI must show you the plan and wait for `approve`.",
+                f"Edit blocked: `Approved: yes` in {where} has no approval behind it — the reader's word was never "
+                "used on this plan in this chat, or they withdrew it with `stop`, `cancel` or `not approved`. Show "
+                "the reader the plan in plain words and ask them to type `approve`; then retry.",
+            )
 
-        # **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a
-        # restart, so nothing reset `Approved: yes`, and a new chat three days later could edit code on the
-        # old plan. An approval kept before this check has no chat, so it no longer counts either. A payload
-        # with no chat (an older Cursor) cannot be compared and passes, as before.
-        kept_chat = approved_chat(project)
-        if chat and kept_chat != chat:
-            if reader_said_approved(chat):
-                spend_approval(project, current, chat)
-            else:
-                hookkit.record("approval", f"other chat: {project.name} approved in chat "
-                                           f"{kept_chat or '(none kept)'}, edit from chat {chat}")
-                where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
-                return hookkit.deny(
-                    f"The approval in {where} was given in another chat. The AI must show you the plan here "
-                    "and wait for `approve` again.",
-                    f"Edit blocked: `Approved: yes` in {where} was given in another chat, and an approval "
-                    "covers only the chat the reader typed it in. Show the reader the plan in "
-                    "`## What I understood`, in plain words — rewrite it first if this is a new task — and ask "
-                    "them to type `approve`; then retry. Never ask the reader to edit the file.",
-                )
+    # **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a
+    # restart, so nothing reset `Approved: yes`, and a new chat three days later could edit code on the
+    # old plan. An approval kept before this check has no chat, so it no longer counts either. A payload
+    # with no chat (an older Cursor) cannot be compared and passes, as before.
+    kept_chat = approved_chat(project)
+    if chat and kept_chat != chat:
+        if reader_said_approved(chat):
+            spend_approval(project, current, chat)
+        else:
+            hookkit.record("approval", f"other chat: {project.name} approved in chat "
+                                       f"{kept_chat or '(none kept)'}, edit from chat {chat}")
+            return hookkit.deny(
+                f"The approval in {where} was given in another chat. The AI must show you the plan here "
+                "and wait for `approve` again.",
+                f"Edit blocked: `Approved: yes` in {where} was given in another chat, and an approval "
+                "covers only the chat the reader typed it in. Show the reader the plan in "
+                "`## What I understood`, in plain words — rewrite it first if this is a new task — and ask "
+                "them to type `approve`; then retry. Never ask the reader to edit the file.",
+            )
 
     return None
 

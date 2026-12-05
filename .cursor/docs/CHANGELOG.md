@@ -3,6 +3,31 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.116
+
+**Code needs your `approve`, and nothing else gets past that: the hooks' own record decides, not a line the AI
+writes.**
+
+- Found by a line-by-line review on 2026-12-06 and measured in a throwaway `/tmp` copy of `.115`: code went through
+  with no `approve` when the `Approved:` line was deleted or left blank, when the AI replaced `d: no` with `d: yes`
+  (no field name in the new text, so the old check missed it), after you typed `stop` once your approve had been
+  used, and for any page under a `templates/` folder (an exemption with no test and no reason written anywhere).
+- The cause was two sources for one approval: the line the AI writes, and the record the hooks keep when your word
+  is used. Now the record decides. A missing or blank line is not approved; the self-approval check reads the file
+  as the edit would leave it; and in a chat, no record means no approval. `stop`, `cancel` or `not approved` now
+  also deletes the record your word made in that chat.
+- Only those three words cancel, as `rules.mdc` always said. "I don't understand step 2" cleared an unused approve
+  before; firewall's two cancels were both `do not`.
+- Each chat keeps its own record of what it read. Cursor sends every hook the chat's ID (its hooks reference); the
+  journal tags each line with it, so a message in one chat no longer wipes another chat's reads, and one chat's
+  reads or reply note no longer count for another. Chat lifetimes overlapped in four projects.
+- Without a chat ID (an older Cursor) approval and the journal behave as before.
+- After updating, a project in the middle of a task asks for `approve` once more.
+- Tested: the suite on a `/tmp` copy → 467 passed, 0 failed; `.115` with the new tests → each of the seven gap
+  checks fails (refused edits allowed, the approve cleared, the journal shared); live, with a check that a
+  `templates/` page is still written once approved → 468 passed, 0 failed; the live journal's lines carry this
+  chat's ID.
+
 ## 2026-11-25.115
 
 **The rules no longer promise the AI a copy that is always current, and say how to reach a section.**
