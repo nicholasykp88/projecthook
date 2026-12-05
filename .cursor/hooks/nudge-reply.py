@@ -28,10 +28,13 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    (same fixed-place idea as TLDR). Its wording is not judged: since `.87` a plain sentence with no "when" or
    arrow passes — measured, organization's clear "the next release that changes `notes.py` will pass the gate,
    because trace 10 lists it" was refused. Short hi/acks exempt. Lettered `A.`/`B.` still
-   need when→what each, and a reply with choices names the one it recommends (`My pick:`). Measured: `.80`
+   need when→what each, and a reply with choices names the one it recommends (`My pick: B`). Measured: `.80`
    let agents bury Example labels inside a quiz; the reader still saw no clean picture.
 7. **Shell-written code is named** — a code file a shell command changed while the plan was not approved
    (`ShellWrote` in the journal, measured by `read-journal.py`) must be named in the reply.
+8. **A proposal fits the reader's limits** — a reply with options, or asking for `approve`, needs a `Limits:`
+   line under `## What I understood` and `WORKFLOW.md` opened this turn. Measured in sandbox: about 45 of 97
+   reader messages went on one ask, because limits given one at a time were never written down.
 
 **Two checks were deleted in `2026-11-25.44`, and this is why.** The ambiguous-prompt check fired on 89 of a
 reader's 169 prompts, was silenced to the log, and then decided nothing; the non-English check fired 4 times
@@ -400,13 +403,17 @@ def reply_from_transcript(path: str) -> str:
 # **Letter options must say what happens.** Numbered step lists are not choices (1. do X). Only `A.`/`B.`…
 # lines. Measured: organization offered defaults without "when you pick → what happens" and the reader
 # approved while confused.
-OPTION_LINE = re.compile(r"^[ \t]*(?:\*\*|__)?([A-Z])\.\s+(\S.+)$", re.M)
+# **`A)`, `D1)` and a list dash are options too.** Measured on 1,512 real replies: 84 offered choices, and the
+# `A.`-only pattern saw 47 — sandbox's `- **N1)**` menus were never checked, nor their empty `My pick:`.
+OPTION_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*|__)?([A-Z][0-9]?)[.)](?:\*\*|__)?\s+(\S.+)$", re.M)
 SCENARIO_SHAPE = re.compile(r"\bwhen\b|\bif you\b|\bpick when\b|\bpick for\b|→|->", re.I)
 # **A name plus one plain sentence is a scenario too.** Measured in organization: after "simple explanation
 # please", `A. Same groups. Mina and John are both in cust123_sourcing.` was the clearest reply of the session,
 # and requiring the words "when" or "→" refused it and forced "When you pick it → … What happens next: …" back.
 OPTION_SENTENCE = re.compile(r"[.:!?](?:\*\*|__)?\s+\S+\s+\S+")
-RECOMMENDATION = re.compile(r"\bmy pick\b|\brecommend", re.I)
+# **The pick names an option.** Measured in sandbox: "My pick: then type approve" five times, with no option —
+# the words passed, the reader still had to choose alone.
+RECOMMENDATION = re.compile(r"\b(?:my pick|recommend\w*)\b[^\n]{0,40}", re.I)
 EXAMPLE_LINE = re.compile(r"examples?\b", re.I)
 
 # **A reader who says they are lost gets a short reply in their own words.** Measured in organization: 7
@@ -465,9 +472,54 @@ def choice_scenario_gaps(text: str) -> list[str]:
             "an option does not say what happens — give each option a short name and one plain sentence "
             "of what happens (e.g. A. Same groups. Mina and John both see the Sourcing chat.)"
         )
-    if not RECOMMENDATION.search(prose):
-        gaps.append("it offers lettered choices without saying which one you recommend — add `My pick: <letter>, because …`")
+    if not names_a_pick(prose, letters, options):
+        gaps.append("it offers lettered choices without naming the one you recommend — add `My pick: <letter>, because …`")
     return gaps
+
+
+def names_a_pick(prose: str, letters: set[str], options: list[str]) -> bool:
+    """An option line says "recommended", or a `My pick` / "recommend" phrase names one of the offered letters."""
+    if any("recommend" in option.lower() for option in options):
+        return True
+    for found in RECOMMENDATION.finditer(prose):
+        for letter in letters:
+            if re.search(rf"(?<![A-Za-z0-9]){letter}(?![A-Za-z0-9])", found.group(0)):
+                return True
+    return False
+
+
+# **A proposal is made against the reader's written limits.** Measured in sandbox: about 45 of 97 reader messages
+# went on "only my page talks to the websocket" — no cookie, no login, no Turnstile, no parent, each given once,
+# none written down — and each reply answered the newest message and broke an earlier limit. Every
+# understanding check fired on a code edit; a discussion had none.
+LIMITS_LINE = re.compile(r"^\W*limits:(.*)$", re.I | re.M)
+
+
+def proposal_gaps(text: str) -> list[str]:
+    """A reply with two or more options, or one asking for `approve`, needs `Limits:` written and WORKFLOW.md read."""
+    project = hookkit.ROOT
+    if not hookkit.governed(project):
+        return []
+    options = {m.group(1) for m in OPTION_LINE.finditer(CODE.sub("", text))}
+    if len(options) < 2 and not PLAN_REPLY.search(FENCE.sub("", text)):
+        return []
+    try:
+        state = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return []
+    found = LIMITS_LINE.search(hookkit.section(state, "## What I understood"))
+    if found is None or not found.group(1).strip() or hookkit.is_skeleton(found.group(1)):
+        return [
+            "it proposes without the reader's limits written — under `## What I understood` in WORKFLOW.md write "
+            "`Asked:` (the goal, their words) and `Limits:` (each thing they required or ruled out), then make every "
+            "option fit every limit, or say which limit blocks it"
+        ]
+    if named_doc_opened(hookkit.STATE_FILE) is False:
+        return [
+            "it proposes without WORKFLOW.md opened this turn — read the `Limits:` line, add any limit the reader "
+            "just gave, and check each option against it"
+        ]
+    return []
 
 
 def shell_write_gaps(text: str) -> list[str]:
@@ -638,6 +690,7 @@ def main() -> int:
         )
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
+    problems.extend(proposal_gaps(text))
     problems.extend(example_opening_gaps(text))
     problems.extend(shell_write_gaps(text))
     problems.extend(kit_note_gaps(text))

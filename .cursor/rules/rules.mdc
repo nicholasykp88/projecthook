@@ -77,9 +77,13 @@ broken reply rule comes back as a private note at your next tool call — follow
   STEP 2 or 3 undone: start nothing else; ask for `Generate Architecture`, then follow PROMPT A, B or C in
   `install-mustdo.txt`. SVN: ask for the url and login, and write `.cursor/svn.conf` yourself.
 - **Choices — enforced.** Each `A.`/`B.` is a short name plus one plain sentence of what happens: `A. Same
-  groups. Mina and John both see the Sourcing chat.` Then `My pick: B, because …` — in an AskQuestion form, the
-  pick first, marked `(Recommended)`. Your pick is advice: build only after the reader picks. Ask in their
-  words — "the chat title", not a function name.
+  groups. Mina and John both see the Sourcing chat.` Then `My pick: B, because …` — the pick names an option;
+  in an AskQuestion form, the pick first, marked `(Recommended)`. Your pick is advice: build only after the
+  reader picks. Ask in their words — "the chat title", not a function name.
+- **Goal and limits — enforced.** Before you offer choices or a plan, write under `## What I understood`:
+  `Asked:` the goal in their words, and `Limits:` each thing they required or ruled out. Open `WORKFLOW.md` in
+  every turn that proposes, and add a new limit the turn it is given. Lead with the best answer that fits every
+  limit; when none fits, say so once and name the limit that blocks it — do not offer what a limit rules out.
 - **Risk — enforced.** One line: who does what, and what they see. No function, file or path names.
 - **A lost reader — enforced.** After "dont understand", "simple", "explain" or "give me an example": at most
   15 lines, no code names, one person doing one thing and what they see.

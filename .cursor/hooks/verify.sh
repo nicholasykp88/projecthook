@@ -1632,6 +1632,34 @@ assert mod.plain_reply_gaps("TLDR: x\nyou approved it earlier\n" + "word " * 200
 assert not mod.plain_reply_gaps("⚠ SETUP NOT FINISHED: " + "word " * 200 + "\n\nTLDR: x\n", "")
 both = mod.plain_reply_gaps("TLDR: x\n" + ("word " * 10 + "\n") * 20, "i dont understand")
 assert len(both) == 2, both
+# `D1)` / `- **N1)**` menus are choices, and the pick names one of them.
+menu = (
+    "TLDR: pick.\nExample: Mina → ok\n\n"
+    "- **N1)** Keep nginx. Diagram and sandbox share port 443.\n"
+    "- **N2)** No nginx. Diagram moves off 443 first.\n"
+)
+assert any("recommend" in g for g in mod.choice_scenario_gaps(menu + "My pick: then type **approve**.\n"))
+assert mod.choice_scenario_gaps(menu + "My pick: N1, because diagram stays up.\n") == []
+assert mod.choice_scenario_gaps(menu.replace("443.\n", "443 (recommended).\n", 1)) == []
+# A proposal needs the reader's limits written and WORKFLOW.md opened; a plain answer needs neither.
+import tempfile
+from pathlib import Path
+project = Path(tempfile.mkdtemp())
+(project / ".cursor/docs").mkdir(parents=True)
+state = project / ".cursor/docs/WORKFLOW.md"
+mod.hookkit.ROOT = project
+proposal = menu + "My pick: N1, because diagram stays up.\n"
+state.write_text("# s\n\n## What I understood\n\n- Asked: sandbox on 443\n")
+assert any("Limits:" in g for g in mod.proposal_gaps(proposal)), mod.proposal_gaps(proposal)
+assert any("Limits:" in g for g in mod.proposal_gaps("TLDR: plan\nWhat you do next:\n- type `approve`\n"))
+assert mod.proposal_gaps("TLDR: it works.\nExample: open the site → pong.\n") == []
+state.write_text("# s\n\n## What I understood\n\n- Asked: sandbox on 443\n- Limits: no cookie; no login\n")
+mod.named_doc_opened = lambda name: False
+assert any("opened this turn" in g for g in mod.proposal_gaps(proposal)), mod.proposal_gaps(proposal)
+mod.named_doc_opened = lambda name: name == "WORKFLOW.md"
+assert mod.proposal_gaps(proposal) == [], mod.proposal_gaps(proposal)
+state.unlink()
+assert mod.proposal_gaps(proposal) == []
 print("ok")
 PY
 ); then

@@ -52,6 +52,7 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | line | what it proves | refused when |
 |---|---|---|
 | `Asked:` | the request, in plain words | the section is empty or the placeholder |
+| `Limits:` each thing the reader required or ruled out, their words | every option and plan is checked against what the reader already said | never refused — a reply with choices or asking for `approve` gets a private note while it is missing, or while `WORKFLOW.md` was not opened that turn |
 | `Reused: <file> <function>` or `New because: <why>` | the agent looked for what already does the job | neither is present |
 | `Security: <risk and handling>` or `Security: none because <why>` | the reader sees what the change exposes before approving | absent |
 | `Edge:` `` `<case>` `` → `<what must happen>`, one per case, or `Edge: none because <why>` | the reader sees the risky cases before approving; a restart waits until each case is in a `Tested:` line | absent (code edit); a case in no `Tested:` line, or a line with no backticked case (restart) |

@@ -3,6 +3,20 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.110
+
+**The agent writes your goal and limits before it proposes, and its pick names an option.**
+
+- Measured in `sandbox`: about 45 of 97 messages went on one ask. You gave the limits one at a time (no cookie,
+  no login, no Turnstile, no parent); none was written down, so each reply broke an earlier one. Every kit check
+  fired only on a code edit, so a discussion had none.
+- A reply that offers options or asks you to type `approve` now needs a `Limits:` line under
+  `## What I understood` in WORKFLOW.md, and WORKFLOW.md opened that turn. Otherwise the agent gets a private note.
+- Options written `A)`, `D1)` or `- **N1)**` are now seen as choices (before: 47 of 84 real choice replies), and
+  `My pick:` must name one of them — "My pick: then type approve" no longer passes.
+- `rules.mdc`: lead with the best answer that fits every limit; when none fits, say which limit blocks it.
+- After you update: a new limit you give after `approve` changes the plan, so you approve again.
+
 ## 2026-11-25.109
 
 **A pasted log no longer counts as a question.**
