@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.107
+
+**A project's install check no longer dies on the kit's changelog — so SVN setup can be seen again.**
+
+- Measured in `sandbox`: `svn.conf` was filled and the working copy existed, but `install.sh --check` printed
+  `Release 2026-11-25.106 has no entry in CHANGELOG.md` and exited before STEP 4. Bot, firewall, diagram and
+  organization failed the same way. The installer treated "this folder has a CHANGELOG" as "this is the kit" —
+  every project has that file from the template.
+- The check now runs only where `ARCHITECTURE.md` names `hookkit.py` (same test the stamp check already used).
+- `verify.sh` covers an installed project's `--check` with its own ledger and no kit stamp.
+- After you update: in a project chat, `install.sh --check` should reach the real STEP lines again (or say
+  every step is done).
+
 ## 2026-11-25.106
 
 **Two false stops gone, and the kit's release now comes before its deploy.**

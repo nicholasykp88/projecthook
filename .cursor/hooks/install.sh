@@ -157,15 +157,21 @@ INSTALLED_VERSION="$(cat "$HOOKS_DIR/VERSION" 2>/dev/null || echo unknown)"
 # **This kit's own release needs a changelog entry — a project's install does not.** Measured: a changelog
 # shipped into a project is noise, because a project's history is its own release pages; and a project
 # installing a *newer kit* has no entry to write. So the check applies only when this installer runs from the
-# kit's own source — recognised by a `CHANGELOG.md` being present beside it or in `.cursor/docs/` — and never
-# when a project runs its installed copy of `install.sh`.
+# kit's own source — recognised by `ARCHITECTURE.md` naming `hookkit.py` (same predicate as verify's stamp
+# check) — and never when a project runs its installed copy of `install.sh`.
+#
+# Measured: "is there a CHANGELOG in docs?" was true for every project (they get the template ledger), so
+# sandbox's `install.sh --check` exited 3 on "Release … has no entry in CHANGELOG.md" and never reached
+# STEP 4 / `svn.py check` — while SVN was already configured.
 #
 # Measured reason for having it at all: `CHANGELOG.md` was written with an entry for a version that did not
 # exist while `VERSION` said an earlier one — a file claiming a release nobody could find.
 CHANGELOG=""
-for candidate in "$HERE/CHANGELOG.md" "$HERE/../CHANGELOG.md" "$HERE/../docs/CHANGELOG.md"; do
-  [ -f "$candidate" ] && { CHANGELOG="$candidate"; break; }
-done
+if grep -q 'hookkit\.py' "$HERE/../docs/ARCHITECTURE.md" 2>/dev/null; then
+  for candidate in "$HERE/CHANGELOG.md" "$HERE/../CHANGELOG.md" "$HERE/../docs/CHANGELOG.md"; do
+    [ -f "$candidate" ] && { CHANGELOG="$candidate"; break; }
+  done
+fi
 if [ -n "$CHANGELOG" ] && [ "$KIT_VERSION" != "unknown" ] \
    && ! grep -q "^## ${KIT_VERSION}$" "$CHANGELOG" 2>/dev/null; then
   echo "Release $KIT_VERSION has no entry in CHANGELOG.md." >&2

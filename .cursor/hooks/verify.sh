@@ -3371,11 +3371,14 @@ fi
 #
 # The gap it closes is real though: `CHANGELOG.md` was written with an entry for a version that did not exist
 # while `VERSION` said an earlier one, so the file claimed a release nobody could find.
+# The kit tree is recognised by `ARCHITECTURE.md` naming `hookkit.py` — "a CHANGELOG exists" is true for every
+# project (template ledger) and wrongly blocked their `--check` before STEP 4 SVN (measured in sandbox).
 CHG="$PROBE/chg"
-mkdir -p "$CHG/kit" "$CHG/proj"
+mkdir -p "$CHG/kit" "$CHG/proj" "$CHG/docs"
 cp "$KIT/install.sh" "$CHG/kit/" 2>/dev/null
 printf '2026-11-24.99\n' > "$CHG/kit/VERSION"
-printf '# Changelog\n\n## 2026-11-24.20\n\n- older\n' > "$CHG/CHANGELOG.md"
+printf '# a\n\nhookkit.py lives here\n' > "$CHG/docs/ARCHITECTURE.md"
+printf '# Changelog\n\n## 2026-11-24.20\n\n- older\n' > "$CHG/docs/CHANGELOG.md"
 if bash "$CHG/kit/install.sh" "$CHG/proj" >/dev/null 2>&1; then
   printf '  FAIL  %-46s allowed\n' "the kit refuses a release with no changelog entry"
   FAIL=$((FAIL + 1))
@@ -3384,7 +3387,7 @@ else
   PASS=$((PASS + 1))
 fi
 # "Proceeds" is the copy happening; the exit code is 1 for the install-mustdo steps this empty folder lacks.
-printf '# Changelog\n\n## 2026-11-24.99\n\n- current\n' > "$CHG/CHANGELOG.md"
+printf '# Changelog\n\n## 2026-11-24.99\n\n- current\n' > "$CHG/docs/CHANGELOG.md"
 chg_out="$(bash "$CHG/kit/install.sh" "$CHG/proj" 2>&1)"
 if grep -q 'files copied' <<< "$chg_out"; then
   printf '  PASS  %-46s proceeds\n' "the kit proceeds when its entry exists"
@@ -3394,7 +3397,7 @@ else
   FAIL=$((FAIL + 1))
 fi
 # A project's install must not be touched by a check about the kit's own history.
-rm -f "$CHG/CHANGELOG.md"
+rm -f "$CHG/docs/CHANGELOG.md" "$CHG/docs/ARCHITECTURE.md"
 chg_out="$(bash "$CHG/kit/install.sh" "$CHG/proj" 2>&1)"
 if grep -q 'files copied' <<< "$chg_out"; then
   printf '  PASS  %-46s unaffected\n' "a project install is not blocked by a missing changelog"
@@ -3419,6 +3422,16 @@ if [ -f "$LEDGER/.cursor/docs/CHANGELOG.md" ] && grep -q 'what changed, and why'
 else
   printf '  FAIL  %-46s missing\n' "a project gets a CHANGELOG.md from the template"
   FAIL=$((FAIL + 1))
+fi
+# Measured in sandbox: every project has that ledger; running *its* install.sh --check treated it as the
+# kit's history and exited 3 before STEP 4 SVN, while svn.conf was already filled.
+ledger_check="$(bash "$LEDGER/.cursor/hooks/install.sh" --check "$LEDGER" 2>&1)"
+if grep -q 'has no entry in CHANGELOG' <<< "$ledger_check"; then
+  printf '  FAIL  %-46s blocked\n' "installed --check ignores the project's changelog"
+  FAIL=$((FAIL + 1))
+else
+  printf '  PASS  %-46s reaches mustdo\n' "installed --check ignores the project's changelog"
+  PASS=$((PASS + 1))
 fi
 # A template whose example heading carries a real stamp would satisfy the gate for a release nobody recorded.
 if grep -q '^## 20' "$LEDGER/.cursor/docs/CHANGELOG.md"; then
