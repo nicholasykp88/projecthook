@@ -1129,8 +1129,20 @@ else
   printf '  FAIL  %-46s missing from decisions.log\n' "a spoken nudge is logged"
   FAIL=$((FAIL + 1))
 fi
-# **A first broken answer is redone at once, by one message the prompt hook does not take as the reader's.** The
-# reader chose this on 2026-12-06 ("B").
+# **In a project, a broken answer is a private note — never a message the reader sees.** The reader: "fix yourself
+# is for projecthook only. not for other project"; `.120` redid an answer in newbot within a minute.
+rm -f "$KIT/reads.log"
+in_project="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
+project_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+if [ -z "$in_project" ] && grep -q 'does not start with TLDR' <<< "$project_note"; then
+  printf '  PASS  %-46s private note\n' "a project's broken answer is not redone"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s [%s]\n' "a project's broken answer is not redone" "${in_project:0:80}"; FAIL=$((FAIL + 1))
+fi
+# **In the kit's own folder a first broken answer is redone at once, by one message the prompt hook does not take
+# as the reader's.** The reader chose this on 2026-12-06 ("B"). The kit's folder: `ARCHITECTURE.md` names
+# `hookkit.py`.
+printf '# the kit\n\nhookkit.py is shared by every hook\n' > "$PROBE/.cursor/docs/ARCHITECTURE.md"
 rm -f "$KIT/reads.log"
 redo="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
 redo_text="$(printf '%s' "$redo" | python3 -c 'import json, sys; print(json.load(sys.stdin)["followup_message"])' 2>/dev/null)"
@@ -1155,6 +1167,7 @@ if [ -z "$clean" ]; then
 else
   printf '  FAIL  %-46s [%s]\n' "an answer that broke no rule is not redone" "${clean:0:80}"; FAIL=$((FAIL + 1))
 fi
+rm -f "$PROBE/.cursor/docs/ARCHITECTURE.md"
 # **The redo that still breaks a rule gets a private note, never a third answer.** Measured in projectHook on
 # 2026-12-04: the reader saw each nudge as a message of their own, twice in nine seconds, and asked for it to stop.
 rm -f "$KIT/reads.log"
@@ -2470,17 +2483,31 @@ fi
 stop_out() { printf '{"hook_event_name":"stop","conversation_id":"j1","transcript_path":""}' \
   | python3 "$GG_HOOKS/nudge-reply.py" 2>/dev/null; }
 first_stop="$(stop_out)"
+# In a project the note the agent answered before receiving goes into the private note — no message.
+: > "$GG_HOOKS/reads.log"
+jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
+answered="$(stop_out)"
+kept="$( cd "$GG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("j1"))' 2>/dev/null )"
+if [ -z "$first_stop" ] && [ -z "$answered" ] && grep -q 'JUMPS.md from line 20' <<< "$kept"; then
+  printf '  PASS  %-46s private note\n' "a project's unsent shell note is kept, not sent"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s | %s\n' "a project's unsent shell note is kept, not sent" "${answered:0:60}" "${kept:0:60}"
+  FAIL=$((FAIL + 1))
+fi
+# In the kit's own folder it goes into the one redo.
+gg_arch="$GAPGATE/.cursor/docs/ARCHITECTURE.md"
+cp "$gg_arch" "$gg_arch.saved" && printf '\nhookkit.py is shared by every hook\n' >> "$gg_arch"
 : > "$GG_HOOKS/reads.log"
 jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
 answered="$(stop_out)"
 second="$(stop_out)"
-if [ -z "$first_stop" ] \
-   && printf '%s' "$answered" | grep -q '"followup_message": "Your last reply broke the replying rules: .*JUMPS.md from line 20' \
+mv "$gg_arch.saved" "$gg_arch"
+if printf '%s' "$answered" | grep -q '"followup_message": "Your last reply broke the replying rules: .*JUMPS.md from line 20' \
    && [ -z "$second" ]; then
-  printf '  PASS  %-46s once\n' "an answer before the note gets one follow-up"; PASS=$((PASS + 1))
+  printf '  PASS  %-46s once\n' "kit folder: an answer before the note is redone"; PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s %s | %s | %s\n' "an answer before the note gets one follow-up" "${first_stop:0:40}" \
-    "${answered:0:60}" "${second:0:40}"; FAIL=$((FAIL + 1))
+  printf '  FAIL  %-46s %s | %s\n' "kit folder: an answer before the note is redone" "${answered:0:60}" "${second:0:40}"
+  FAIL=$((FAIL + 1))
 fi
 : > "$GG_HOOKS/reads.log"
 

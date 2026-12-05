@@ -741,20 +741,30 @@ def main() -> int:
     return answer(payload, chat, problems, warning)
 
 
-def answer(payload: dict, chat: str | None, problems: list[str], warning: list[str]) -> int:
-    """A first answer that broke a rule is redone at once; a redo that still breaks one gets a private note.
+def kit_folder() -> bool:
+    """Whether this is the kit's own source folder: its blueprint names `hookkit.py`."""
+    try:
+        return "hookkit.py" in hookkit.doc(hookkit.ROOT, "ARCHITECTURE.md").read_text(errors="replace")
+    except OSError:
+        return False
 
-    **The reader chose the redo on 2026-12-06 ("B"):** a broken answer should be fixed now, not next turn, even
-    though the redo shows in the chat as a second answer. It opens with `REDO_OPENING`, the words
-    `remember-prompt.py` skips, so it is never filed as the reader's prompt and never wipes the turn's journal —
-    `.119`'s shell note did both. Cursor sends `loop_count` 0 to a first answer and 1 to its redo, so there is one
-    redo at most; the private note below is what an earlier release sent every time, after the reader's "please
-    dont show this … it truncated user reading experience" about a note that came twice.
+
+def answer(payload: dict, chat: str | None, problems: list[str], warning: list[str]) -> int:
+    """In the kit's own folder a first answer that broke a rule is redone at once; everywhere else, and for a redo
+    that still breaks one, the note is private.
+
+    **The reader chose the redo on 2026-12-06 ("B") — for projectHook only:** "fix yourself is for projecthook
+    only. not for other project". `.120` sent it everywhere, and newbot's reader got one within a minute. The kit's
+    folder is the one whose `ARCHITECTURE.md` names `hookkit.py`, the test `install.sh` and `verify.sh` use. The
+    redo opens with `REDO_OPENING`, the words `remember-prompt.py` skips, so it is never filed as the reader's
+    prompt — `.119`'s shell note was, and wiped the turn's journal. Cursor sends `loop_count` 0 to a first answer
+    and 1 to its redo, so there is one redo at most. The private note is what every project gets, after a reader's
+    "please dont show this … it truncated user reading experience" about a note that came twice.
     """
     shown = [note.rstrip(".") for note in unsent_shown_notes(chat)]
-    if not payload.get("loop_count") and (problems or shown):
-        if shown:
-            hookkit.journal_line(chat, "ShellShowedSent", "")
+    if shown:
+        hookkit.journal_line(chat, "ShellShowedSent", "")
+    if not payload.get("loop_count") and (problems or shown) and kit_folder():
         hookkit.record("redo", "; ".join(problems + shown))
         message = (f"{REDO_OPENING} {'; '.join(problems + shown)}. "
                    "Send the reply again, fixed: the same answer, in the reply shape.")
@@ -762,6 +772,7 @@ def answer(payload: dict, chat: str | None, problems: list[str], warning: list[s
             message += "\nOpen the reply with these lines, then the TLDR:\n" + "\n".join(warning)
         print(json.dumps({"followup_message": message}))
         return 0
+    problems = problems + shown
     if not problems:
         return 0
     hookkit.record("nudge", "; ".join(problems))

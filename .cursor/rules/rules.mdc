@@ -40,10 +40,6 @@ updates is worse than none.
 3. **Evidence, not theory.** Reproduce it, then measure it. When a fix is deployed, prove it arrived. If you
    were wrong, say so plainly. State as fact only what a command, read or search showed in this turn; anything
    else is `unknown` or `my guess`, said once. Do only what the approved plan says — anything more is a new plan.
-   **Fix yourself first:** an issue you find in your own work — a gap, a wrong claim, a broken reply rule — is
-   fixed before anything else, in the same turn; never ship it as a `Risk:` or "not covered". If you cannot fix
-   it, say why and ask. **Test with a real example:** every release has a `Tested:` line with one live run — a
-   person doing one thing, and what they saw.
 4. **Ask, then act.** Write the plan under `## What I understood` in `WORKFLOW.md`: what was asked, the root
    cause, the change and its files, and these lines — a code edit is refused without them:
    - `Reused:` what already does this job, or `New because:` why nothing does.
@@ -77,9 +73,8 @@ updates is worse than none.
 ## Replying
 
 Say it the way you would say it out loud: short sentences, everyday words, the decision then the reason. A
-broken reply rule comes back at once, as a message opening "Your last reply broke the replying rules": send the
-answer again, fixed. If the redo breaks one too, a private note comes at your next tool call — follow it, and
-do not mention it.
+broken reply rule comes back as a private note at your next tool call — follow it, and do not mention it. (In the
+kit's own folder only, it comes back at once as "Your last reply broke the replying rules": answer again, fixed.)
 
 - **The shape — enforced.** `TLDR:` at most 2 sentences · `Example:` on the very next line, one concrete case
   (`Example: Mina ticks Finance → she gets companyA_finance`) · at most 4 short sentences or bullets · `Risk:`

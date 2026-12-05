@@ -3,6 +3,20 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.121
+
+**The redo message and "fix yourself first" stay in projectHook only — every other project is quiet again.**
+
+- `.120` put both into files every project receives. Measured: within a minute of install, newbot's reader got
+  a "Your last reply broke the replying rules" message for a long answer.
+- Now a redo is sent only in this folder (`ARCHITECTURE.md` names `hookkit.py` — the same test the kit already
+  uses for its own release checks). Everywhere else a broken answer is a private note the reader never sees.
+- An unsent note about a document printed unsearched goes into that private note in a project; only here does
+  it join the one redo message.
+- "Fix yourself first" and "test with a real example" live in this folder's `AGENTS.md` only, so they are never
+  copied into another project. The shared rules say a broken answer gets a private note, and mention the redo
+  for this folder alone.
+
 ## 2026-11-25.120
 
 **The AI's answers are said out loud, a broken one is redone at once, and a hole it finds in its own work is
