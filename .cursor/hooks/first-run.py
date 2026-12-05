@@ -58,6 +58,7 @@ Next: (nothing planned)
 - Reused: <file> `<function>`, or New because: <why nothing fits>
 - Security: <what the change exposes and how it is handled>, or Security: none because <reason>
 - Edge: `<a risky case: a save that fails, an empty input, a refused user>` → <what must happen>, or Edge: none because <reason>
+- Depends: `<name>` → used by <places>; still ok because <why>, or Depends: none because <reason>
 - Traces: <the FLOW.md trace numbers this change touches, e.g. 1, 16b>, or Traces: none because <reason>
 - Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>
 - Searched: `<the words this change touches>` → <every file holding them>, or → nothing else
@@ -228,7 +229,8 @@ Then:
 entry, not a failure: a guessed rule is loaded as fact on every turn. Delete a heading you cannot answer — never
 `## Contents`.
 
-Then fill `## What I understood` in WORKFLOW.md with `Asked:`, `Reused:` or `New because:`, `Security:`, `Read:`
+Then fill `## What I understood` in WORKFLOW.md with `Asked:`, `Reused:` or `New because:`, `Security:`,
+`Edge:`, `Depends:` (who else uses this and why they still work), `Read:`
 naming a section of each document, `Searched:` naming the words you searched for, and `Docs:` saying what you
 wrote. Show the reader what you wrote, in plain words,
 and do not write code until then. The full walkthrough is in {kit}."""

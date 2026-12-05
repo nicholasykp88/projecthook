@@ -615,20 +615,40 @@ SEARCH_TERM = re.compile(r"`([^`]+)`")
 SEARCH_COMMAND = re.compile(r"(?:^|[\s|;&(])(?:rg|grep|egrep|fgrep|git\s+grep)\s")
 
 
-def search_claim_problem(project: Path, chat: str | None) -> str | None:
-    """What is wrong with the `Searched:` claim, for the agent to fix, or None when it holds."""
+def search_claim_problem(
+    project: Path,
+    chat: str | None,
+    field: str = "searched",
+    *,
+    allow_none_because: bool = False,
+) -> str | None:
+    """What is wrong with a backtick-search plan claim (`Searched:` or `Depends:`), or None when it holds.
+
+    `Searched:` always needs a backticked term. `Depends:` may be `none because …` with no backticks
+    (other callers do not exist); any backticked name still needs a Search this turn — same proof.
+    """
+    label = "Depends" if field == "depends" else "Searched"
     try:
         text = hookkit.state_path(project).read_text(errors="replace")
     except OSError:
         return None
-    claims = hookkit.field_lines(hookkit.section(text, "## What I understood"), "searched")
+    claims = hookkit.field_lines(hookkit.section(text, "## What I understood"), field)
     if not claims:
+        if field == "depends":
+            return ("has no `Depends:` line. Name what else uses the thing you change and why those places "
+                    "still work — e.g. Depends: `showError` → used by app.js, admin.js; still ok because same "
+                    "signature — or Depends: none because nothing else calls it.")
         return ("has no `Searched:` line. Search the project for the words this change touches, then write "
                 "e.g. Searched: `showError` → app.js, admin.js — or Searched: `showError` → nothing else.")
     # Only the part before the arrow names terms: the places found may be backticked too.
     terms = [term for claim in claims for term in SEARCH_TERM.findall(re.split(r"→|->", claim)[0])
              if "<" not in term]
     if not terms:
+        if allow_none_because and all(re.search(r"\bnone\s+because\b", claim, re.I) for claim in claims):
+            return None
+        if field == "depends":
+            return ("has a `Depends:` line with no backticked name. Write Depends: `helper` → used by "
+                    "<places>; still ok because <why> — or Depends: none because <reason>.")
         return ("has a `Searched:` line with no term in backticks. Write the words you searched for, e.g. "
                 "Searched: `showError` → app.js, admin.js.")
     journaled = hookkit.journal_entries(chat)
@@ -639,7 +659,7 @@ def search_claim_problem(project: Path, chat: str | None) -> str | None:
     unsearched = [term for term in terms if not any(term.lower() in search for search in searches)]
     if unsearched:
         listed = ", ".join(f"`{term}`" for term in unsearched)
-        return (f"names {listed} under `Searched:`, and no search this turn looked for it. Run `Grep` (or "
+        return (f"names {listed} under `{label}:`, and no search this turn looked for it. Run `Grep` (or "
                 "`rg`) for it, write what it found after the arrow, then retry.")
     return None
 
@@ -1064,19 +1084,21 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
     if not hookkit.understood(project):
         where = f"{project.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}"
         return hookkit.deny(
-            f"Fill in `## What I understood` in `{where}` first. Paste these seven lines and change the "
+            f"Fill in `## What I understood` in `{where}` first. Paste these lines and change the "
             "words after each colon:\n"
             "    Asked: what the reader wants, in plain words\n"
             "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
             "    Security: <what the change exposes and how it is handled>, or Security: none because <reason>\n"
             "    Edge: `<a risky case>` → <what must happen>, one line each, or Edge: none because <reason>\n"
+            "    Depends: `<name>` → used by <places>; still ok because <why>, or Depends: none because <reason>\n"
             "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
             "    Searched: `<the words this change touches>` → <every file holding them>, or → nothing else\n"
             "    Docs: <the document this change writes>, or Docs unchanged because: <reason>\n"
             "    Traces: <the FLOW.md trace numbers this change touches>, or Traces: none because <reason>",
             f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
-            "placeholder. It needs seven lines — `Asked:`, `Reused:` or `New because:`, `Security:`, `Edge:`, `Read:` "
-            "naming a section of each design document, `Searched:` naming the words you searched for, and "
+            "placeholder. It needs `Asked:`, `Reused:` or `New because:`, `Security:`, `Edge:`, `Depends:` "
+            "(who else uses this and why they still work), `Read:` naming a section of each design document, "
+            "`Searched:` naming the words you searched for, and "
             "`Docs:` saying what you wrote there (or "
             "`Docs unchanged because: <reason>`). Write them, then retry. Their English may be uncertain "
             "and a wrong guess costs a whole turn. **Before writing anything new, read the file map** — "
@@ -1190,6 +1212,14 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
             "copies of its instructions unedited, and a search for its own words would have found both.",
         ))
 
+    depends_search = search_claim_problem(project, chat, "depends", allow_none_because=True)
+    if depends_search:
+        problems.append((
+            f"`{where}` {depends_search}",
+            f"Edit blocked: the restatement in {where} {depends_search} A change that ignores other callers "
+            "breaks or loses behaviour elsewhere — search the name, list who uses it, say why they still work.",
+        ))
+
     # **The document must be updated, not only read.** Measured: with the restatement filled and the work
     # approved, a code edit was allowed and `ARCHITECTURE.md` was never touched — so the drawing kept
     # describing the behaviour that had just changed. A document written to be understood before a change
@@ -1244,6 +1274,19 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
             "an empty input, a refused user, the second run; or `Edge: none because <reason>`. A restart waits "
             "until each backticked case appears in a `Tested:` line. Show the reader the updated plan; a changed "
             "plan needs their `approve` again.",
+        ))
+
+    # **The plan names who else uses what changes — or says nobody does.** Measured as a reader rule: a
+    # change can break or lose behaviour in callers the agent never listed. `Searched:` finds copies of
+    # words; `Depends:` forces the side-effect claim. Presence here; backtick names need a Search above.
+    if not plan_line_stated(project, "depends"):
+        problems.append((
+            f"`{where}` does not say what else this change could break or lose. The AI must add a `Depends:` "
+            "line to the plan and show it to you before you approve.",
+            f"Edit blocked: the restatement in {where} has no `Depends:` line. Add "
+            "`Depends: `<name>` → used by <places>; still ok because <why>`, or "
+            "`Depends: none because <reason>`. Show the reader the updated plan; a changed plan needs "
+            "their `approve` again.",
         ))
 
     # **The plan names its features, and `gate-release.py` checks their file lists.** A project without FLOW.md

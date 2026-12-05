@@ -196,6 +196,7 @@ Then write the documents, replacing every <!-- TODO: -->:
    Reused: .cursor/hooks/README.md — it documents how the kit itself works
    Security: none because only documents are written
    Edge: none because only documents are written
+   Depends: none because only documents are written
    Read: ARCHITECTURE.md — the sections I wrote; FLOW.md — the traces I wrote
    Searched: `<a word the next change touches>` → <every file holding it>, or → nothing else
    Docs: ARCHITECTURE.md and FLOW.md — these documents, written now
@@ -226,6 +227,7 @@ Then fill "## What I understood" in WORKFLOW.md:
   New because: nothing exists yet
   Security: none because only documents are written
   Edge: none because only documents are written
+  Depends: none because only documents are written
   Read: ARCHITECTURE.md — the sections I wrote; FLOW.md — the traces I wrote
   Searched: `<a word the next change touches>` → <every file holding it>, or → nothing else
   Docs: ARCHITECTURE.md and FLOW.md — these documents, written now
@@ -257,7 +259,7 @@ TYPE  Update Architecture  in the project's chat, any time. The AI runs this; yo
 ========================================== COPY FROM HERE ==========================================
 The documents in .cursor/docs/ have fallen behind the code. Bring them up to date — documents only, no code.
 
-0. First fill "## What I understood" in WORKFLOW.md: Asked, Reused, Security, Edge, Traces, Read, Searched, Docs.
+0. First fill "## What I understood" in WORKFLOW.md: Asked, Reused, Security, Edge, Depends, Traces, Read, Searched, Docs.
    Documents need these lines; only code needs my `approve`, so do not wait for it.
 1. Run:  python3 .cursor/hooks/check-drift.py .
 2. Fix each stale claim it prints first (a wrong line count, a citation past the end of a file, a function the

@@ -46,6 +46,8 @@ updates is worse than none.
    - `Security:` what the change exposes and how it is handled, or `Security: none because …`.
    - `Edge:` one per risky case, the case in backticks — `` Edge: `save fails` → the form keeps what was typed ``
      — or `Edge: none because …`. A release waits until each case is in a `Tested:` line.
+   - `Depends:` who else uses what you change and why they still work — `` Depends: `helper` → used by X; still ok because … ``
+     — or `Depends: none because …`. A backticked name needs a search this turn.
    - `Traces:` the FLOW.md traces it touches — `Traces: 1, 16b` — or `Traces: none because …`. A release waits
      until every changed code file is in one of those traces' `Involved:` lines.
    - `Read:`, `Searched:` and `Docs:` — principles 6 and 8.

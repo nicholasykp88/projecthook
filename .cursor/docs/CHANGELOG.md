@@ -3,6 +3,15 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.125
+
+**Before code, the plan must name what else a change could break or lose — other callers — or say why nothing else depends on it.**
+
+- New required plan line: `Depends: `<name>` → used by …; still ok because …` or `Depends: none because …`.
+- A backticked name must be searched this turn (same proof as `Searched:`). Missing line → code refused; one
+  refusal can name it with the other plan gaps.
+- Rules, the blank plan template, the install prompts, the wiring docs, and the suite all require it.
+
 ## 2026-11-25.124
 
 **After a release, the task file keeps only that release's test and log — older ones no longer pile up.**
