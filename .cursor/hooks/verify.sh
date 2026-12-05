@@ -4156,6 +4156,9 @@ assert text.startswith("---\n") and "alwaysApply: true" in text.split("---")[1],
 for wanted in ("fact-one", "fixture-task", "fixture-ask", "- Data — the rows", "**1. Send a message.**", "2. **Connect**"):
     assert wanted in text, wanted
 assert "body-only-sentence" not in text and "step-detail" not in text
+# An open chat keeps the copy it started with (measured 2026-12-06: four rewrites, the chat still had the first),
+# so the head says where the current plan is and how to reach a section.
+assert "A chat keeps the copy it started with" in text and "searching its heading" in text, text[:600]
 before, stamp = log(), rule.stat().st_mtime_ns
 run()
 assert log() == before and rule.stat().st_mtime_ns == stamp, "rewritten with nothing changed"

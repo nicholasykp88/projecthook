@@ -10,9 +10,10 @@ what to fix.
 ## Which document answers which question
 
 Documents live in the project's `.cursor/docs/`. **`AGENTS.md`, the current plan and each document's section list
-are copied into the rule `project-docs.mdc` before every message** — answer from them, and open the section a
-job needs before answering from it. Update the document in the same change: a document nobody updates is worse
-than none.
+are copied into the rule `project-docs.mdc`** — rewritten before every message, but **a chat keeps the copy it
+started with**: in a long chat, take the phase, approval and plan from `WORKFLOW.md` opened this turn. Reach a
+section by searching its heading this turn, never by a line number remembered from an earlier turn, and open it
+before answering from it. Update the document in the same change: a document nobody updates is worse than none.
 
 | the job | read first | update in the same change |
 |---|---|---|

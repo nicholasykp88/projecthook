@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.115
+
+**The rules no longer promise the AI a copy that is always current, and say how to reach a section.**
+
+- Measured: a chat keeps the copy of the documents it started with. The copy was rewritten four times between
+  00:24 and 00:40 and said release `.114`; an open chat still had `.113`. `.113`'s "not yet measured" is answered.
+- Measured in every saved chat, against each drawing as SVN held it that day: of 365 jumps to a line in a design
+  document, 159 had no search of it that turn — the line number came from memory while the file may have moved.
+- So the rules and the copy's own head now say: in a long chat take the plan from `WORKFLOW.md` opened this turn,
+  and reach a section by searching its heading, never by a remembered line number. Text only; nothing new refuses.
+- Not built: line numbers in the copied index. An open chat would keep them as old as a remembered one.
+- Not built: logging where each read lands. Cursor tells a hook only the file a `Read` opened, never the lines.
+
 ## 2026-11-25.114
 
 **When the AI's plan is missing several lines, one refusal now names them all.**
