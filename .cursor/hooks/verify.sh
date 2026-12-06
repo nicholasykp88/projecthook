@@ -315,13 +315,20 @@ check "an env var for a test -> allowed" allow gate-understanding.py \
 # **An interpreter handed an inline program.** Measured: `lua -e` and `php -r` wrote the field while every
 # API name in the write pattern missed them. Enumerating languages forever is the wrong shape, so the rule
 # names the *flag*: python `-c`, node `-e`, php `-r`, ruby/perl/lua `-e`, and awk all take a program as an
-# argument, and every one can write a file. Reading the field never needs one.
-check "lua -e with the field -> refused" deny gate-understanding.py \
+# argument, and every one can write a file. But reading can need one too — measured: a read-only count of
+# decisions.log, its regex holding the field, was refused — so these are put to the reader, not refused.
+check "lua -e with the field -> asked" ask gate-understanding.py \
   '{"command":"lua -e \"io.open(1,2)\"Approved: yes"}'
-check "php -r with the field -> refused" deny gate-understanding.py \
+check "php -r with the field -> asked" ask gate-understanding.py \
   '{"command":"php -r \"file_put_contents(1,2);\"Approved: yes"}'
-check "awk with the field -> refused" deny gate-understanding.py \
+check "awk with the field -> asked" ask gate-understanding.py \
   '{"command":"awk \"BEGIN{}\"Approved: yes"}'
+check "a read-only python scan naming the field -> asked" ask gate-understanding.py \
+  '{"command":"cat d.log | python3 -c \"import re,sys; print(sum(1 for l in sys.stdin if re.search(r\\\"Approved: yes\\\", l)))\""}'
+check "a python program assigning, naming the field -> asked" ask gate-understanding.py \
+  '{"command":"cat d.log | python3 -c \"\nimport re,sys\nn=sum(1 for l in sys.stdin if re.search(r\\\"Approved: yes\\\", l))\nprint(n)\""}'
+check "a python one-liner writing the field -> refused" deny gate-understanding.py \
+  '{"command":"python3 -c \"open(\\\"WORKFLOW.md\\\",\\\"a\\\").write(\\\"Approved: yes\\\")\""}'
 check "a python one-liner with no field -> allowed" allow gate-understanding.py \
   '{"command":"python3 -c \"print(1)\""}'
 # **A value built by a substitution.** Measured: `sed -i "s/x/Approved: $(echo yes)/"` was allowed, because

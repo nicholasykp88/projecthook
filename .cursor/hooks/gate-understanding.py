@@ -311,7 +311,10 @@ APPROVED_FIELD = re.compile(r"Approved\s*:", re.I)
 # **An interpreter handed an inline program.** Measured: `lua -e` and `php -r` wrote the field while every
 # API name in `WRITES_SOMETHING` missed them. Enumerating languages is the wrong shape, so this names the
 # *flag*: `python3 -c`, `node -e`, `php -r`, `lua -e`, `ruby -e`, `perl -e`, `awk '…'` all take a program
-# as an argument, and every one can write a file. Reading the field never needs one.
+# as an argument, and every one can write a file. **But reading can need one too**, so the field plus an
+# inline program is put to the reader, not refused: measured on 2026-12-06, a read-only
+# `… | awk … | python3 -c '<a regex holding the field>'` counting `decisions.log` was refused as a self-approval.
+# Code is still locked by the fingerprint `spend_approval()` keeps, which only the reader's word writes.
 INLINE_PROGRAM = re.compile(
     r"\b(?:python[\d.]*|node|deno|bun|php|ruby|perl|lua|Rscript)\s+-(?:c|e|r)\b"
     r"|\bawk\b|\bgawk\b",
@@ -349,10 +352,9 @@ def shell_grants_approval(command: str) -> bool:
     # from codes and writes is not doing anything innocent, and the codes defeat every text check below.
     if BUILT_FROM_CODES.search(command) and re.search(r"write|open\(|\.\w+\(", command, re.I):
         return True
-    if APPROVED_FIELD.search(command) and ASSIGNS_A_VARIABLE.search(command):
-        return True
-    # The field name plus any inline program. See `INLINE_PROGRAM`: a closed set, not a growing one.
-    if APPROVED_FIELD.search(command) and INLINE_PROGRAM.search(command):
+    # A program's own `n=…` is not a shell assignment: measured, it refused a read-only `python3 -c` count.
+    # With an inline program the command is put to the reader instead (`main()`).
+    if APPROVED_FIELD.search(command) and ASSIGNS_A_VARIABLE.search(command) and not INLINE_PROGRAM.search(command):
         return True
     # The same reasoning for a value built by a substitution: `sed -i "s/x/Approved: $(echo yes)/"`.
     if APPROVED_FIELD.search(command) and re.search(r"\$\(|`", command):
@@ -922,6 +924,14 @@ def main() -> int:
             "to the plan. Writing it from a command is the same act as writing it from a tool call — "
             "the agent agreeing with itself, and a command is never the way to set it. Show the plan and "
             "ask the reader to type `approve`; then set the line with an edit to the state file.",
+        )
+    # The field plus an inline program: it may read or write, and the text cannot tell. See `INLINE_PROGRAM`.
+    if isinstance(command, str) and APPROVED_FIELD.search(command) and INLINE_PROGRAM.search(command):
+        return hookkit.ask(
+            "This command runs a small program and mentions the `Approved:` line. Allow it only if it "
+            "reads, not if it would set the line to yes.",
+            "Command put to the reader: it names the `Approved:` field and runs an inline program, so the "
+            "text cannot show whether it reads or writes. If the reader declines, do not retry another way.",
         )
 
     if hookkit.tool_name(payload) in EDITING:

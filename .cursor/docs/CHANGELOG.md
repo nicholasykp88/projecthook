@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.127
+
+**A harmless command that only mentions the approval line is now a question for you, not a refusal.**
+
+- Measured on 2026-12-06: a read-only count of `decisions.log` — `cat … | awk … | python3 -c '<regex holding the
+  field>'` — was refused as "the agent setting `Approved: yes`", twice in one session. 32 refusals with that message
+  across 8 projects; how many were false is unknown (the log keeps the reason, not the command).
+- Cause: the field plus any inline program (`python3 -c`, `awk`, `lua -e`, `php -r`…) was refused because the text
+  cannot show a read from a write. That case is now `ask`. Every visible write shape — `sed -i` to yes, `>>`,
+  `.write(`, a variable, `$(…)`, `chr()` — is still refused.
+- **The first fix was half of it, found by the live retry:** still refused, because the field-plus-variable rule read
+  the program's own `n=…` as a shell `W=yes`. That rule now applies only to a command with no inline program;
+  `W=yes; sed … $W` stays refused.
+- Why it is safe: a code edit is unlocked by the plan fingerprint `spend_approval()` keeps, written only on the
+  reader's typed `approve`, in a file the agent cannot touch — not by the line alone.
+- Suite: lua/php/awk checks now expect `ask`; added a read-only python scan (`ask`) and a python write (`deny`).
+
 ## 2026-11-25.126
 
 **When you ask to prove something, the AI runs only the small checks that match — not the whole hundreds-of-checks suite.**
