@@ -40,6 +40,9 @@ updates is worse than none.
 3. **Evidence, not theory.** Reproduce it, then measure it. When a fix is deployed, prove it arrived. If you
    were wrong, say so plainly. State as fact only what a command, read or search showed in this turn; anything
    else is `unknown` or `my guess`, said once. Do only what the approved plan says — anything more is a new plan.
+   **Prove with the smallest measure.** A prove ask is not a release: run only the command(s) that measure that
+   claim (e.g. `check-drift.py --check` for docs match; `verify.sh 2>&1 | grep <name>` for one behaviour). The
+   full `verify.sh` suite is for a release, or when the reader asks for the whole suite — not for every prove.
 4. **Ask, then act.** Write the plan under `## What I understood` in `WORKFLOW.md`: what was asked, the root
    cause, the change and its files, and these lines — a code edit is refused without them:
    - `Reused:` what already does this job, or `New because:` why nothing does.
@@ -100,6 +103,8 @@ as a private note at your next tool call — follow it, and do not mention it. T
   Asked how something works, where a click goes, or why it doesn't / never works: open `FLOW.md`. Asked why /
   root cause / what went wrong / what the kit is or must not break: open `ARCHITECTURE.md`.
 - **Claims — enforced.** Say "N passed" or "I verified" only in a turn that ran the command, search or read.
+  **Prove scope — enforced.** Do not run the whole verify suite to answer a narrow prove ask; use the smallest
+  measure for that claim. Full suite only on release or when the reader asks for all checks.
 - **Plain words — enforced in the TLDR and Example lines.** No file, path, function or single backticked
   word there: say who does what, and what they see.
 - **Word Wise.** Elsewhere, at most one hard word per reply, and say what it means in everyday words right

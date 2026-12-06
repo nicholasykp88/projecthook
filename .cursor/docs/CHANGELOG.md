@@ -3,6 +3,15 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.126
+
+**When you ask to prove something, the AI runs only the small checks that match — not the whole hundreds-of-checks suite.**
+
+- You said 507 checks was too much for a prove. Choice A: keep the full suite for releases; for a prove ask, use
+  the smallest measure (drift for “docs match”, one named suite line for one behaviour).
+- Written into the rules (Evidence + Claims), the Testing section, and the blueprint’s “how a change is made”.
+- Full suite still required on release, or when you ask for all checks.
+
 ## 2026-11-25.125
 
 **Before code, the plan must name what else a change could break or lose — other callers — or say why nothing else depends on it.**
