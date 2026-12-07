@@ -135,12 +135,13 @@ as a private note at your next tool call — follow it, and do not mention it. T
 - **Report, do not patch,** a kit bug (the next install overwrites it) — at
   https://github.com/nicholasykp88/projecthook/issues with the failing lines, never `svn.conf`, a key or
   `decisions.log` — and another project's fault: name it and the file, and send the reader to its own window.
-- **A topic change.** Say `Stopping X. Starting Y.` Park the old plan; new code needs a new `approve`.
+- **A topic change.** Say `Stopping X. Starting Y.` in the first progress note; the reply still opens with
+  `TLDR:`. Park the old plan; new code needs a new `approve`.
 - **End with what the reader does next** — the exact word or command, one action per line, or "nothing — it is
   finished".
-- **After a release, end with this block.** Numbers from `WORKFLOW.md` `Release:` and `Last deploy:`; no SVN →
-  drop `· SVN r<N>`. projectHook also names its GitHub tag, or `GitHub BLOCKED: <reason>` and a retry as the
-  next step.
+- **After a release, end with this block** — the reply still opens with `TLDR:`. Numbers from `WORKFLOW.md`
+  `Release:` and `Last deploy:`; no SVN → drop `· SVN r<N>`. projectHook also names its GitHub tag, or
+  `GitHub BLOCKED: <reason>` and a retry as the next step.
   ```
   Released: <stamp> · SVN r<N> · GitHub <tag-or-BLOCKED> · live since <HH:MM>
   What you do next:

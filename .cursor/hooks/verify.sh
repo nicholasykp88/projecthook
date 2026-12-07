@@ -1152,6 +1152,17 @@ if [ -z "$in_project" ] && grep -q 'does not start with TLDR' <<< "$project_note
 else
   printf '  FAIL  %-46s [%s]\n' "a project's broken answer is not redone" "${in_project:0:80}"; FAIL=$((FAIL + 1))
 fi
+# **The TLDR note quotes the opening, at most eight words.** 17 of 23 misses since 2026-12-06 were a summary
+# sentence with no label.
+rm -f "$KIT/reads.log"
+printf '{"response":"The plan is written: in requests and tasks the mic sends your voice.","loop_count":0}' \
+  | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
+quote_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+if grep -qF 'it opens with "The plan is written: in requests and tasks…"; put "TLDR: " before' <<< "$quote_note"; then
+  printf '  PASS  %-46s quoted\n' "no TLDR -> the note quotes 8 opening words"; PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s [%s]\n' "no TLDR -> the note quotes 8 opening words" "${quote_note:0:200}"; FAIL=$((FAIL + 1))
+fi
 # **In the kit's own folder too: private note, no chat message.** Same hide choice.
 printf '# the kit\n\nhookkit.py is shared by every hook\n' > "$PROBE/.cursor/docs/ARCHITECTURE.md"
 rm -f "$KIT/reads.log"
@@ -4629,7 +4640,8 @@ else
   FAIL=$((FAIL + 1))
 fi
 sv_reply="$(sv_nudge $'⚠ SETUP NOT FINISHED: STEP 3 — index\n\nThe plan is ready.')"
-if grep -q 'it does not start with TLDR after the setup warning' <<< "$sv_reply" && ! grep -q 'open with the setup' <<< "$sv_reply"; then
+if grep -q 'it does not start with TLDR after the setup warning — it opens with "The plan is ready.…"' <<< "$sv_reply" \
+   && ! grep -q 'open with the setup' <<< "$sv_reply"; then
   printf '  PASS  %-46s nudged\n' "the warning with no TLDR after it is nudged"
   PASS=$((PASS + 1))
 else

@@ -754,8 +754,13 @@ def main() -> int:
     if not warning and any(line.startswith("⚠ SETUP NOT FINISHED") for line in lines[:warned]):
         problems.append("it opens with the setup warning, and setup is finished — `install.sh --check` prints no "
                         "step now; drop those lines")
+    # **Quote the opening.** Measured on 2026-12-07: 17 of 23 replies with no TLDR since Dec 6 opened with a summary
+    # sentence and no label; a note that only said "does not start with TLDR" was followed by another miss 6 of 19
+    # times. Eight words is enough to find the line.
     if not opening.lower().startswith("tldr"):
-        problems.append("it does not start with TLDR" + (" after the setup warning" if warning else ""))
+        first_words = " ".join(opening.split()[:8])
+        problems.append("it does not start with TLDR" + (" after the setup warning" if warning else "")
+                        + f" — it opens with \"{first_words}…\"; put \"TLDR: \" before that sentence")
     if text.count("\n") + 1 > MAX_LINES:
         problems.append(f"it is longer than {MAX_LINES} lines")
     if mostly_chinese(text):

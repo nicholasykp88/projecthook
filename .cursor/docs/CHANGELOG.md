@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.131
+
+**When a reply has no TLDR, the AI is shown the line it opened with, and two rules no longer push another line first.**
+
+- Measured on 2026-12-07 across 9 projects, 286 replies since Dec 6 counted the checker's way: 23 had no TLDR,
+  11 of them in organization; chat 8071bb10 missed 9 of 13 after 19:00, each one logged.
+- Cause one: 17 of the 23 opened with a summary sentence and no label ("The plan is written…", "I found the
+  cause…"). The note said only "does not start with TLDR"; the next reply missed again 6 of 19 times, against 15
+  of 242 after a good reply. `nudge-reply.py` now quotes the opening's first eight words and says to put
+  "TLDR: " before that sentence.
+- Cause two: 6 of the 23 opened with a line another rule asks for — "Stopping X. Starting Y." (4) or "Released:"
+  (2). `rules.mdc` "A topic change" puts that line in the first progress note; "After a release" says the reply
+  still opens with TLDR and the block goes at the end.
+- Not built: judging whether the opening sentence is a good TLDR — that reads words to infer meaning.
+- Suite: a reply opening "The plan is written: in requests…" → the note quotes eight words; the setup-warning case
+  quotes the line after the warning. Both fail on `.130`.
+
 ## 2026-11-25.130
 
 **When the AI offers one thing to type, it must check your limits first, and an option you turned down stays out.**
