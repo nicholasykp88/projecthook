@@ -517,15 +517,31 @@ def names_a_pick(prose: str, letters: set[str], options: list[str]) -> bool:
 # none written down — and each reply answered the newest message and broke an earlier limit. Every
 # understanding check fired on a code edit; a discussion had none.
 LIMITS_LINE = re.compile(r"^\W*limits:(.*)$", re.I | re.M)
+# **One thing to type is a proposal too.** Measured in firewall on 2026-12-07: the reader said "just save the
+# list" at 17:28, and three replies after it still ended "say `remove byteplus`" — one offer, no letters, no
+# `approve`, so nothing asked for the limits. Of 1,045 December replies, 119 ended with such an offer, 79 of them
+# with WORKFLOW.md not opened that turn.
+TYPED_OFFER = re.compile(r"\b(?:say|type)\s+\**[`\"“]([^`\"”\n]+)[`\"”]", re.I)
+NOT_AN_OFFER = re.compile(r"[A-Z][0-9]?|approve\w*", re.I)
+TURNED_DOWN = "; an option the reader turned down is a limit — write it, and do not offer it again"
+
+
+def offers_a_phrase(text: str) -> bool:
+    """Whether `What you do next:` offers a phrase to say or type, other than one letter or `approve`."""
+    steps = re.split(r"what you do next", FENCE.sub("", text), flags=re.I)
+    if len(steps) < 2:
+        return False
+    own_words = QUOTED.sub(lambda m: "" if TYPED_OFFER.search(m.group(0)) else m.group(0), steps[-1])
+    return any(not NOT_AN_OFFER.fullmatch(m.group(1).strip()) for m in TYPED_OFFER.finditer(own_words))
 
 
 def proposal_gaps(text: str, chat: str | None) -> list[str]:
-    """A reply with two or more options, or one asking for `approve`, needs `Limits:` written and WORKFLOW.md read."""
+    """A reply with options, a phrase to type, or asking for `approve` needs `Limits:` written and WORKFLOW.md read."""
     project = hookkit.ROOT
     if not hookkit.governed(project):
         return []
     options = {m.group(1) for m in OPTION_LINE.finditer(CODE.sub("", text))}
-    if len(options) < 2 and not asks_for_approve(text):
+    if len(options) < 2 and not asks_for_approve(text) and not offers_a_phrase(text):
         return []
     try:
         state = hookkit.state_path(project).read_text(errors="replace")
@@ -536,12 +552,12 @@ def proposal_gaps(text: str, chat: str | None) -> list[str]:
         return [
             "it proposes without the reader's limits written — under `## What I understood` in WORKFLOW.md write "
             "`Asked:` (the goal, their words) and `Limits:` (each thing they required or ruled out), then make every "
-            "option fit every limit, or say which limit blocks it"
+            "option fit every limit, or say which limit blocks it" + TURNED_DOWN
         ]
     if named_doc_opened(hookkit.STATE_FILE, chat) is False:
         return [
             "it proposes without WORKFLOW.md opened this turn — read the `Limits:` line, add any limit the reader "
-            "just gave, and check each option against it"
+            "just gave, and check each option against it" + TURNED_DOWN
         ]
     return []
 

@@ -1768,6 +1768,19 @@ assert any("Limits:" in g for g in mod.proposal_gaps('TLDR: rename "the chat tit
 assert not mod.asks_for_approve("TLDR: don't worry.\n“then type approve” was the old text.\n")
 assert any("words" in g for g in mod.plain_reply_gaps(quoting + "word " * 200, ""))
 assert not any("words" in g for g in mod.plain_reply_gaps("TLDR: plan\n" + "word " * 200 + "\n- type `approve`\n", ""))
+# One phrase to type under "What you do next" is a proposal; a letter, a quote of one, or a plain answer is not.
+offer = "TLDR: the list is saved.\nWhat you do next:\n- nothing, or say `remove byteplus` and I take it out\n"
+state.write_text("# s\n\n## What I understood\n\n- Asked: x\n- Limits: keep BytePlus\n")
+mod.named_doc_opened = lambda name, chat: False
+assert any("turned down" in g for g in mod.proposal_gaps(offer, None)), mod.proposal_gaps(offer, None)
+assert any("turned down" in g for g in mod.proposal_gaps(offer.replace("`remove byteplus`", '"remove byteplus"'), None))
+mod.named_doc_opened = lambda name, chat: name == "WORKFLOW.md"
+assert mod.proposal_gaps(offer, None) == [], mod.proposal_gaps(offer, None)
+mod.named_doc_opened = lambda name, chat: False
+assert mod.proposal_gaps("TLDR: two ways.\nWhat you do next:\n- type `B`\n", None) == []
+assert mod.proposal_gaps("TLDR: ok.\nWhat you do next:\n- nothing\n```\nsay `remove byteplus`\n```\n", None) == []
+assert mod.proposal_gaps('TLDR: fixed.\nWhat you do next:\n- nothing; the old reply said “say `remove byteplus`”\n', None) == []
+assert mod.proposal_gaps("TLDR: say `hi` to it.\nExample: Mina opens it → pong.\n", None) == []
 state.unlink()
 assert mod.proposal_gaps(proposal, None) == []
 print("ok")

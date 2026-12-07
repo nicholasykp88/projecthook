@@ -106,6 +106,8 @@ as a private note at your next tool call — follow it, and do not mention it. T
   `Asked:` the goal in their words, and `Limits:` each thing they required or ruled out. Open `WORKFLOW.md` in
   every turn that proposes, and add a new limit the turn it is given. Lead with the best answer that fits every
   limit; when none fits, say so once and name the limit that blocks it — do not offer what a limit rules out.
+  The reader's "no" or "just X" is a limit, written that turn; what it rules out is never offered again — not
+  even as one line to type under `What you do next:`.
 - **Risk — enforced.** One line: who does what, and what they see. No function, file or path names.
 - **A lost reader — enforced.** After "dont understand", "simple", "explain" or "give me an example": at most
   15 lines, no code names, one person doing one thing and what they see.

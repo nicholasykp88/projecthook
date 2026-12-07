@@ -3,6 +3,26 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.130
+
+**When the AI offers one thing to type, it must check your limits first, and an option you turned down stays out.**
+
+- Measured in firewall on 2026-12-07: the reader said "just save the list" at 17:28; the replies at 17:30, 17:35
+  and 17:36 still ended "say `remove byteplus`", until the reader asked "why you always ask me remove byteplus?".
+  The limit was written only at 17:43.
+- Root cause: `proposal_gaps()` saw a proposal only in two lettered options or a `type approve`. One phrase to
+  type under `What you do next:` was never checked. Of 1,045 December replies, 119 ended with such an offer, 79 of
+  them with WORKFLOW.md not opened that turn.
+- `nudge-reply.py`: `offers_a_phrase()` — a backticked or quoted phrase after `say`/`type` under
+  `What you do next:`, not a single letter or `approve`, not inside a code block or a quote of an offer — is a
+  proposal. Both limits notes now add: an option the reader turned down is a limit — write it, do not offer it again.
+- `rules.mdc` "Goal and limits": the reader's "no" or "just X" is a limit written that turn, and what it rules out
+  is never offered again, not even as one line to type.
+- Not built: comparing the offered words with the `Limits:` text. That reads words to infer intent, the kind of
+  guard this kit deletes ("Delete rather than sharpen" in `AGENTS.md`).
+- Suite: offer, WORKFLOW.md not opened → note (backticks or quotes); opened with limits → none; `type B`, a fenced
+  or quoted offer, a plain answer → none. Live: the real firewall replies at 17:30, 17:35, 17:36 → note each.
+
 ## 2026-11-25.129
 
 **After you approve, the AI is reminded while it works that the job ends with the SVN commit and the deploy.**
