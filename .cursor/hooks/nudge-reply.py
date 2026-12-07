@@ -12,7 +12,7 @@ The rules it enforces, all from `.cursor/rules/rules.mdc`:
    a reply that still opens with them is told to drop them.
 2. **Short** — over `MAX_LINES` and it is a wall of text, which is the reader's standing complaint; over
    `MAX_WORDS + WORD_MARGIN` and it reads like a report, not like a person talking (a plan asking for `approve`
-   is exempt).
+   has its own line, `PLAN_MAX_WORDS`).
 3. **No unverified claim** — a reply that says it verified something, in a turn that ran no command.
 4. **English** — a reply whose prose is mostly Chinese (`CHINESE_SHARE`).
 5. **Ledger docs for history / wiring / blueprint asks** — when the reader asks what changed or what shipped,
@@ -438,14 +438,18 @@ FENCE = re.compile(r"```.*?```", re.S)
 TICKED = re.compile(r"`[^`\s]+`")
 # **A reply says it the way a person would, out loud.** The reader: "explaination need to be like human oral
 # language. now too wordy." Measured in organization: median reply 236 words; 248 of 327 ordinary replies were over
-# 150. A plan that asks for `approve` must show the whole plan (rule 4), so only the 70-line cap holds it.
+# 150.
 MAX_WORDS = 150
+# **A plan is held too.** `.100` let a plan asking for `approve` run to the 70-line cap. Measured on 2026-12-07
+# across 8 projects: 326 plan replies, median 214 words, 130 over 250, the longest 914. The whole plan is already
+# in `WORKFLOW.md` (rule 4), so the reply shows one line each for the ask, the change and the edge cases.
+PLAN_MAX_WORDS = 250
 # **The aim is 150; a few words over cost no turn.** The AI cannot count its words while writing, so it follows the
 # shape in `rules.mdc` instead. Measured after `.101` made the count honest: the misses were 165, 175, 181 and 214
 # words — each sent back for a whole turn. Only a reply past the margin is.
 WORD_MARGIN = 30
-REPLY_SHAPE = ("TLDR in 2 sentences, Example in 1–2, at most 4 short lines, Risk in 1, then what to do next; "
-               f"aim for {MAX_WORDS} words outside code blocks")
+REPLY_SHAPE = ("copy the model reply under \"The shape\" in the reply rules — TLDR in 2 sentences, Example in 1–2, "
+               f"at most 4 short lines, then what to do next; aim for {MAX_WORDS} words outside code blocks")
 PLAN_REPLY = re.compile(r"\btype\s+[`*]*approve\b", re.I)
 # **A quoted ask is not an ask.** Measured: two replies that described the `.110` fix quoted "My pick: then type
 # approve" and were judged plans — a Limits note for a reply that proposed nothing. Of 374 real replies holding
@@ -582,8 +586,8 @@ def kit_note_gaps(text: str, chat: str | None) -> list[str]:
 
 
 def plain_reply_gaps(text: str, ask: str) -> list[str]:
-    """Code names on the Risk line; over `MAX_WORDS + WORD_MARGIN` outside code blocks unless it is a plan asking
-    for `approve`;
+    """Code names on the Risk line; over `MAX_WORDS + WORD_MARGIN` outside code blocks, or over `PLAN_MAX_WORDS`
+    for a plan asking for `approve`;
     and, after the reader says they are lost, a long or code-heavy reply.
 
     **Only where it can be measured.** "Plain English" cannot be judged from words — `.80` tried and nudged good
@@ -606,7 +610,11 @@ def plain_reply_gaps(text: str, ask: str) -> list[str]:
                 gaps.append(f"its {label} line uses code words ({', '.join(names[:3])}) — say it in plain words: "
                             "who does what, and what they see")
     words = sum(len(line.split()) for line in after_setup(stripped_content_lines(prose)))
-    if words > MAX_WORDS + WORD_MARGIN and not asks_for_approve(text):
+    if asks_for_approve(text):
+        if words > PLAN_MAX_WORDS:
+            gaps.append(f"it is a plan with {words} words — keep it under {PLAN_MAX_WORDS}: one line each for the "
+                        "ask, the change and the edge cases; the whole plan is in WORKFLOW.md")
+    elif words > MAX_WORDS + WORD_MARGIN:
         gaps.append(f"it has {words} words — use the shape: {REPLY_SHAPE}")
     if ask and not ask.startswith("Your last reply broke") and LOST_ASK.search(ask):
         count = sum(1 for line in prose.splitlines() if line.strip())

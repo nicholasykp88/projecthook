@@ -1687,12 +1687,14 @@ assert mod.plain_reply_gaps("TLDR: x\nExample: see static/chat.js\n", "simple ex
 short = "TLDR: x\nExample: Nicholas sees `cust123 · Mina`.\n```\n" + "block\n" * 20 + "```\n"
 assert not mod.plain_reply_gaps(short, "give me the example"), mod.plain_reply_gaps(short, "give me the example")
 # Spoken length: aim for 150 words outside code blocks and the setup warning, sent back past 180; a plan asking
-# for approve is exempt.
+# for approve is sent back past 250.
 at_cap = "TLDR: x\n" + "word " * 178
 assert not mod.plain_reply_gaps(at_cap, ""), mod.plain_reply_gaps(at_cap, "")
 over = mod.plain_reply_gaps(at_cap + "more", "")
-assert any("181 words" in gap and "Example in 1–2" in gap and "aim for 150" in gap for gap in over), over
-assert not mod.plain_reply_gaps("TLDR: plan\n" + "word " * 300 + "\nWhat you do next:\n- type `approve`\n", "")
+assert any("181 words" in gap and "model reply" in gap and "aim for 150" in gap for gap in over), over
+long_plan = mod.plain_reply_gaps("TLDR: plan\n" + "word " * 300 + "\nWhat you do next:\n- type `approve`\n", "")
+assert any("plan with" in gap and "under 250" in gap and "WORKFLOW.md" in gap for gap in long_plan), long_plan
+assert not mod.plain_reply_gaps("TLDR: plan\n" + "word " * 230 + "\nWhat you do next:\n- type `approve`\n", "")
 assert not mod.plain_reply_gaps("TLDR: done\n```\nReleased: x\n" + "word " * 300 + "\n```\n", "")
 assert mod.plain_reply_gaps("TLDR: x\nyou approved it earlier\n" + "word " * 200, "")
 assert not mod.plain_reply_gaps("⚠ SETUP NOT FINISHED: " + "word " * 200 + "\n\nTLDR: x\n", "")

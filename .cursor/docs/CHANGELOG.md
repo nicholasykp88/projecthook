@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.128
+
+**Every AI now has one finished short reply to copy, and a plan asking for `approve` is held to 250 words.**
+
+- Measured on 2026-12-07 across 8 projects, 1,022 final replies since Dec 1: the average ran 180–294 words against
+  an aim of 150; after an over-long reply the next was still over-long 229 of 306 times; firewall left out the
+  Example on line 2 in 65 of 139 replies. The private note was arriving and changing little.
+- Cause one: the rules described the shape and never showed one. `rules.mdc` "The shape" now opens with a model
+  reply — a person doing one thing and what they see — and the word note points at it.
+- Cause two: `.100` let a plan run to the 70-line cap. 326 plan replies: median 214 words, 130 over 250, the
+  longest 914 (firewall, today). `PLAN_MAX_WORDS = 250`; the whole plan is already in `WORKFLOW.md`.
+- The `Risk:` line is only for a risk the change cannot cover — the reader: "dont always tell me risk if you
+  solution doesnt covers it". Any other gap is fixed, not listed.
+- Left open, on purpose: the first long reply is still shown before the note reaches the AI. Only a visible redo
+  closes that, and the reader ruled it out in `.122`.
+- Suite: the two "a 300-word plan passes" checks now expect a note; a 230-word plan passes.
+
 ## 2026-11-25.127
 
 **A harmless command that only mentions the approval line is now a question for you, not a refusal.**

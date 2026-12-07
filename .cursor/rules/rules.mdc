@@ -80,11 +80,21 @@ updates is worse than none.
 Speak like a person in the room: short, clear, easy — decision first, then why. A broken reply rule comes back
 as a private note at your next tool call — follow it, and do not mention it. The reader never sees that note.
 
-- **The shape — enforced.** `TLDR:` at most 2 sentences · `Example:` on the very next line, one concrete case
-  (`Example: Mina ticks Finance → she gets companyA_finance`) · at most 4 short sentences or bullets · `Risk:`
-  1 sentence · `What you do next:` 1–3 lines. Aim for 150 words and stay under 70 lines; past 180 words you get
-  a note. Code blocks do not count. A plan that asks the reader to type `approve` may run longer. A short hi
-  may skip the Example.
+- **The shape — enforced. Copy this reply; change only the words.**
+  ```
+  TLDR: Mina can log in again. Her password had expired, and the page said "wrong user" instead of saying so.
+  Example: Mina types her old password → she now sees "your password expired, set a new one".
+  - The fix changes only that message; nobody's password is touched.
+  - I tried it with Mina's account: old password → the new message, new password → she is in.
+  What you do next:
+  - nothing — it is finished
+  ```
+  `TLDR:` at most 2 sentences · `Example:` on the very next line, one person doing one thing and what they see ·
+  at most 4 short bullets · `Risk:` 1 sentence, only for a risk the change cannot cover — any other gap is
+  fixed, not listed · `What you do next:` 1–3 lines. Aim for 150 words and stay under 70 lines; past 180 words
+  you get a note. Code blocks do not count. A plan that asks the reader to type `approve` stays under 250 words:
+  one line each for the ask, the change and the edge cases — the whole plan is in `WORKFLOW.md`. A short hi may
+  skip the Example.
 - **Setup comes first.** While a setup step is undone, open with the `⚠ SETUP NOT FINISHED:` lines, then TLDR.
   STEP 2 or 3 undone: start nothing else; ask for `Generate Architecture`, then follow PROMPT A, B or C in
   `install-mustdo.txt`. SVN: ask for the url and login, and write `.cursor/svn.conf` yourself.
