@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import hookkit
 
@@ -90,7 +91,8 @@ def main() -> int:
         hookkit.journal_line(chat, "Search", pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
         record_code_written_by_shell(chat)
-    told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat), shown_note_for_agent(chat)) if note]
+    told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat), shown_note_for_agent(chat),
+                              release_note_for_agent(chat)) if note]
     if told:
         print(json.dumps({"permission": "allow", "additional_context": "\n\n".join(told)}))
         return 0
@@ -126,6 +128,39 @@ def kit_note_for_agent(chat: str | None) -> str:
                 "`- restart the agent or open a new chat` — the open chat still holds the old rules.")
     return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
             "the reader updates the kit; do not run the update yourself.")
+
+
+EDIT_TOOLS = {"Write", "StrReplace", "Edit"}
+RELEASE_NOTE = ("This approved change ends with its release in this turn: commit with "
+                "`python3 .cursor/hooks/svn.py commit` and deploy, then the Released block. Do not hand the commit or "
+                "the deploy to the reader. Stop early only for something only the reader can give, and say what.")
+
+
+def release_note_for_agent(chat: str | None) -> str:
+    """Once per turn, after a code edit in an approved project, the reminder that the turn ends with the release.
+
+    **The release gate forces the commit, but only once a release starts.** Measured in organization on
+    2026-12-07: approve at 17:57, code done, a reply with no release attempt; at 18:01, after the reader asked
+    "have you deploy and release?", the gate refused once for SVN, and r160 shipped at 18:02. Said here, while the
+    agent still works — a note from `nudge-reply.py` would arrive after the reader had read the reply.
+    """
+    entries = hookkit.journal_entries(chat) or []
+    if any(tool == "ReleaseNoteSent" for tool, _ in entries):
+        return ""
+    for tool, detail_text in entries:
+        if tool not in EDIT_TOOLS:
+            continue
+        path = Path(detail_text)
+        if path.suffix.lower() not in hookkit.CODE_SCAN_SUFFIXES or ".cursor" in path.parts:
+            continue
+        project = hookkit.owning_project(path)
+        if project is None:
+            continue
+        word = hookkit.read_state(project).get("approved", "").lower().split()
+        if word and word[0] == "yes":
+            hookkit.journal_line(chat, "ReleaseNoteSent", "")
+            return RELEASE_NOTE
+    return ""
 
 
 def shown_note_for_agent(chat: str | None) -> str:

@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.129
+
+**After you approve, the AI is reminded while it works that the job ends with the SVN commit and the deploy.**
+
+- Measured on 2026-12-07 across 8 projects: 163 December turns with `approve` and code. 37 asked `approve` again
+  (plan changed), 119 committed in the same turn, 7 did not: 5 for a reason (a secret from the reader, a planned
+  split, a choice), and 2 in organization truly stopped — today's ending "say `svn` when you want it committed".
+- The log of today's case: approve 17:57, code done, no release attempt; at 18:01, after the reader asked "have you
+  deploy and release?", the release gate refused once for SVN, and r160 shipped at 18:02. The commit was already
+  forced once a release starts — what was missing is anything telling the AI to start it.
+- `read-journal.py`: the first product-code edit in an approved project gets the reminder as `additional_context`,
+  once per turn, before the reply — not a note after it. It allows stopping only for something only the reader
+  can give.
+- Dropped from the plan the reader picked: an install check that `AGENTS.md` names the commit. It would not have
+  changed today; the gate already names it.
+- Suite: approved code edit → told once; second edit → not again; unapproved code or a document edit → nothing.
+
 ## 2026-11-25.128
 
 **Every AI now has one finished short reply to copy, and a plan asking for `approve` is held to 250 words.**

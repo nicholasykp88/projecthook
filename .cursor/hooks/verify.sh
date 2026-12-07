@@ -1593,6 +1593,38 @@ else
 fi
 rm -rf "$PROBE/gov2" "$PROBE/gov3"
 
+# **An approved code edit is told, while the agent works, that the turn ends with the release.** Measured in
+# organization (2026-12-07): code done after approve, a reply with no release attempt, shipped only once asked.
+mkdir -p "$PROBE/gov4/.cursor/docs" "$PROBE/gov4/lib" "$PROBE/gov5/.cursor/docs" "$PROBE/gov5/lib"
+printf '# Workflow state\n\nPhase: BUILD\nTask: t\nApproved: yes\nNext: n\n' > "$PROBE/gov4/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov5/.cursor/docs/WORKFLOW.md"
+if ( cd "$KIT" && python3 - "$PROBE" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+probe = Path(sys.argv[1])
+journal = Path("reads.log")
+def edit(path):
+    payload = {"tool_name": "StrReplace", "tool_input": {"path": str(path)}}
+    run = subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
+    return json.loads(run.stdout).get("additional_context", "") if run.stdout.strip() else ""
+journal.write_text("")
+assert edit(probe / "gov4/.cursor/docs/FLOW.md") == ""
+assert edit(probe / "gov5/lib/m.py") == ""
+told = edit(probe / "gov4/lib/n.py")
+assert "svn.py commit" in told and "Do not hand" in told, told
+assert "svn.py commit" not in edit(probe / "gov4/lib/o.py")
+journal.write_text("")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s once\n' "an approved code edit is told to release"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "an approved code edit is told to release"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$PROBE/gov4" "$PROBE/gov5"
+
 # **The journal keeps the whole command.** Measured in organization: `install.sh --force` sat past character
 # 400 of a version-checking command, the journal kept the cut line, and the reply checker said it never ran.
 if ( cd "$KIT" && python3 - <<'PY'
