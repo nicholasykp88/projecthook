@@ -3,6 +3,22 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.134
+
+**A field with a label in brackets — `- Read (2nd): …` — is that field, so correcting it no longer voids `approve`.**
+
+- organization `decisions.log` 00:23:56: "The plan … changed after you approved it" — chat 194fc28c had only
+  rewritten its `Read:` and `Read (2nd):` lines. `EVIDENCE_LINE` and `field_pairs()` needed the colon right after the
+  name, so the labelled line was plan, not evidence, and the reader typed `approve` again at 00:24.
+- The saved chats hold 13 labelled fields: `Read (code)`, `Docs (2nd)` ×2, `Read (2nd)`, `Read (date)`,
+  `Searched (earlier)`, `Tested (wrap fix)`, `Log (after deploy)`, `Security (added)`, `Security (2)`, `Reused (2)`,
+  `Traces (12 modules)`.
+- `hookkit.FIELD_LABEL`, one pattern, used by `field_pairs`, `TRACES_LINE`, `EVIDENCE_LINE`, `PLAN_FIELD_NAMED`
+  and the three `Approved` patterns. The last three are widened in the same change because `field_pairs` now reads
+  `Approved (by me): yes` as approval; both guards refuse it.
+- Suite: 6 new checks; 3 fail on `.133` (`Approved (by me): yes` by edit allowed, `Traces (12 modules):` not
+  read, `Read (2nd):` corrected → plan changed).
+
 ## 2026-11-25.133
 
 **A plan is written from the design documents: writing its lines is refused until they are opened that turn.**

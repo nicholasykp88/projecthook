@@ -184,7 +184,7 @@ def approved_by_this_edit(project: Path, payload: dict, path: Path) -> bool:
         return False
     # **A comment after `yes` must not hide the approval being written.** The end-of-line anchor allowed
     # `Approved: yes  # ok` through, which is a one-comment bypass of the rule the kit rests on.
-    return bool(re.search(r"^\s*Approved:\s*yes(?:\s.*)?$", new_text, re.M | re.I))
+    return bool(re.search(r"^\s*[-*+]?\s*Approved" + hookkit.FIELD_LABEL + r"\s*yes(?:\s.*)?$", new_text, re.M | re.I))
 
 
 # **The reader's approval is a word they type, and it is spent when used.** Measured: requiring an editor
@@ -250,7 +250,7 @@ def approved_chat(project: Path) -> str | None:
 # new `approve`, because the gate only asked whether the line said `yes`. These fields are evidence written
 # while the work runs, not the plan, so filling them in does not need a second word.
 EVIDENCE_FIELDS = ("read", "searched", "docs", "docs unchanged because", "tested", "log")
-EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")\s*:", re.I)
+EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")" + hookkit.FIELD_LABEL, re.I)
 
 
 def plan_fingerprint(text: str) -> str:
@@ -293,7 +293,7 @@ def text_after_edit(path: Path, payload: dict) -> str | None:
 
 # **A shell command that grants approval.** Two facts are required, not one, because text alone cannot
 # tell a write from a read: `grep "Approved: yes" WORKFLOW.md` is inspection and must pass.
-APPROVED_YES = re.compile(r"Approved:\s*yes", re.I)
+APPROVED_YES = re.compile(r"Approved" + hookkit.FIELD_LABEL + r"\s*yes", re.I)
 WRITES_SOMETHING = re.compile(
     r"(?:>>?(?!=)|\bsed\s+-i|\btee\b|\btruncate\b|\bdd\b|\bperl\s+-pi"
     r"|open\([^)]*['\"]w|\.write\(|\bPath\([^)]*\)\.write_text"
@@ -307,7 +307,7 @@ WRITES_SOMETHING = re.compile(
 # "s/Approved: no/Approved: $W/" WORKFLOW.md` wrote the approval while containing no `yes` at all. Reading
 # the field never assigns a variable, and revoking it (`s/yes/no/`) never does either — so both stay
 # allowed while this is refused.
-APPROVED_FIELD = re.compile(r"Approved\s*:", re.I)
+APPROVED_FIELD = re.compile(r"Approved" + hookkit.FIELD_LABEL, re.I)
 # **An interpreter handed an inline program.** Measured: `lua -e` and `php -r` wrote the field while every
 # API name in `WRITES_SOMETHING` missed them. Enumerating languages is the wrong shape, so this names the
 # *flag*: `python3 -c`, `node -e`, `php -r`, `lua -e`, `ruby -e`, `perl -e`, `awk '…'` all take a program
@@ -627,7 +627,7 @@ def unopened_documents(payload: dict, project: Path, target: Path) -> list[str]:
 # of. `Asked:` and `Limits:` are not: they are written before choices are offered. The evidence lines are filled in
 # after approval.
 PLAN_FIELDS = ("reused", "new because", "security", "cause", "edge", "depends", "traces")
-PLAN_FIELD_NAMED = re.compile(r"\b(?:" + "|".join(PLAN_FIELDS) + r")\s*:", re.I)
+PLAN_FIELD_NAMED = re.compile(r"\b(?:" + "|".join(PLAN_FIELDS) + r")" + hookkit.FIELD_LABEL, re.I)
 STATE_FILE_NAMED = re.compile(r"[\w./~-]*" + re.escape(hookkit.STATE_FILE))
 
 

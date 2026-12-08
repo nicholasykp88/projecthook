@@ -224,6 +224,13 @@ def owning_project(path: Path) -> Path | None:
     return None
 
 
+# **A field may carry a label in brackets, and it is still that field.** Measured in organization on 2026-12-09:
+# `- Read (2nd): …` was neither evidence nor a `Read:` claim, so correcting it voided the reader's `approve` at
+# 00:23 and they typed it again at 00:24; the saved chats hold 13 such labels (`Docs (2nd)`, `Tested (wrap fix)`,
+# `Traces (12 modules)` …). Every pattern that finds a field by name puts this between the name and the colon.
+FIELD_LABEL = r"(?:\s*\([^()\n]*\))?\s*:"
+
+
 def field_pairs(text: str) -> list[tuple[str, str]]:
     """Every `Field: value` line in `text`, as (lower-cased name, value), in order.
 
@@ -239,7 +246,7 @@ def field_pairs(text: str) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     for line in text.splitlines():
         bulleted = line.strip().lstrip("-*+ ").strip()
-        match = re.match(r"^([A-Za-z][A-Za-z ]*?)\s*:\s*(.*?)\s*$", bulleted)
+        match = re.match(r"^([A-Za-z][A-Za-z ]*?)" + FIELD_LABEL + r"\s*(.*?)\s*$", bulleted)
         if match:
             pairs.append((match.group(1).strip().lower(), match.group(2)))
     return pairs
@@ -330,7 +337,7 @@ def section(text: str, heading: str) -> str:
 # **The plan names the FLOW.md traces it touches.** Measured in organization: a release was accepted when a
 # changed file was in *any* trace's `Involved:` line, so the chat files sat under trace 16b and trace 1 "Send a
 # chat message" never got a list (4 of 20 traces had one). `Traces: 1, 16b` ties the change to its features.
-TRACES_LINE = re.compile(r"^\W*traces:(.*)$", re.I | re.M)
+TRACES_LINE = re.compile(r"^\W*traces" + FIELD_LABEL + r"(.*)$", re.I | re.M)
 TRACE_ID = re.compile(r"\b\d+[a-z]?\b")
 
 

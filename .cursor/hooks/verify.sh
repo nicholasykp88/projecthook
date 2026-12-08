@@ -2411,6 +2411,33 @@ rm -f "$NODOC/.cursor/docs/ARCHITECTURE.md" "$NODOC/.cursor/docs/FLOW.md" "$NODO
 KITDIR="$NODOC/.cursor/hooks" check "no design documents kept -> plan allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$NODOC/.cursor/docs/WORKFLOW.md\",\"old_string\":\"- Traces: none because test\",\"new_string\":\"- Edge: x\"}}"
 
+# **A labelled field is that field.** Measured in organization on 2026-12-09: correcting `- Read (2nd): …` after
+# `approve` was read as a changed plan, and the reader typed `approve` a second time.
+LBL="$PROBE/labelgate"
+command cp -a "$READGATE" "$LBL"
+LB_HOOKS="$LBL/.cursor/hooks"
+LB_STATE="$LBL/.cursor/docs/WORKFLOW.md"
+sed_i 's/^Approved: yes/Approved: no/' "$LB_STATE"
+printf -- '- Read (2nd): ARCHITECTURE.md invariants\n- Traces (12 modules): 1\n' >> "$LB_STATE"
+sed_i '/^- Traces: none because test$/d' "$LB_STATE"
+rm -f "$LB_HOOKS/.approval.json"
+lb_code() { KITDIR="$LB_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$LBL/cart.py\"}}"; }
+KITDIR="$LB_HOOKS" check "Approved (by me): yes by edit, no word -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$LB_STATE\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved (by me): yes\"}}"
+KITDIR="$LB_HOOKS" check "Approved (by me): yes by shell -> refused" deny gate-understanding.py \
+  "{\"command\":\"sed -i 's/Approved: no/Approved (by me): yes/' $LB_STATE\"}"
+printf '{"prompt": "approve"}' | python3 "$LB_HOOKS/remember-prompt.py" >/dev/null 2>&1
+KITDIR="$LB_HOOKS" check "labelled plan: the approved line is set" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$LB_STATE\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+sed_i 's/^Approved: no/Approved: yes/' "$LB_STATE"
+printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$LBL" "$LBL" > "$LB_HOOKS/reads.log"
+lb_code "Traces (12 modules): read as Traces -> code allowed" allow
+sed_i 's/^- Read (2nd): ARCHITECTURE.md invariants$/- Read (2nd): ARCHITECTURE.md — invariants 1, 2/' "$LB_STATE"
+lb_code "Read (2nd): corrected after approve -> same plan" allow
+printf -- '- Edge (2nd): `empty cart` -> nothing saved\n' >> "$LB_STATE"
+lb_code "Edge (2nd): added after approve -> plan changed" deny
+
 # **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a restart, so
 # `Approved: yes` from 2026-11-28 still matched its plan on 2026-12-01, and a new chat could edit code on it.
 CHATGATE="$PROBE/chatgate"
