@@ -195,6 +195,7 @@ Then write the documents, replacing every <!-- TODO: -->:
    Asked: build the architecture, flow and facts documents for this project
    Reused: .cursor/hooks/README.md — it documents how the kit itself works
    Security: none because only documents are written
+   Cause: none because only documents are written
    Edge: none because only documents are written
    Depends: none because only documents are written
    Read: ARCHITECTURE.md — the sections I wrote; FLOW.md — the traces I wrote
@@ -226,6 +227,7 @@ Then fill "## What I understood" in WORKFLOW.md:
   Asked: start this project
   New because: nothing exists yet
   Security: none because only documents are written
+  Cause: none because only documents are written
   Edge: none because only documents are written
   Depends: none because only documents are written
   Read: ARCHITECTURE.md — the sections I wrote; FLOW.md — the traces I wrote

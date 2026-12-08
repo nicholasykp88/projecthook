@@ -1099,6 +1099,7 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
             "    Asked: what the reader wants, in plain words\n"
             "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
             "    Security: <what the change exposes and how it is handled>, or Security: none because <reason>\n"
+            "    Cause: <why the fault happens> — shown by <the log line or command>, or Cause: none because <not a fault>\n"
             "    Edge: `<a risky case>` → <what must happen>, one line each, or Edge: none because <reason>\n"
             "    Depends: `<name>` → used by <places>; still ok because <why>, or Depends: none because <reason>\n"
             "    Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>\n"
@@ -1106,7 +1107,7 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
             "    Docs: <the document this change writes>, or Docs unchanged because: <reason>\n"
             "    Traces: <the FLOW.md trace numbers this change touches>, or Traces: none because <reason>",
             f"Edit blocked: the 'What I understood' section of {where} is missing, empty or still the "
-            "placeholder. It needs `Asked:`, `Reused:` or `New because:`, `Security:`, `Edge:`, `Depends:` "
+            "placeholder. It needs `Asked:`, `Reused:` or `New because:`, `Security:`, `Cause:`, `Edge:`, `Depends:` "
             "(who else uses this and why they still work), `Read:` naming a section of each design document, "
             "`Searched:` naming the words you searched for, and "
             "`Docs:` saying what you wrote there (or "
@@ -1269,6 +1270,29 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
             "change exposes and how it is handled — input checked, permission enforced, no secret in code — "
             "or `Security: none because <reason>`. Show the reader the updated plan; a changed plan needs "
             "their `approve` again.",
+        ))
+
+    # **A fix names its cause and what showed it.** The reader picked "cause first": a fix guessed from the code
+    # passed every other line of the plan. Read with `state_fields`, not `plan_line_stated`, whose substring test
+    # finds `cause:` inside `New because:`. Only `shown by` is checked — whether the evidence is right is the
+    # reader's to judge; `gate-release.py` then wants a test that failed before the fix.
+    causes = [claim for claim in hookkit.state_fields(project, "cause") if not hookkit.is_skeleton(claim)]
+    unshown = [claim for claim in causes
+               if not claim.lower().startswith("none because") and "shown by" not in claim.lower()]
+    if not causes:
+        problems.append((
+            f"`{where}` does not say what causes the fault. The AI must add a `Cause:` line to the plan and "
+            "show it to you before you approve.",
+            f"Edit blocked: the restatement in {where} has no `Cause:` line. Add "
+            "`Cause: <why the fault happens> — shown by <the log line or command that showed it>`, or "
+            "`Cause: none because <this is not a fault — e.g. a new feature>`. Show the reader the updated "
+            "plan; a changed plan needs their `approve` again.",
+        ))
+    elif unshown:
+        problems.append((
+            f"`{where}` names a cause but not what showed it.",
+            f"Edit blocked: `Cause: {unshown[0]}` has no `shown by`. Reproduce the fault, then write "
+            "`Cause: <why> — shown by <the log line or command>`. A cause nobody has seen is a guess.",
         ))
 
     # **The plan names its risky cases, and `gate-release.py` holds the restart until each is tested.**

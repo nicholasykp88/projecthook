@@ -601,6 +601,24 @@ def untested_edges(project: Path) -> list[str]:
     return problems
 
 
+def unproven_fix(project: Path) -> bool:
+    """Whether the plan names a fault's cause but no `Tested:` line of this task shows `before:` and `after:`.
+
+    `Cause: none because …` is not a fix and passes. The `### Last release` block is stripped first, so the
+    previous release's before/after cannot prove this one.
+    """
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return False
+    causes = [claim for claim in hookkit.field_lines(text, "cause") if not hookkit.is_skeleton(claim)]
+    if all(claim.lower().startswith("none because") for claim in causes):
+        return False
+    this_task = hookkit.RELEASE_BLOCK.sub("", text)
+    return not any("before:" in line.lower() and "after:" in line.lower()
+                   for line in hookkit.field_lines(this_task, "tested"))
+
+
 def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     """Allow or deny, with a sentence saying what is missing.
 
@@ -846,6 +864,19 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
                 f"Deploy blocked: the plan's `Edge:` cases {listed} appear in no `Tested:` line. Test each one — "
                 "make the save fail, send the empty input, sign in as the refused user — and record it as "
                 "`Tested: <case>: <command> -> <result>`. Write the line only after running it."
+            ),
+        }
+
+    # **A fix is proven by a test that failed before it.** The reader picked "test first": a `Tested:` line
+    # that only passes cannot tell a fix from a test that never reached the fault.
+    if unproven_fix(project):
+        return {
+            "permission": "deny",
+            "user_message": f"{where} names a fault's cause, but no test shows it failing before the fix.",
+            "agent_message": (
+                "Deploy blocked: the plan has a `Cause:`, and no `Tested:` line of this task holds both "
+                "`before:` and `after:`. Run the test on the code without the fix, then with it, and write "
+                "`Tested: `<case>` -> before: FAIL; after: PASS`. Write the line only after running both."
             ),
         }
 

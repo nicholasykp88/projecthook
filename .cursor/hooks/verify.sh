@@ -148,7 +148,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Edge: none because it is a test fixture\n- Depends: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Cause: none because it is a test fixture\n- Edge: none because it is a test fixture\n- Depends: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
 path.write_text(text)
 PY
 # **The approval line is the reader's.** Measured: a session asked to *discuss* a ticket wrote
@@ -158,7 +158,7 @@ python3 - "$PROBE/gov/.cursor/docs/WORKFLOW.md" <<'PY'
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
-text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Edge: none because it is a test fixture\n- Depends: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
+text = path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Cause: none because it is a test fixture\n- Edge: none because it is a test fixture\n- Depends: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants")
 path.write_text(text)
 PY
 check "the agent setting Approved: yes -> refused" deny gate-understanding.py \
@@ -416,6 +416,21 @@ check "a restatement with no Security line -> refused" deny gate-understanding.p
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 sed_i 's/`alertFor`\./`alertFor` Security: none because it is a test fixture./' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
 check "'Security: none because …' -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+
+# **A fix names its cause and what showed it.** The reader picked "cause first". The restatement still holds
+# `New because:`, so the refusal also proves `because:` is not read as a `Cause:` line.
+sed_i 's/^- Cause: none because it is a test fixture$/- cause not written/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "a restatement with no Cause line -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+sed_i 's/^- cause not written$/- Cause: the total is rounded twice/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "a Cause with no 'shown by' -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+sed_i 's/^- Cause: the total is rounded twice$/- Cause: the total is rounded twice — shown by the log line total=10.01/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "a Cause shown by a log line -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
+sed_i 's/^- Cause: the total is rounded twice — shown by the log line total=10.01$/- Cause: none because it is a test fixture/' "$PROBE/gov/.cursor/docs/WORKFLOW.md"
+check "'Cause: none because …' -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/gov/sub/x.py\"}}"
 
 # **The plan names its risky cases.** Measured in organization release 211: the risk was noticed and never
@@ -726,6 +741,7 @@ Next: deploy
 ## What I understood
 
 - a real restatement, so only the doc check can refuse this deploy\n- Reused: the fixture's own helper\n- Security: none because test
+- Cause: none because test
 - Edge: none because test
 - Depends: none because test
 - Traces: none because test
@@ -802,6 +818,30 @@ check "an Edge line with no backticked case -> refused" deny gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
 D=$(docs_project docs-edge-template $'Edge: `<a risky case>` → <what must happen>\nTested: x -> ok')
 check "the template's placeholder is no case -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
+# **A fix ships only with a test that failed before it.** The reader picked "test first". The fixture's own
+# `Cause: none because test` comes first, so each case also proves one real cause outweighs a `none`.
+D=$(docs_project docs-cause-untested $'Cause: rounded twice — shown by total=10.01\nTested: rounding -> PASS')
+cause_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$D")" | python3 "$KIT/gate-release.py" 2>&1)"
+if grep -q '"permission": "deny"' <<< "$cause_out" && grep -q 'holds both' <<< "$cause_out"; then
+  printf '  PASS  %-46s refused, before/after named\n' "a Cause, no before/after"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a Cause, no before/after" "$(head -c 200 <<< "$cause_out")"
+  FAIL=$((FAIL + 1))
+fi
+D=$(docs_project docs-cause-old $'Cause: rounded twice — shown by total=10.01\n\n### Last release (x)\n- Tested: `rounding` -> before: FAIL; after: PASS')
+cause_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$D")" | python3 "$KIT/gate-release.py" 2>&1)"
+if grep -q '"permission": "deny"' <<< "$cause_out" && grep -q 'holds both' <<< "$cause_out"; then
+  printf '  PASS  %-46s refused\n' "before/after only in the last release"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "before/after only in the last release" "$(head -c 200 <<< "$cause_out")"
+  FAIL=$((FAIL + 1))
+fi
+D=$(docs_project docs-cause-proven $'Cause: rounded twice — shown by total=10.01\nTested: `rounding` -> before: FAIL; after: PASS')
+check "a Cause with before/after -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
 
 # Measured: release 176 shipped at VERIFY with no browser test. This is that exact shape, and it must
@@ -2004,6 +2044,7 @@ Release: 2026-01-01-1
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Cause: none because test
 - Edge: none because test
 - Depends: none because test
 - Traces: none because test
@@ -2050,6 +2091,7 @@ Next: -
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Cause: none because test
 - Edge: none because test
 - Depends: none because test
 - Traces: none because test
@@ -2143,6 +2185,7 @@ Next: -
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Cause: none because test
 - Edge: none because test
 - Depends: none because test
 - Traces: none because test
@@ -2711,7 +2754,7 @@ printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. x\n' > "$CGR/.
 printf '# f\n\n## Traces\n\n1. x\n' > "$CGR/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$CGR/.cursor/docs/AGENTS.md"
 printf '# Changelog\n\n## 2026-01-01.1\n\n- something\n' > "$CGR/.cursor/docs/CHANGELOG.md"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: nothing\n- Security: none because test\n- Cause: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' > "$CGR/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$CGR" >/dev/null 2>&1
 KITDIR="$CGR/.cursor/hooks" check "a changelog kept, not named in Read: -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$CGR/app.py\"}}"
@@ -2739,7 +2782,7 @@ KITDIR=""
 # for one.
 HARD="$PROBE/hard"
 mkdir -p "$HARD/.cursor/docs"
-printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: IMPLEMENT\nTask: t\nApproved: yes\nNext: -\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Cause: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n' > "$HARD/.cursor/docs/WORKFLOW.md"
 printf '# f\n\n## Traces\n\n1. x\n' > "$HARD/.cursor/docs/FLOW.md"
 mkdir -p "$HARD/.cursor/docs/ARCHITECTURE.md"
 "$KIT/install.sh" "$HARD" >/dev/null 2>&1
@@ -2768,7 +2811,7 @@ printf '<p class="bugfix-day">1 January 2026</p>\n' > "$RESET/templates/bugfix.h
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Invariants\n\n1. raw\n' > "$RESET/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. pay.\n' > "$RESET/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$RESET/.cursor/docs/AGENTS.md"
-printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Security: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: round\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: round the total\n- Reused: cart.py `total`\n- Security: none because test\n- Cause: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Read: ARCHITECTURE.md — invariant 1; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariant 1\n- Tested: python3 -c "import cart" -> PASS in 0.3s\n- Log: cart total computed\n' > "$RESET/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$RESET" >/dev/null 2>&1
 python3 - "$RESET" <<'PY'
 import sys
@@ -3040,7 +3083,7 @@ printf '<p class="bugfix-day">1 January 2026</p>\n' > "$LOGF/templates/bugfix.ht
 printf '# a\n\n**Last verified against the code:** release `2026-01-01-1`.\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. raw\n' > "$LOGF/.cursor/docs/ARCHITECTURE.md"
 printf '# f\n\n## Traces\n\n1. x\nInvolved: templates/bugfix.html\n' > "$LOGF/.cursor/docs/FLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$LOGF/.cursor/docs/AGENTS.md"
-printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\n## Where we are\n\nPhase: VERIFY\nTask: t\nApproved: yes\nNext: -\nLast deploy: 2026-01-01 10:00\nRelease: 2026-01-01-1\n\n## What I understood\n\n- Asked: t\n- Reused: n\n- Security: none because test\n- Cause: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Read: ARCHITECTURE.md — x; FLOW.md — y\n- Docs: ARCHITECTURE.md — z\n- Tested: x -> ok\n- Log: FLOW signal people\n' > "$LOGF/.cursor/docs/WORKFLOW.md"
 "$KIT/install.sh" "$LOGF" >/dev/null 2>&1
 printf '{"command":"systemctl restart logfile","hook_event_name":"afterShellExecution"}' \
   | python3 "$LOGF/.cursor/hooks/gate-release.py" >/dev/null 2>&1
@@ -3150,7 +3193,7 @@ printf 'x = 1\n' > "$AWAY/app.py"
 KITDIR="$AWAY/.cursor/hooks" check "a project outside every known path -> gated" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$AWAY/app.py\"}}"
 KITDIR=""
-printf 'Approved: yes\n\n## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
+printf 'Approved: yes\n\n## What I understood\n\n- a real restatement\n- Reused: nothing yet\n- Security: none because test\n- Cause: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n' > "$AWAY/.cursor/docs/WORKFLOW.md"
 printf -- '- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants\n' >> "$AWAY/.cursor/docs/WORKFLOW.md"
 printf '# facts\n\n## Testing\n\nnone\n' > "$AWAY/.cursor/docs/AGENTS.md"
 printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. one\n' > "$AWAY/.cursor/docs/ARCHITECTURE.md"
@@ -3448,7 +3491,7 @@ from pathlib import Path
 path = Path(sys.argv[1])
 path.write_text(path.read_text()
                 .replace("- (not written yet)",
-                         "- the job\n- Reused: nothing\n- Security: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n"
+                         "- the job\n- Reused: nothing\n- Security: none because test\n- Cause: none because test\n- Edge: none because test\n- Depends: none because test\n- Traces: none because test\n- Searched: `fixture` → nothing else\n"
                          "- Read: ARCHITECTURE.md — layout; FLOW.md — traces\n"
                          "- Docs: ARCHITECTURE.md — the layout section")
                 .replace("Approved: no", "Approved: yes"))
@@ -4480,6 +4523,7 @@ Next: -
 - Asked: t
 - Reused: nothing
 - Security: none because test
+- Cause: none because test
 - Edge: none because test
 - Depends: none because test
 - Traces: none because test

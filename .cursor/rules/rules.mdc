@@ -47,6 +47,9 @@ updates is worse than none.
    cause, the change and its files, and these lines — a code edit is refused without them:
    - `Reused:` what already does this job, or `New because:` why nothing does.
    - `Security:` what the change exposes and how it is handled, or `Security: none because …`.
+ - `Cause:` why the fault happens and what showed it — `Cause: <why> — shown by <log line or command>` — or
+ `Cause: none because …` (not a fault). A release of a fix waits for a line like
+ `` Tested: `<case>` -> before: FAIL; after: PASS ``: the test failed without the fix and passes with it.
    - `Edge:` one per risky case, the case in backticks — `` Edge: `save fails` → the form keeps what was typed ``
      — or `Edge: none because …`. A release waits until each case is in a `Tested:` line.
    - `Depends:` who else uses what you change and why they still work — `` Depends: `helper` → used by X; still ok because … ``

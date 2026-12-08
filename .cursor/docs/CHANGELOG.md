@@ -3,6 +3,26 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.132
+
+**A fix must name its cause and what showed it, and it ships only with a test that failed before the fix.**
+
+- The reader asked how to strengthen the hooks, and picked C: "cause first" and "test first" together. The plan
+  gate asked for `Security:`, `Edge:`, `Depends:` and `Traces:`, but nothing about why a fault happens, and the
+  release gate took any `Tested:` result. So a guessed fix, or one never shown failing, passed every check. The
+  same day an organization chat answered from a stale design note without opening the code.
+- Plan gate: a code edit is refused until the plan has `Cause: <why> — shown by <log line or command>` or
+  `Cause: none because …`; a cause with no `shown by` is refused too. Read with `hookkit.state_fields`:
+  `plan_line_stated()` is a substring test and finds `cause:` inside `New because:`, which was found while building
+  this and is why the plan was approved twice.
+- Release gate: `unproven_fix()` — a plan with a real cause needs a `Tested:` line of this task holding both
+  `before:` and `after:`, e.g. `` Tested: `rounding` -> before: FAIL; after: PASS ``. The `### Last release` block
+  does not count. It runs for `svn.py commit` too.
+- Any project halfway through a plan gets one refusal until its agent adds `Cause:` and the reader approves again.
+- Not built: judging whether the cause is right — that reads words to infer meaning.
+- Suite: 7 new checks; 4 fail on `.131` (no Cause line, a cause with no `shown by`, a cause with no before/after, a
+  before/after only in the last release), and the 2 "allowed" ones and the before/after "asked" one pass on both.
+
 ## 2026-11-25.131
 
 **When a reply has no TLDR, the AI is shown the line it opened with, and two rules no longer push another line first.**
