@@ -44,7 +44,8 @@ updates is worse than none.
    claim (e.g. `check-drift.py --check` for docs match; `verify.sh 2>&1 | grep <name>` for one behaviour). The
    full `verify.sh` suite is for a release, or when the reader asks for the whole suite — not for every prove.
 4. **Ask, then act.** Write the plan under `## What I understood` in `WORKFLOW.md`: what was asked, the root
-   cause, the change and its files, and these lines — a code edit is refused without them:
+   cause, the change and its files, and these lines — a code edit is refused without them, and writing them is
+   refused until this turn opened the design documents:
    - `Reused:` what already does this job, or `New because:` why nothing does.
    - `Security:` what the change exposes and how it is handled, or `Security: none because …`.
  - `Cause:` why the fault happens and what showed it — `Cause: <why> — shown by <log line or command>` — or

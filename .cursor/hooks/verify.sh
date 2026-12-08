@@ -2381,6 +2381,36 @@ printf '{"approved": false}' > "$PG_HOOKS/.approval.json"
 sed_i 's/move the boxes/move the boxes again/' "$PG_STATE"
 pg_code "no fingerprint kept -> allowed, cannot tell" allow
 
+# **A plan is written from the documents.** Measured in organization on 2026-12-08: the Plan B plan was written
+# from code alone and approved, and the first code edit was refused for unopened documents — so the plan changed
+# and needed a second `approve`. Writing a plan line now needs the documents opened this turn.
+DOCGATE="$PROBE/docgate"
+command cp -a "$READGATE" "$DOCGATE"
+DG_HOOKS="$DOCGATE/.cursor/hooks"
+DG_STATE="$DOCGATE/.cursor/docs/WORKFLOW.md"
+dg_reads() { printf 'Read\t%s/.cursor/docs/WORKFLOW.md\nRead\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\n' "$DOCGATE" "$DOCGATE" "$DOCGATE" > "$DG_HOOKS/reads.log"; }
+dg_add() { KITDIR="$DG_HOOKS" check "$1" "$2" gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$DG_STATE\",\"old_string\":\"- Traces: none because test\",\"new_string\":\"$3\"}}"; }
+dg_shell() { KITDIR="$DG_HOOKS" check "$1" "$2" gate-understanding.py "{\"command\":\"$3\",\"cwd\":\"$DOCGATE\"}"; }
+printf 'Read\t%s/.cursor/docs/WORKFLOW.md\n' "$DOCGATE" > "$DG_HOOKS/reads.log"
+dg_add "plan line written, no document opened -> refused" deny '- Traces: none because test\n- Edge: `empty cart` → nothing saved'
+dg_add "Asked and Limits only -> allowed" allow '- Traces: none because test\n- Asked: also a coupon\n- Limits: no new page'
+dg_add "evidence lines only -> allowed" allow '- Traces: none because test\n- Tested: `cart` -> ok\n- Log: grep cart'
+dg_add "a plan line deleted -> allowed" allow ''
+dg_shell "plan written by shell, nothing opened -> refused" deny "echo '- Edge: x' >> .cursor/docs/WORKFLOW.md"
+dg_shell "plan line read by shell -> allowed" allow "grep -n 'Edge:' .cursor/docs/WORKFLOW.md 2>&1"
+dg_reads
+dg_add "documents opened, then plan written -> allowed" allow '- Traces: none because test\n- Edge: `empty cart` → nothing saved'
+dg_shell "documents opened, plan written by shell -> allowed" allow "echo '- Edge: x' >> .cursor/docs/WORKFLOW.md"
+rm -f "$DG_HOOKS/reads.log"
+dg_add "no journal -> allowed, cannot tell" allow '- Traces: none because test\n- Edge: `empty cart` → nothing saved'
+NODOC="$PROBE/nodocgate"
+command cp -a "$DOCGATE" "$NODOC"
+rm -f "$NODOC/.cursor/docs/ARCHITECTURE.md" "$NODOC/.cursor/docs/FLOW.md" "$NODOC/.cursor/docs/CHANGELOG.md"
+: > "$NODOC/.cursor/hooks/reads.log"
+KITDIR="$NODOC/.cursor/hooks" check "no design documents kept -> plan allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$NODOC/.cursor/docs/WORKFLOW.md\",\"old_string\":\"- Traces: none because test\",\"new_string\":\"- Edge: x\"}}"
+
 # **An approval covers the chat it was typed in.** Measured in `firewall`: it releases without a restart, so
 # `Approved: yes` from 2026-11-28 still matched its plan on 2026-12-01, and a new chat could edit code on it.
 CHATGATE="$PROBE/chatgate"

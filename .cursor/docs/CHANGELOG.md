@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.133
+
+**A plan is written from the design documents: writing its lines is refused until they are opened that turn.**
+
+- The reader, after an organization chat built its Plan B plan by reading code only: "the hook need to force".
+  organization `decisions.log`: `approve` at 23:31:57 on a plan whose `Read:` named only code files; the first code
+  edit at 23:33:55 refused for unopened `architecture.md`, `flow.md`, `changelog.md`; at 23:34:45 the plan had
+  changed and needed a second `approve`. The check existed but ran only on code — `WORKFLOW.md` was exempt.
+- The reader picked B (block the plan write) over A (a private note after the reply, which the reader still sees).
+- `gate-understanding.py`: a write to the state file that adds or changes `Reused:`, `New because:`, `Security:`,
+  `Cause:`, `Edge:`, `Depends:` or `Traces:` is refused while a document the code gate asks for is unopened this
+  turn. The test sits before the `.md` exemption — found while building: placed at the state-file exemption, it was
+  never reached. A shell command naming the state file with one of those fields and a write meets the same check.
+  The code gate's unopened-documents list became `unopened_documents()`, used by both.
+- Free: `Asked:`, `Limits:`, evidence lines, deleting lines, a project with no design documents, no journal.
+- Suite: 10 new checks; 2 fail on `.132` (a plan line by edit, and by shell, with no document opened).
+
 ## 2026-11-25.132
 
 **A fix must name its cause and what showed it, and it ships only with a test that failed before the fix.**

@@ -608,6 +608,94 @@ def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     return False
 
 
+def unopened_documents(payload: dict, project: Path, target: Path) -> list[str]:
+    """The documents this write needs that this turn has not opened, lower-cased.
+
+    **The document being edited is excluded, or the rule is circular.** Measured: once a filled design document
+    became gated, editing `ARCHITECTURE.md` demanded a `Read:` of `ARCHITECTURE.md` — which an agent can satisfy
+    by opening the file it is about to save, so it proves nothing and costs a turn.
+    """
+    return [name for name in needs_documents(project, target)
+            if document_name(project, name) != target.name
+            and not opened_this_turn(payload, hookkit.doc(project, document_name(project, name)), project)]
+
+
+# **A plan is written from the documents, not only checked against them at the code.** Measured in organization on
+# 2026-12-08: the Plan B plan was written from code alone, its `Read:` naming only code files; the reader typed
+# `approve` at 23:31:57, and the first code edit at 23:33:55 was refused for unopened `architecture.md`, `flow.md`,
+# `changelog.md` — so the plan changed and needed a second `approve`. These are the lines a proposed change is made
+# of. `Asked:` and `Limits:` are not: they are written before choices are offered. The evidence lines are filled in
+# after approval.
+PLAN_FIELDS = ("reused", "new because", "security", "cause", "edge", "depends", "traces")
+PLAN_FIELD_NAMED = re.compile(r"\b(?:" + "|".join(PLAN_FIELDS) + r")\s*:", re.I)
+STATE_FILE_NAMED = re.compile(r"[\w./~-]*" + re.escape(hookkit.STATE_FILE))
+
+
+def plan_lines(text: str) -> set[str]:
+    """The plan lines in a state file's restatement (or in a fragment of one), whitespace folded."""
+    body = hookkit.section(text, "## What I understood") or text
+    return {f"{field}: {' '.join(value.split())}" for field, value in hookkit.field_pairs(body)
+            if field in PLAN_FIELDS and value and not hookkit.is_skeleton(value)}
+
+
+def writes_plan_lines(path: Path, payload: dict) -> bool:
+    """Whether this write to the state file adds or changes a plan line; deleting one does not count."""
+    after = text_after_edit(path, payload)
+    if after is None:
+        tool_input = payload.get("tool_input")
+        new_text = tool_input.get("new_string") if isinstance(tool_input, dict) else None
+        return isinstance(new_text, str) and bool(plan_lines(new_text))
+    try:
+        before = path.read_text(errors="replace")
+    except OSError:
+        before = ""
+    return bool(plan_lines(after) - plan_lines(before))
+
+
+def refuse_plan_before_documents(payload: dict, project: Path, state: Path) -> int | None:
+    """Refuse writing plan lines while a document this project keeps is unopened this turn; None to go ahead."""
+    unopened = unopened_documents(payload, project, state)
+    if not unopened:
+        return None
+    listed = ", ".join(f"`{document_name(project, name)}`" for name in unopened)
+    return hookkit.deny(
+        f"The plan waits until the AI has opened {listed} in this turn — a plan written from the code alone is "
+        "the one that changes after you approve it.",
+        f"Edit blocked: this write adds plan lines (`Reused:`, `Edge:`, `Traces:` …) to {hookkit.STATE_FILE}, and "
+        f"this turn's record holds no `Read` or `Grep` of {listed}. Open each one — its invariants, the traces "
+        "this change touches, the changelog entries for this code — then write the plan from what they say. "
+        "`Asked:` and `Limits:` stay free.",
+    )
+
+
+def refuse_plan_by_shell(command: str, payload: dict) -> int | None:
+    """The same refusal for a shell command that names a state file, may write and carries a plan field.
+
+    The text cannot show which lines a command adds, so the shape is judged: a write (`>` but not `2>&1`, `sed -i`,
+    `tee`, an inline program …), a state file named, a plan field named. A read-only `grep 'Edge:' WORKFLOW.md`
+    stays free.
+    """
+    if not PLAN_FIELD_NAMED.search(command):
+        return None
+    writes = (REDIRECT_TO.search(command) is not None
+              or WRITES_SOMETHING.search(command.replace(">", "")) is not None
+              or INLINE_PROGRAM.search(command) is not None)
+    if not writes:
+        return None
+    base = command_folder(command, payload)
+    for name in STATE_FILE_NAMED.findall(command):
+        path = Path(name).expanduser()
+        if not path.is_absolute():
+            path = base / path
+        project = hookkit.owning_project(path.parent)
+        if project is None or hookkit.state_path(project).resolve() != path.resolve():
+            continue
+        refused = refuse_plan_before_documents(payload, project, path)
+        if refused is not None:
+            return refused
+    return None
+
+
 # **"Search before you write" was prose, and the kit's own author broke it.** Measured in `2026-11-25.74`: the
 # index rule was added to the drawing template and the gate, and two other copies of the same instructions —
 # `install-mustdo.txt`'s prompts and `first-run.py`'s study task — were missed until the reader asked. A search
@@ -945,6 +1033,9 @@ def main() -> int:
         refused = refuse_unlocated_command(command, payload, chat)
         if refused is not None:
             return refused
+        refused = refuse_plan_by_shell(command, payload)
+        if refused is not None:
+            return refused
         hookkit.journal_line(chat, "ShellStart", f"{time.time():.3f}")
         for written in shell_code_targets(command, payload):
             refused = judge_edit(payload, str(written), chat)
@@ -1013,6 +1104,13 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
             f"project, the file and the cause — and tell the reader to open `{owner}` in its own Cursor "
             "window. Do not offer to change it from here.",
         )
+
+    # Before the note exemptions below, which let every `.md` through.
+    if hookkit.governed(project_of_edit) and gated == hookkit.state_path(project_of_edit).resolve() \
+            and writes_plan_lines(gated, payload):
+        refused = refuse_plan_before_documents(payload, project_of_edit, gated)
+        if refused is not None:
+            return refused
 
     # **The state file is exempt again, but only after the approval guard has looked at it.** Measured:
     # leaving it out of the exemption made a `Write` carrying a real restatement fail, because the file
@@ -1197,12 +1295,7 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
     # paths — measured: comparing the two refused an edit whose journal plainly held both reads. The
     # name is mapped back to its file here, once.
     #
-    # **The document being edited is excluded, or the rule is circular.** Measured: once a filled design
-    # document became gated, editing `ARCHITECTURE.md` demanded a `Read:` of `ARCHITECTURE.md` — which an
-    # agent can satisfy by opening the file it is about to save, so it proves nothing and costs a turn.
-    unopened = [name for name in needed
-                if document_name(project, name) != gated.name
-                and not opened_this_turn(payload, hookkit.doc(project, document_name(project, name)), project)]
+    unopened = unopened_documents(payload, project, gated)
     if unopened:
         listed = ", ".join(f"`{name}`" for name in unopened)
         problems.append((
