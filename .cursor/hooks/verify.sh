@@ -3290,6 +3290,78 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **A restart that ran is not an app that runs.** Measured in organization release 288: recorded at 04:07:31,
+# crashing on start from 04:07:30 — 54 restarts. The after-run asks systemd twice, 5 seconds apart.
+if ( cd "$KIT" && python3 - <<'PY'
+import contextlib, importlib.util, io, json, subprocess, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("gr", "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+demo = Path("/tmp/demo")
+journal = Path(tempfile.mkdtemp()) / "reads.log"
+journal.write_text("")
+gr.hookkit.JOURNAL = journal
+gr.hookkit.read_payload = lambda: {"command": "systemctl restart demo", "hook_event_name": "afterShellExecution"}
+gr.hookkit.project_of_unit = lambda word: demo if word == "demo" else None
+gr.named_project = lambda segments: demo
+gr.verdict = lambda project: {"permission": "allow"}
+gr.newer_kit_note = lambda: ""
+gr.time.sleep = lambda seconds: None
+logged = []
+gr.hookkit.record = lambda decision, text: logged.append((decision, text))
+recorded = []
+gr.record_release = lambda project, chat: recorded.append(project)
+def run(states):
+    answers = iter(states)
+    gr.unit_state = lambda unit: next(answers)
+    logged.clear(); recorded.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        gr.main()
+up = {"LoadState": "loaded", "ActiveState": "active", "MainPID": "41", "NRestarts": "0"}
+# `the app crashes right after the restart`: activating between tries → not recorded, logged, journaled.
+run([up, {**up, "ActiveState": "activating", "MainPID": "0", "NRestarts": "1"}])
+assert recorded == [], recorded
+assert logged and logged[-1][0] == "not recorded" and "demo is activating" in logged[-1][1], logged
+assert "\tReleaseHeld\tdemo: demo is activating" in journal.read_text(), journal.read_text()
+# Restarted by itself and back up within the wait: still not recorded.
+run([up, {**up, "MainPID": "57", "NRestarts": "1"}])
+assert recorded == [] and "restarted by itself" in logged[-1][1], logged
+# `the app stays up` → recorded as today.
+run([up, up])
+assert recorded == [demo], recorded
+# `a oneshot unit`: active with no main process both times → recorded.
+run([{**up, "MainPID": "0"}, {**up, "MainPID": "0"}])
+assert recorded == [demo], recorded
+# `systemctl cannot answer` (no systemd, unknown unit) → recorded, logged as not checked.
+run([{}])
+assert recorded == [demo] and logged[0][0] == "not checked", logged
+run([{"LoadState": "not-found", "ActiveState": "inactive"}])
+assert recorded == [demo] and logged[0][0] == "not checked", logged
+# The agent is told once per held restart, before it replies; a second held retry is told again.
+journal.write_text("c1\tReleaseHeld\tdemo: demo is activating\n")
+def after_tool():
+    done = subprocess.run([sys.executable, "-c",
+        "import sys, runpy, hookkit; hookkit.JOURNAL = __import__('pathlib').Path(sys.argv[1]); "
+        "sys.argv = ['read-journal.py']; runpy.run_path('read-journal.py', run_name='__main__')", str(journal)],
+        input=json.dumps({"tool_name": "Read", "tool_input": {"path": "/tmp/x"}, "conversation_id": "c1"}),
+        text=True, capture_output=True)
+    return json.loads(done.stdout)
+told = after_tool().get("additional_context", "")
+assert "demo is activating" in told and "NOT recorded" in told, told
+assert "additional_context" not in after_tool(), "sent twice"
+with journal.open("a") as handle:
+    handle.write("c1\tReleaseHeld\tdemo: demo is failed\n")
+assert "demo is failed" in after_tool().get("additional_context", ""), "second hold not told"
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s down: held, told once; up: recorded\n' "restart recorded only if the app stays up"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "restart recorded only if the app stays up"
+  FAIL=$((FAIL + 1))
+fi
+
 # **A release must be findable in the log.** Measured: a successful deploy once left `deploy.log` **absent**,
 # because the gate wrote to another hook's file, so an audit of "what happened at that restart?" found nothing.
 # There is one log now, and a recorded release is a line in it naming the project and the stamp.

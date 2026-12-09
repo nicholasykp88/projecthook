@@ -3,6 +3,29 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.144
+
+**A restart is recorded as a release only if the app is still running 5 seconds later.**
+
+- The reader asked for flaws in organization's Qwen chat that shipped release 288. Measured in organization's
+  `decisions.log` and journal: `04:07:31 released organization 2026-12-10-288 svn r226`, while the app had died
+  0.3 seconds after its start at 04:07:30 (`PermissionError` on `config.yaml`) and went on to restart 54 times.
+  The after-run recorded every restart that ran, as `.40` said it would: the payload has no exit code.
+- `gate-release.py`'s after-run now asks systemd (`systemctl show`: `ActiveState`, `MainPID`, `NRestarts`) about
+  each unit of the project the command named, waits 5 seconds, and asks again. Not `active`, a new main process
+  or a new restart counted → not recorded: `decisions.log` says `not recorded … the restart ran but <unit> is
+  activating`, and the journal's `ReleaseHeld` line reaches the agent once at its next tool call through
+  `read-journal.py`: the app is down, read its log, fix, restart again. The task stays VERIFY and approved, so the
+  next restart is asked and recorded as before. A unit systemd does not know, or no systemctl, is recorded as
+  before with a `not checked` line.
+- `install.sh`'s `HOOKS` list (which writes every project's `hooks.json`): the after-run's timeout goes from 10 to
+  20 seconds, to cover the wait plus the doc checks. The after-run never blocks anything (`failClosed: false`);
+  Qwen's adapter reads the same entry's timeout.
+- New suite check "restart recorded only if the app stays up": FAIL on `.143`, PASS here. Live, against real
+  systemd: a unit that dies 0.3 s after start (`Restart=on-failure`, 3 s) → `activating`, held; a `sleep`
+  unit → recorded; an unknown unit → recorded, `not checked`.
+- Not covered, stated: an app that dies later than 5 seconds after the restart is still recorded.
+
 ## 2026-11-25.143
 
 **A normal release no longer tells you to restart the agent. Only a kit update does.**

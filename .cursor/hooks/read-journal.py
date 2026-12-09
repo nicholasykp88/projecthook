@@ -101,7 +101,7 @@ def main() -> int:
     if payload.get("hook_event_name") == "postToolUseFailure":
         return hookkit.allow()
     told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat), shown_note_for_agent(chat),
-                              release_note_for_agent(chat)) if note]
+                              release_note_for_agent(chat), release_held_for_agent(chat)) if note]
     if told:
         print(json.dumps({"permission": "allow", "additional_context": "\n\n".join(told)}))
         return 0
@@ -137,6 +137,24 @@ def kit_note_for_agent(chat: str | None) -> str:
                 "`- restart the agent or open a new chat` — the open chat still holds the old rules.")
     return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
             "the reader updates the kit; do not run the update yourself.")
+
+
+def release_held_for_agent(chat: str | None) -> str:
+    """The newest `ReleaseHeld` from `gate-release.py` not yet handed over, worded for the agent; otherwise "".
+
+    **The restart's own output says nothing.** Measured in organization release 288: `systemctl restart` printed
+    nothing and exited 0 while the app crashed on start; the agent found it only because it chose to read the log.
+    Each held restart is told once — a second failed retry is a new line, so it is told again.
+    """
+    entries = hookkit.journal_entries(chat) or []
+    held = [index for index, (tool, _) in enumerate(entries) if tool == "ReleaseHeld"]
+    sent = [index for index, (tool, _) in enumerate(entries) if tool == "ReleaseHeldSent"]
+    if not held or (sent and sent[-1] > held[-1]):
+        return ""
+    hookkit.journal_line(chat, "ReleaseHeldSent", "")
+    return (f"The restart ran, but {entries[held[-1]][1]} — the app is down and the release is NOT recorded. "
+            "Read the unit's log (`journalctl -u <unit>`), fix the cause, then restart again; do not report it "
+            "as released.")
 
 
 EDIT_TOOLS = {"Write", "StrReplace", "Edit"}

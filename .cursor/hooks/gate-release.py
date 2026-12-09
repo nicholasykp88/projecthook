@@ -11,8 +11,9 @@ and runs it only if they allow it. A typed word did this job before, and the age
 restart without it.
 
 **Recorded after it ran.** `ask` means this hook never learns the answer, so the same file is registered on
-`afterShellExecution`, which carries no exit code: a restart that ran is recorded, whether or not the service
-came up. That run writes the release into `WORKFLOW.md`, hashes the design documents and resets the task.
+`afterShellExecution`, which carries no exit code — so that run asks systemd whether the unit is still running a
+few seconds later, and records nothing while it is not. Then it writes the release into `WORKFLOW.md`, hashes the
+design documents and resets the task.
 
 **A restart is found by its words, not parsed.** Any command in the line (split at `; && || &` and newlines,
 pipelines kept whole) that says restart, start or reload is a restart, and each word in it is tried as a
@@ -44,6 +45,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +81,10 @@ SVN_COMMIT = re.compile(r"(?P<script>[^\s'\";&|]*svn\.py)\s+commit\b(?P<rest>[^;
 # gate itself is registered with `timeout: 10`, so a slower check would be killed by the caller first
 # and the reader would see a timeout instead of the reason.
 DOC_CHECK_TIMEOUT = 5
+# How long after a restart the unit must stay up to be recorded. The after-run is registered with `timeout: 20`
+# for this wait plus the doc checks. Measured in organization release 288: the app died 0.3 seconds after its
+# start, and systemd (`RestartSec=3s`) had counted a restart by 3.5 seconds.
+UNIT_SETTLE_SECONDS = 5
 
 # **Where an installed copy learns that a newer kit exists.** The reader asked for an update reminder for people
 # who installed from GitHub, checked only when they release: the release question is shown every time anyway.
@@ -1033,6 +1039,44 @@ def has_service(project: Path) -> bool:
     return False
 
 
+def unit_state(unit: str) -> dict[str, str]:
+    """systemd's `LoadState`, `ActiveState`, `MainPID` and `NRestarts` for `unit`; empty when systemctl cannot answer."""
+    try:
+        done = subprocess.run(
+            ["systemctl", "show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts"],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if done.returncode != 0:
+        return {}
+    return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+
+def unit_down(project: Path, segments: list[str]) -> str:
+    """Why a unit of `project` named in the restart is not running `UNIT_SETTLE_SECONDS` after it, or "".
+
+    **A restart that ran is not an app that runs.** Measured in organization release 288: the restart returned,
+    the release was recorded at 04:07:31, and from 04:07:40 the app crashed on start 54 times (`PermissionError`
+    on `config.yaml`). Up means still `active`, the same main process, and no restart counted in between.
+    A unit systemd does not know, or a computer without systemctl, is not judged: recorded as before, and logged.
+    """
+    units = [word for segment in segments for word in WORD.findall(segment) if hookkit.project_of_unit(word) == project]
+    before = {unit: unit_state(unit) for unit in dict.fromkeys(units)}
+    judged = {unit: state for unit, state in before.items() if state.get("LoadState") == "loaded"}
+    if not judged:
+        hookkit.record("not checked", f"{project.name}: no unit systemd knows in the restart, so whether it came up was not asked")
+        return ""
+    time.sleep(UNIT_SETTLE_SECONDS)
+    for unit, first in judged.items():
+        last = unit_state(unit)
+        if last.get("ActiveState") != "active":
+            return f"{unit} is {last.get('ActiveState') or 'unknown'}"
+        if last.get("MainPID") != first.get("MainPID") or last.get("NRestarts") != first.get("NRestarts"):
+            return f"{unit} restarted by itself within {UNIT_SETTLE_SECONDS} seconds (restarts {first.get('NRestarts')} → {last.get('NRestarts')})"
+    return ""
+
+
 def commit_release(project: Path, payload: dict) -> int:
     """The release of a project with no service: its `svn.py commit` is checked and recorded like a restart.
 
@@ -1157,6 +1201,11 @@ def main() -> int:
         result = verdict(project)
         if result["permission"] != "allow":
             hookkit.record("not recorded", f"{project.name}: {result['user_message']}")
+            return hookkit.allow()
+        down = unit_down(project, segments)
+        if down:
+            hookkit.record("not recorded", f"{project.name}: the restart ran but {down}")
+            hookkit.journal_line(hookkit.conversation(payload), "ReleaseHeld", f"{project.name}: {down}")
             return hookkit.allow()
         record_release(project, hookkit.conversation(payload))
         return hookkit.allow()
