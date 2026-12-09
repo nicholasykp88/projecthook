@@ -3,6 +3,22 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.136
+
+**A reply that only mentions the approval word is not a plan, and a shell command that fails is still journaled.**
+
+- projectHook `decisions.log` 15:02:35: the `.135` release report said "two kinds of change that used to make you
+  type `approve` again no longer do" — `asks_for_approve` read it as a plan, so a limits note went back for a reply
+  that proposed nothing, and its 216 words escaped the 180 line. `nudge-reply.py`: `PLAN_REPLY` does not count the
+  phrase right after a `DESCRIBED_BY` word (you, to, they, user, reader, can, had). Of 574 saved replies holding it,
+  29 matched only that way, all descriptions; the other 545 still match.
+- Probe on 2026-12-09: `rg` with no match exits 1, and no `Shell` line reached `reads.log`; the same command ending
+  `; true` did. Cursor sends `postToolUseFailure` for it, which no hook heard, so `Searched: x → nothing` by `rg`
+  could not pass, and a failing command that wrote code was never measured. `install.sh` registers
+  `read-journal.py` on `postToolUseFailure` for `Shell`; a refused command (`permission_denied`) is skipped, and no
+  note is handed over there because Cursor reads no answer to that event.
+- Suite: 3 new checks; all 3 fail on `.135`.
+
 ## 2026-11-25.135
 
 **A pasted text no longer approves a plan; test results under a heading and an Edge case away from its arrow no

@@ -1667,6 +1667,37 @@ else
   printf '  FAIL  %-46s unit\n' "shell-written code named; approved quiet"
   FAIL=$((FAIL + 1))
 fi
+# **A command that fails still ran.** Measured on 2026-12-09: `rg` with no match exits 1 and Cursor sends
+# `postToolUseFailure`, not `postToolUse`; nothing was journaled. A command a hook refused never ran.
+if ( cd "$KIT" && python3 - "$PROBE" <<'PY'
+import json, subprocess, sys, time
+from pathlib import Path
+probe = Path(sys.argv[1])
+journal = Path("reads.log")
+def failed(kind, command):
+    payload = {"hook_event_name": "postToolUseFailure", "tool_name": "Shell", "failure_type": kind,
+               "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True,
+                          capture_output=True).stdout
+journal.write_text(f"ShellStart\t{time.time() - 1:.3f}\n\tReplyNote\t\"fix the TLDR\"\n")
+(probe / "gov3/lib/failed.py").write_text("x = 1\n")
+out = failed("error", "rg -l nothing_here lib/")
+lines = journal.read_text().splitlines()
+assert "\tShell\trg -l nothing_here lib/" in lines, lines
+assert any(l.startswith("\tShellWrote\t") and l.endswith("gov3/lib/failed.py") for l in lines), lines
+assert "additional_context" not in out and not any("ReplyNoteSent" in l for l in lines), (out, lines)
+failed("permission_denied", "rg -l refused_search lib/")
+assert "refused_search" not in journal.read_text(), journal.read_text()
+journal.write_text("")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s journaled; refused one not\n' "a failed shell command is journaled"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "a failed shell command is journaled"
+  FAIL=$((FAIL + 1))
+fi
 rm -rf "$PROBE/gov2" "$PROBE/gov3"
 
 # **An approved code edit is told, while the agent works, that the turn ends with the release.** Measured in
@@ -1866,6 +1897,29 @@ PY
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s unit\n' "Example-after-TLDR + A/B gaps"
+  FAIL=$((FAIL + 1))
+fi
+# **A sentence about the word is not a request for it.** Measured on 2026-12-09: "used to make you type `approve`
+# again" in a release report was judged a plan — a limits note, and 216 words with no length note.
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util
+spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+describing = "TLDR: released.\nExample: two changes that used to make you type `approve` again no longer do.\n"
+assert not mod.asks_for_approve(describing)
+assert not mod.asks_for_approve("TLDR: fixed.\nIn one chat you had to type approve twice.\n")
+assert any("words" in g for g in mod.plain_reply_gaps(describing + "word " * 200, ""))
+assert mod.asks_for_approve("TLDR: plan.\nWhat you do next:\n- type approve\n")
+assert mod.asks_for_approve("TLDR: plan.\nType **approve** and I'll build it.\n")
+assert mod.asks_for_approve("TLDR: plan.\nTry it, then type `approve`.\n")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s description; asks still asks\n' "'you had to type approve' is not a plan"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "'you had to type approve' is not a plan"
   FAIL=$((FAIL + 1))
 fi
 spoken="$( cd "$KIT" && python3 -c "
@@ -3318,6 +3372,16 @@ assert any(e["command"].endswith("gate-understanding.py") and e["matcher"] == ".
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s not registered\n' "the read gate and the edit journal"
+  FAIL=$((FAIL + 1))
+fi
+if python3 -c 'import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+assert [e["matcher"] for e in hooks.get("postToolUseFailure", []) if e["command"].endswith("read-journal.py")] == ["Shell"]' \
+   "$inst/.cursor/hooks.json" 2>/dev/null; then
+  printf '  PASS  %-46s registered\n' "a failed shell command reaches the journal"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s not registered\n' "a failed shell command reaches the journal"
   FAIL=$((FAIL + 1))
 fi
 

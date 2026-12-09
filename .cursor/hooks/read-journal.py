@@ -75,6 +75,12 @@ def main() -> int:
     tool = hookkit.tool_name(payload)
     if tool not in RECORDED:
         return hookkit.allow()
+    # **A command that fails still ran.** Measured on 2026-12-09: `rg` with no match exits 1, Cursor sent no
+    # `postToolUse`, and nothing was journaled — so `Searched: x → nothing` could not pass, and a failing command
+    # that wrote code was never measured. Cursor sends `postToolUseFailure` instead; a command a hook refused
+    # (`permission_denied`) never ran, so it proves no search and wrote nothing.
+    if payload.get("hook_event_name") == "postToolUseFailure" and payload.get("failure_type") == "permission_denied":
+        return hookkit.allow()
 
     # One line per call: the chat, which tool, and what it touched. Tab-separated because a path may hold spaces
     # but not a tab, so the fields stay readable without escaping. No timestamp: the file **is** the turn, and
@@ -91,6 +97,9 @@ def main() -> int:
         hookkit.journal_line(chat, "Search", pattern.replace("\t", " ").replace("\n", " "))
     if tool == "Shell":
         record_code_written_by_shell(chat)
+    # Cursor reads no answer to `postToolUseFailure`: a note handed over here would be marked sent and never arrive.
+    if payload.get("hook_event_name") == "postToolUseFailure":
+        return hookkit.allow()
     told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat), shown_note_for_agent(chat),
                               release_note_for_agent(chat)) if note]
     if told:

@@ -619,6 +619,7 @@ beforeReadFile gate-understanding.py true Read 10 -
 beforeSubmitPrompt remember-prompt.py false * 5 -
 beforeSubmitPrompt first-run.py false * 10 -
 postToolUse read-journal.py false Read|Grep|Glob|Shell|Write|StrReplace|Edit|Delete 10 -
+postToolUseFailure read-journal.py false Shell 10 -
 afterAgentResponse nudge-reply.py false * 10 -
 stop nudge-reply.py false * 10 2
 sessionStart first-run.py false * 10 -"

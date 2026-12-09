@@ -450,7 +450,13 @@ PLAN_MAX_WORDS = 250
 WORD_MARGIN = 30
 REPLY_SHAPE = ("copy the model reply under \"The shape\" in the reply rules — TLDR in 2 sentences, Example in 1–2, "
                f"at most 4 short lines, then what to do next; aim for {MAX_WORDS} words outside code blocks")
-PLAN_REPLY = re.compile(r"\btype\s+[`*]*approve\b", re.I)
+# **A sentence about the word is not a request for it.** Measured on 2026-12-09: the release report "two kinds of
+# change that used to make you type `approve` again no longer do" was judged a plan — a limits note for a reply that
+# proposed nothing, and its 216 words escaped the 180 line. Of 574 saved replies holding the phrase, 29 hold it only
+# right after one of these words, and all 29 describe it ("you had to type approve twice"); a request tells the
+# reader to type it ("- type approve", "Then type approve", "Type approve and I'll build it").
+DESCRIBED_BY = ("you", "to", "they", "user", "reader", "can", "had")
+PLAN_REPLY = re.compile("".join(rf"(?<!\b{word}\s)" for word in DESCRIBED_BY) + r"\btype\s+[`*]*approve\b", re.I)
 # **A quoted ask is not an ask.** Measured: two replies that described the `.110` fix quoted "My pick: then type
 # approve" and were judged plans — a Limits note for a reply that proposed nothing. Of 374 real replies holding
 # the phrase, dropping quoted spans changed only those two; 90 real asks sit outside "What you do next".
