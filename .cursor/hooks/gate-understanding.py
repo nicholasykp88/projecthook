@@ -754,9 +754,17 @@ def search_claim_problem(
     journaled = hookkit.journal_entries(chat)
     if journaled is None:
         return None
-    searches = [detail.lower() for tool, detail in journaled
+    # **A search written as a regular expression still searched for the name.** Measured in organization on
+    # 2026-12-09: Qwen grepped `static/chat\.js`, wrote `Depends: static/chat.js`, and was refused ten times
+    # (22:26:20–22:26:37) because the escaped dot is not the plain one; 1,144 of 7,348 Cursor greps use that form.
+    searches = [re.sub(r"\\(.)", r"\1", detail.lower()) for tool, detail in journaled
                 if tool == "Search" or (tool == "Shell" and SEARCH_COMMAND.search(detail))]
-    unsearched = [term for term in terms if not any(term.lower() in search for search in searches)]
+    # **A grep whose path is the file itself searched inside that file.** Measured on the same turn: the agent ran
+    # `Grep` with `static/chat.js` as the path and the file's own words as the pattern, which proved nothing.
+    searched_paths = [detail.lower().rstrip("/") for tool, detail in journaled if tool == "Grep"]
+    unsearched = [term for term in terms
+                  if not any(term.lower() in search for search in searches)
+                  and not any(path.endswith(term.lower()) for path in searched_paths)]
     if unsearched:
         listed = ", ".join(f"`{term}`" for term in unsearched)
         return (f"names {listed} under `{label}:`, and no search this turn looked for it. Run `Grep` (or "

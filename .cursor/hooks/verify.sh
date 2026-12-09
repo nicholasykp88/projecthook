@@ -2328,6 +2328,22 @@ KITDIR="$READGATE/.cursor/hooks" check "a Grep pattern holding the term -> allow
 sr_journal $'Shell\tcd /x && rg -n "cartTotal" .'
 KITDIR="$READGATE/.cursor/hooks" check "an rg command holding the term -> allowed" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# **A search written as a regular expression still searched for the name.** Measured in organization on
+# 2026-12-09: Qwen grepped `static/chat\.js`, wrote `Depends: static/chat.js`, and was refused ten times.
+sed_i 's/^- Searched: .*$/- Searched: `cart.py` → the module/' "$READGATE/.cursor/docs/WORKFLOW.md"
+sr_journal $'Search\tcart\\.py|total'
+KITDIR="$READGATE/.cursor/hooks" check "an escaped dot in the pattern -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# **A grep whose path is the file itself searched inside that file.** Measured on the same turn: the path was
+# the file and the pattern was its own words, and the claim was refused.
+sr_journal $'Grep\t'"$READGATE"'/cart.py' $'Search\ttotal|grand'
+KITDIR="$READGATE/.cursor/hooks" check "a Grep inside the named file -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sr_journal $'Grep\t'"$READGATE"'/templates' $'Search\ttotal|grand'
+KITDIR="$READGATE/.cursor/hooks" check "a Grep of a folder alone -> still refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sed_i 's/^- Searched: .*$/- Searched: `cartTotal` → cart.py/' "$READGATE/.cursor/docs/WORKFLOW.md"
+sr_journal
 sed_i 's/^- Searched: .*$/- Searched: `<the words this change touches>` → <every file>/' "$READGATE/.cursor/docs/WORKFLOW.md"
 KITDIR="$READGATE/.cursor/hooks" check "the template's placeholder is no term -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
@@ -3625,6 +3641,17 @@ done
 printf '{"hook_event_name":"PostToolUse","session_id":"qf","cwd":"%s","tool_name":"grep_search","tool_input":{"pattern":"fixture","path":"%s"},"tool_response":"x"}' "$QW" "$QW" \
   | python3 "$QWA" >/dev/null 2>&1
 qcheck "Qwen's bracketed Read line -> code edit allowed" none "$(qedit qf "$QW/app.py" "return 1" "return 3")"
+sed_i 's/^Approved: .*/Approved: no/' "$QW/.cursor/docs/WORKFLOW.md"
+
+# **The same search rule works through Qwen's own tool names.** Measured in organization on 2026-12-09: Qwen's
+# `grep_search` of `static/chat\.js` was refused as "no search looked for it". The adapter journals its pattern as
+# a `Search` line, so the escape is stripped there too — and a `Grep` whose path is the file counts.
+sed_i 's/^- Searched: .*$/- Searched: `app.py` → the module/' "$QW/.cursor/docs/WORKFLOW.md"
+qprompt qf "approve"
+sed_i 's/^Approved: .*/Approved: yes/' "$QW/.cursor/docs/WORKFLOW.md"
+printf '{"hook_event_name":"PostToolUse","session_id":"qf","cwd":"%s","tool_name":"grep_search","tool_input":{"pattern":"app\\\\.py|hello","path":"%s"},"tool_response":"x"}' "$QW" "$QW" \
+  | python3 "$QWA" >/dev/null 2>&1
+qcheck "Qwen's escaped grep pattern -> code edit allowed" none "$(qedit qf "$QW/app.py" "return 1" "return 3")"
 sed_i 's/^Approved: .*/Approved: no/' "$QW/.cursor/docs/WORKFLOW.md"
 
 # The adapter reads `hooks.json` on every call, so a release that changes it needs no new Qwen approval — and a

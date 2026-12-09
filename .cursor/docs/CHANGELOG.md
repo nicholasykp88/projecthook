@@ -3,6 +3,27 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.139
+
+**A search written with an escaped dot still searched for the name, and a grep inside the file counts — under Cursor
+and under Qwen.**
+
+- organization `decisions.log` 22:26:20–22:26:37: the same `static/chat.js` was refused ten times in one turn. Qwen
+  had grepped `static/chat\.js`, and the claim was compared against the raw pattern, so the escaped dot never
+  contained the plain name; it then re-ran its whole paperwork three times before it searched the plain text.
+- Found in the same chat: a `Grep` whose path is the named file itself counted for nothing, though the agent had
+  searched inside that file. Replayed through the installed gate: refused before this change, accepted after.
+- Measured: 1,144 of 7,348 Cursor greps in the saved chats use an escaped dot, so every one of them would be
+  refused when a plan names the file it searched.
+- `gate-understanding.py` `search_claim_problem()`: a `Search` line is compared with its backslash escapes removed
+  (`re.sub(r"\\(.)", r"\1", …)`), and a `Grep` path ending with the term counts as searching it.
+- Unchanged: an `rg`/`grep` command, an `echo` of the term proving nothing, a `Grep` of a folder alone proving
+  nothing, and a `Search` line never proving a document was opened.
+- Proved under both agents, since one kit serves Cursor and Qwen Code: the Cursor checks, and the same escaped
+  pattern through `qwen-adapter.py`.
+- Suite: 4 new checks; 3 fail on `.138` (the escaped pattern under Cursor, the grep inside the file, and Qwen's
+  escaped pattern).
+
 ## 2026-11-25.138
 
 **A section written in brackets — `FLOW.md (trace 13)` — counts, so the plan Qwen writes is accepted first time.**
