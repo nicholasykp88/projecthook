@@ -14,9 +14,8 @@ it: what changed, and why it matters. A version with no entry here is a version 
   the section in brackets. Of 61 `Read:` lines naming a document in the saved chats, 3 use brackets, 35 a dash or colon.
 - `gate-understanding.py`: `SECTION_CLAIM` also accepts a bracket holding something — `(trace 13)`, `(Controls, events)`.
   `()` is still no claim, and `Read: ARCHITECTURE.md and FLOW.md` is still refused.
-- Proved under both agents, since one kit serves Cursor and Qwen Code: the Cursor check, and the same shape through
-  `qwen-adapter.py`.
-- Suite: 3 new checks; 2 fail on `.137` (the bracketed `Read:` line under Cursor, and under Qwen).
+- Proved under both agents, since one kit serves Cursor and Qwen Code: three checks under Cursor and one through
+  `qwen-adapter.py`; 2 fail on `.137` (the bracketed `Read:` line under Cursor, and under Qwen).
 
 ## 2026-11-25.137
 
