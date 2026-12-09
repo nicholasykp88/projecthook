@@ -3,6 +3,24 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.145
+
+**A restart waits while the app's account cannot read a file changed since the last release.**
+
+- `.144` stopped recording organization release 288's crash, but not the crash. Measured: `config.yaml` was
+  `640 root:root` at 03:54 (the `release:` stamp edit), `organization.service` runs as `User=organization`, and the
+  app died on start with `PermissionError` from 04:07:30. The kit asks for that stamp edit and checked nothing about it.
+- `gate-release.py` before a restart: `unit_state()` also reads `User`/`Group`; `unreadable_by_unit()` walks every
+  file of the project changed since `Last deploy` — any kind, since `config.yaml` is not code and
+  `hookkit.code_changed_since` sees only code — leaving out `.svn` and `CODE_SCAN_SKIP`, and judges it by owner,
+  group (including supplementary groups) and other bits for that account. One it cannot read → refused: "`config.yaml`
+  is root:root 640 and organization runs as organization, which cannot read it … `chown`, then restart". A unit with
+  no `User=` or `User=root`, an unknown account, or no recorded deploy is not judged.
+- New suite check "restart waits for a file the app cannot read": FAIL on `.144` (asked), PASS here. Live: a real
+  `systemd-run -p User=nobody` unit → `640 root:root` named, `644` passes; organization's 39,530 paths walk in 0.15 s.
+- Not covered, stated: a file the app can still read but must also write (saving its own settings) — the kit
+  cannot know which files an app writes.
+
 ## 2026-11-25.144
 
 **A restart is recorded as a release only if the app is still running 5 seconds later.**

@@ -3362,6 +3362,63 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **A release edit made as root can take a file away from the app.** Measured in organization release 288: the
+# stamp edit left `config.yaml` 640 root:root and the app, running as `organization`, crashed on start.
+if ( cd "$KIT" && python3 - <<'PY'
+import contextlib, importlib.util, io, json, os, sys, tempfile, time
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("gr", "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+demo = Path(tempfile.mkdtemp())
+settings = demo / "config.yaml"
+settings.write_text("release: x\n")
+gr.hookkit.read_payload = lambda: {"command": "systemctl restart demo", "hook_event_name": "beforeShellExecution"}
+gr.hookkit.project_of_unit = lambda word: demo if word == "demo" else None
+gr.named_project = lambda segments: demo
+gr.verdict = lambda project: {"permission": "allow"}
+gr.newer_kit_note = lambda: ""
+deployed = time.time() - 60
+gr.last_deploy = lambda project: deployed
+unit = {"LoadState": "loaded", "User": "nobody", "Group": ""}
+gr.unit_state = lambda name: unit
+def answer():
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        gr.main()
+    return json.loads(out.getvalue())
+# `a changed file the app cannot read` → refused, the file and its owner named.
+os.chown(settings, 0, 0); settings.chmod(0o640)
+refused = answer()
+assert refused["permission"] == "deny" and "`config.yaml` is root:root 640" in refused["user_message"], refused
+assert "demo runs as nobody" in refused["user_message"], refused
+# `a changed file the app can read`: world-readable, or its own.
+settings.chmod(0o644)
+assert answer()["permission"] == "ask"
+settings.chmod(0o600); os.chown(settings, 65534, 65534)
+assert answer()["permission"] == "ask"
+os.chown(settings, 0, 0); settings.chmod(0o640)
+# `a unit with no User=` (root) → not checked.
+unit = {"LoadState": "loaded", "User": "", "Group": ""}
+assert answer()["permission"] == "ask"
+unit = {"LoadState": "loaded", "User": "nobody", "Group": ""}
+# `no release recorded yet` → not checked.
+gr.last_deploy = lambda project: None
+assert answer()["permission"] == "ask"
+gr.last_deploy = lambda project: deployed
+# A file older than the last deploy, or inside `.svn`, is not judged.
+os.utime(settings, (deployed - 10, deployed - 10))
+(demo / ".svn").mkdir(); (demo / ".svn" / "wc.db").write_text(""); (demo / ".svn" / "wc.db").chmod(0o600)
+assert answer()["permission"] == "ask"
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s root-only file: refused; readable: asked\n' "restart waits for a file the app cannot read"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "restart waits for a file the app cannot read"
+  FAIL=$((FAIL + 1))
+fi
+
 # **A release must be findable in the log.** Measured: a successful deploy once left `deploy.log` **absent**,
 # because the gate wrote to another hook's file, so an audit of "what happened at that restart?" found nothing.
 # There is one log now, and a recorded release is a line in it naming the project and the stamp.

@@ -40,9 +40,13 @@ recorded the same way. A commit of documents only is never a release.
 
 from __future__ import annotations
 
+import grp
 import hashlib
+import os
+import pwd
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -1040,10 +1044,12 @@ def has_service(project: Path) -> bool:
 
 
 def unit_state(unit: str) -> dict[str, str]:
-    """systemd's `LoadState`, `ActiveState`, `MainPID` and `NRestarts` for `unit`; empty when systemctl cannot answer."""
+    """systemd's `LoadState`, `ActiveState`, `MainPID`, `NRestarts`, `User` and `Group` for `unit`; empty when
+    systemctl cannot answer."""
     try:
         done = subprocess.run(
-            ["systemctl", "show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts"],
+            ["systemctl", "show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "NRestarts",
+             "-p", "User", "-p", "Group"],
             capture_output=True, text=True, timeout=3,
         )
     except (OSError, subprocess.SubprocessError):
@@ -1074,6 +1080,55 @@ def unit_down(project: Path, segments: list[str]) -> str:
             return f"{unit} is {last.get('ActiveState') or 'unknown'}"
         if last.get("MainPID") != first.get("MainPID") or last.get("NRestarts") != first.get("NRestarts"):
             return f"{unit} restarted by itself within {UNIT_SETTLE_SECONDS} seconds (restarts {first.get('NRestarts')} → {last.get('NRestarts')})"
+    return ""
+
+
+def unreadable_by_unit(project: Path, segments: list[str]) -> str:
+    """The first file changed since the last deploy that the account of a unit named in the restart cannot read, or "".
+
+    **A release edit made as root can take a file away from the app.** Measured in organization release 288: the
+    `release:` stamp edit left `config.yaml` `640 root:root`, the service runs as `organization`, and the app
+    crashed on start 54 times. Any kind of file counts, not only code — the settings file is not code. A unit with
+    no `User=` runs as root and is not judged; nor is a project with no recorded deploy.
+    """
+    when = last_deploy(project)
+    if when is None:
+        return ""
+    skipped = hookkit.CODE_SCAN_SKIP | {".svn"}
+    units = [word for segment in segments for word in WORD.findall(segment) if hookkit.project_of_unit(word) == project]
+    for unit in dict.fromkeys(units):
+        state = unit_state(unit)
+        user = state.get("User", "")
+        if state.get("LoadState") != "loaded" or user in ("", "root"):
+            continue
+        try:
+            account = pwd.getpwnam(user)
+            gid = grp.getgrnam(state["Group"]).gr_gid if state.get("Group") else account.pw_gid
+        except KeyError:
+            continue
+        groups = set(os.getgrouplist(user, gid))
+        for path in project.rglob("*"):
+            if any(part in skipped for part in path.relative_to(project).parts):
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_mtime <= when:
+                continue
+            if info.st_uid == account.pw_uid:
+                readable = info.st_mode & stat.S_IRUSR
+            elif info.st_gid in groups:
+                readable = info.st_mode & stat.S_IRGRP
+            else:
+                readable = info.st_mode & stat.S_IROTH
+            if not readable:
+                try:
+                    owner = f"{pwd.getpwuid(info.st_uid).pw_name}:{grp.getgrgid(info.st_gid).gr_name}"
+                except KeyError:
+                    owner = f"{info.st_uid}:{info.st_gid}"
+                where = path.relative_to(project)
+                return f"`{where}` is {owner} {stat.S_IMODE(info.st_mode):o} and {unit} runs as {user}, which cannot read it"
     return ""
 
 
@@ -1235,6 +1290,14 @@ def main() -> int:
             result["user_message"],
             result["agent_message"] + " This gate reads words, not intent: a command that only mentions "
             "restarting this project (a search, a note) is judged the same — use the Grep or Write tool.",
+        )
+    unreadable = unreadable_by_unit(project, segments)
+    if unreadable:
+        return hookkit.deny(
+            f"{project.name}'s restart waits: {unreadable}, so the app would not start. Give the file back to "
+            "that account (`chown`), then restart.",
+            f"Restart refused: {unreadable}. An edit made as root replaced the file's owner. Set the owner back "
+            "to the one the app needs (`chown <user>:<group> <file>`, keeping its mode), then run the restart again.",
         )
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
