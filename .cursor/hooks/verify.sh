@@ -1462,6 +1462,29 @@ check_claim "'0 failed' after only a search -> nudge" nudge \
 check_claim "'0 failed' after a command -> quiet" quiet \
   "TLDR: The suite has 0 failed." \
   "Shell\tbash verify.sh"
+# **A reply that says it read a document is checked against what the turn opened.** Measured in organization on
+# 2026-12-09: Qwen answered "did you read the md files?" with "Yes, I read them" in a turn that opened nothing.
+check_claim "'I read them', no read this turn -> nudge" nudge \
+  "TLDR: Yes, I read them, in the order you asked." \
+  "Shell\tls"
+check_claim "'I read them' after a document was read -> quiet" quiet \
+  "TLDR: Yes, I read them, in the order you asked." \
+  "Read\t/p/.cursor/docs/ARCHITECTURE.md"
+check_claim "'I read FLOW.md' with only the drawing opened -> nudge" nudge \
+  "TLDR: I read FLOW.md and used trace 3." \
+  "Read\t/p/.cursor/docs/ARCHITECTURE.md"
+check_claim "'I read that from the code' -> quiet" quiet \
+  "TLDR: I read that from the code; I did not measure it in a browser." \
+  "Shell\tls"
+check_claim "'when you type ... I read the code' -> quiet" quiet \
+  "TLDR: When you type Generate Architecture, I read the code and fill the documents in." \
+  "Shell\tls"
+check_claim "a document read by rg this turn -> quiet" quiet \
+  "TLDR: I read ARCHITECTURE.md in full." \
+  "Shell\trg -n invariant .cursor/docs/ARCHITECTURE.md"
+check_claim "a claim quoted in a reply -> quiet" quiet \
+  'TLDR: The reply saying "yes, I read them" went unchecked.' \
+  "Shell\tls"
 
 # **Replies are in English; a gloss or a quoted log is not a Chinese reply.** Measured on a Mac: the agent answered
 # a Chinese reader in Chinese. The check of `2026-11-25.44` called one Chinese character a violation and was

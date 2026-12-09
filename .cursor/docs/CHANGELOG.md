@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.141
+
+**A reply that says it read a document is now checked against what that turn opened.**
+
+- organization, Qwen chat 5cd16661 turn 3: "did you read the md files?" answered "Yes, I read them", in a turn that
+  opened nothing, and no check asked. The reply checker knew `I checked`, `I verified`, `I confirmed` and
+  `I measured` — importing the installed hook on "Yes, I read them", "I read the whole architecture file." and
+  "I have read the design notes." returned no match, while "I checked it." matched.
+- `nudge-reply.py`: `CLAIM_READ` (`I read …`, `I've read …`, `I opened …`) plus `read_claim_problem()` — every
+  document the sentence names must appear in this turn's journal, or any document when it says "them"/"the files".
+  A `Shell` row naming the document counts, because `rg`/`sed` through a terminal is how both hosts read one.
+- Quiet where it should be: a denial ("I did not read it"), a sentence about the process ("when you type Generate
+  Architecture, I read the code"), and a quoted claim (measured: the only hit in 587 real Cursor turns was a reply
+  quoting "yes, I read them" — a quoted span is skipped, as `asks_for_approve()` already does).
+- Both agents, one rule: the check reads the turn journal, which the adapter fills for Qwen and Cursor fills itself.
+- Suite: 7 new checks; 2 fail on `.140` ("I read them" with no read, and "I read FLOW.md" with only the drawing open).
+
 ## 2026-11-25.140
 
 **A restart is refused where the tool would answer its own question — Qwen's `auto` mode asked and answered in

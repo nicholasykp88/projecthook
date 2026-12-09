@@ -170,6 +170,64 @@ CLAIM_INSPECTED = re.compile(
 )
 INSPECTING_TOOLS = {"Shell", "Read", "Grep", "Glob"}
 
+# **A reply may claim it read a document, and nothing checked that.** Measured in organization on 2026-12-09:
+# Qwen answered "did you read the md files?" with "Yes, I read them" in a turn that opened nothing, and
+# `CLAIM_INSPECTED` holds only checked/verified/confirmed/measured — importing the installed hook on the three
+# real sentences returned no match, while "I checked it." matched. The same fault, one word wider.
+CLAIM_READ = re.compile(
+    r"\bi\s+(?:have\s+)?(?:now\s+)?read\s+(?P<object>[^.!\n;]{0,80})"
+    r"|\bi've\s+read\s+(?P<object2>[^.!\n;]{0,80})"
+    r"|\bi\s+opened\s+(?P<object3>[^.!\n;]{0,80})",
+    re.I,
+)
+# **Only a claim about a document counts.** Measured: a real reply says "I read that from the code; I did not
+# measure it in a browser" — true, and about code, so a note there would be noise. `it` is left out for that
+# reason: "I read it from the code" is a real sentence, and a document is named or counted instead.
+DOCUMENT_OBJECT = re.compile(
+    r"\b(?:them|those|these|the\s+(?:\w+\s+)?(?:files|documents|docs)|all\s+of\s+them|both"
+    r"|in\s+full|the\s+whole|architecture\.md|flow\.md|changelog\.md|agents\.md|agent_memory\.md"
+    r"|workflow\.md)\b",
+    re.I,
+)
+# A sentence about what the kit does is not a claim about this turn: "when you type Generate Architecture, I read
+# the code" describes the process. Measured: that sentence is in the setup warning's own words, and it opens a reply
+# after the `TLDR:` label — so the label is skipped before the test.
+PROCESS_TALK = re.compile(r"^\W*(?:TLDR:?\**)?\W*(?:when|if|after|once)\b", re.I)
+
+
+def opened_in_turn(doc: str, journaled: list[tuple[str, str]]) -> bool:
+    """Whether this turn's record shows the document read — by a file tool, or by a search or command naming it."""
+    return any(doc.lower() in detail.lower() for tool, detail in journaled
+               if tool in ("Read", "Grep", "Glob", "Shell"))
+
+
+def read_claim_problem(text: str, chat: str | None) -> bool:
+    """Whether the reply claims it read a document this turn, and the turn's record does not show that read."""
+    journaled = hookkit.journal_entries(chat)
+    if journaled is None:
+        return False
+    # **A quoted claim is not a claim.** Measured in projectHook on 2026-12-10: the only hit in 587 real turns was
+    # a reply saying the reply claiming "yes, I read them" went unchecked — it quotes the words. `QUOTED` is the
+    # kit's existing span pattern, used by `asks_for_approve()` for the same reason.
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", QUOTED.sub(" ", text)):
+        if PROCESS_TALK.match(sentence):
+            continue
+        for found in CLAIM_READ.finditer(sentence):
+            if denied(sentence, found.start()):
+                continue
+            said = next((group for group in found.groups() if group), "")
+            named = [doc for doc in (*hookkit.DESIGN_DOCS, "AGENTS.md", "CHANGELOG.md")
+                     if doc.lower() in said.lower() or doc.lower() in sentence.lower()]
+            if named:
+                if not all(opened_in_turn(doc, journaled) for doc in named):
+                    return True
+            elif DOCUMENT_OBJECT.search(said) and not any(
+                    opened_in_turn(doc, journaled)
+                    for doc in (*hookkit.DESIGN_DOCS, "AGENTS.md", "CHANGELOG.md")):
+                # "I read them" / "the files": no document was opened this turn at all.
+                return True
+    return False
+
 DENIAL = re.compile(r"\b(?:not|no|never|nothing|without)\b|n['’]t\b", re.I)
 
 
@@ -189,6 +247,8 @@ def claims_unverified_check(text: str, payload: dict) -> bool:
     if tools is None:
         return False
     if claims(CLAIM_TEST_RESULT) and "Shell" not in tools:
+        return True
+    if read_claim_problem(text, hookkit.conversation(payload)):
         return True
     return claims(CLAIM_INSPECTED) and not tools & INSPECTING_TOOLS
 
@@ -772,9 +832,12 @@ def main() -> int:
     if mostly_chinese(text):
         problems.append("it is not in English")
     if claims_unverified_check(text, payload):
-        problems.append(
-            "it claims a check was run or a result was verified, and no tool call in this turn supports it"
-        )
+        reason = ("it says it read a document, and no read, search or command this turn shows it — open the file "
+                  "and say which part, or drop the claim"
+                  if read_claim_problem(text, hookkit.conversation(payload))
+                  else "it claims a check was run or a result was verified, and no tool call in this turn "
+                       "supports it")
+        problems.append(reason)
     chat = hookkit.conversation(payload)
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
