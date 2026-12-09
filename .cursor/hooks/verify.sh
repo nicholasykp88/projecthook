@@ -2025,6 +2025,8 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+echo
+echo "8f. Chat words: only an approve word agrees a plan"
 # **A plan agreed is not a deploy agreed.** Measured: one `approved` covered the edit *and* the restart, so a
 # plain `proceed` shipped release 185. A `deploy` word fixed that and still let the agent run the restart
 # itself; the release gate now answers `ask`, so shipping is the reader's answer in Cursor, not a chat word.
@@ -2044,16 +2046,9 @@ else
   printf '  FAIL  %-46s it set a flag\n' "'proceed' approves nothing"
   FAIL=$((FAIL + 1))
 fi
-printf '{"prompt": "approve"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-if approval_given; then
-  printf '  PASS  %-46s written\n' "'approve' agrees the plan"
-  PASS=$((PASS + 1))
-else
-  printf '  FAIL  %-46s not written\n' "'approve' agrees the plan"
-  FAIL=$((FAIL + 1))
-fi
-rm -f "$KIT/.approval.json"
 
+echo
+echo "8g. The release gate's document checks: stamp, template, baseline, changelog"
 # **A stamp bump must not satisfy the staleness check.** Measured: the gate requires `ARCHITECTURE.md`'s
 # stamp to match the release, so every deploy touches that line — and hashing the whole file meant that one
 # line cleared the check. A drawing saying "verified for 187" while its body still described 186 passed.
@@ -2271,6 +2266,8 @@ check_ledger "no release: line -> no stamp compared, allowed" allow
 rm -f "$LEDGERGATE/config.yaml" "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
 check_ledger "no config.yaml at all -> allowed" allow
 
+echo
+echo "8h. The plan's Read: and Searched: claims are checked against the turn"
 # **A claim in the restatement is checked against what the turn actually did.** Measured: both design documents
 # were written and then never opened again — zero `Read` calls — while every check passed. The transcript was
 # meant to answer it, and cannot: measured on a live session it was 5,917,500 bytes and did not grow across
@@ -2389,6 +2386,8 @@ KITDIR="$READGATE/.cursor/hooks" check "no Searched line -> refused" deny gate-u
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 
+echo
+echo "8i. The plan lines: every missing one named, placeholders and hints"
 # **Every missing plan line is named in one refusal.** Measured on 2026-12-06: each line refused alone, and 66 code
 # edits took 3 to 7 tries to learn what one refusal could have said.
 rg_refusal() {  # prints the reader's sentence of the gate's refusal of a cart.py edit, or nothing when allowed
@@ -2484,6 +2483,8 @@ KITDIR="$READGATE/.cursor/hooks" check "a Search line is not a read of a documen
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 : > "$JOURNAL"
 
+echo
+echo "8j. An approval: one plan, written from the documents, in one chat"
 # **An approval covers the plan the reader saw.** Measured in `organization`: the work grew to moving boxes in
 # a diagram after a form choice, under an `approve` given for the plan before it. Five cases: the approved plan
 # passes; filling in evidence lines passes; a changed plan is refused; a new `approve` lets it through and
@@ -2693,6 +2694,8 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+echo
+echo "8k. A document opened mid-file needs a search of it first"
 # **A jump into a document needs a search or a read of it this turn.** 314 of 953 `Read` jumps had neither.
 # `beforeReadFile` gets the text a read returned; where it sits in the file is the line the read started at.
 JG_DOC="$GAPGATE/.cursor/docs/JUMPS.md"
@@ -2830,6 +2833,8 @@ else
 fi
 : > "$GG_HOOKS/reads.log"
 
+echo
+echo "8l. Another project's files are changed from its own window"
 # **Another project's code is changed from its own window.** Measured in `firewall`: an edit of
 # `organization`'s calendar code was allowed by every hook. Here `chatgate` is the window; `readgate` is a
 # sibling project with its own state file.
@@ -2881,6 +2886,8 @@ KITDIR="$READGATE/.cursor/hooks" check "a Grep pattern is not a read -> refused"
 printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSearch\tfixture\n' "$READGATE" "$READGATE" > "$JOURNAL"
 KITDIR="$READGATE/.cursor/hooks" check "the real documents still allow" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+echo
+echo "8m. No documents, no code; a filled document is gated"
 # **No documents, no code.** The reader: "if user not set up prompt … cannot proceed", then "you cant say mostly
 # yes. you need to make sure". Measured: a missing design document was refused by no rule. Each is taken away
 # from the edit just allowed above, so only this rule can refuse it; SVN is a warning and never blocks.
@@ -3007,6 +3014,8 @@ else
 fi
 KITDIR=""
 
+echo
+echo "8n. A release resets the plan and checks the traces"
 # **The restatement must be wiped, and the test evidence must survive it.** Measured on a real released
 # project: the old wipe needed a `## ` heading after the section, and `WORKFLOW.md` ends with
 # `## What I understood` — so nothing was wiped and the next task read the previous answer as its own. The

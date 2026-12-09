@@ -3,6 +3,20 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.142
+
+**The suite's checks sit under headings that say what they test; one exact copy is gone.**
+
+- The reader asked whether the suite was bloated. Counted one by one on `.141`: every check had a different name,
+  and the full run took about 60 s. One heading, "8d. Example: on the line after TLDR", held 173 checks, and only
+  5 of them were about the reply. The rest (approval words, release-gate document checks, `Read:`/`Searched:`
+  claims, plan lines, one approval per plan and chat, mid-file reads, other projects, no documents, the release
+  reset) had been appended under it, release after release, with no heading of their own.
+- `verify.sh`: nine headings, 8f to 8n, one above each of those topics. "'approve' agrees the plan" is deleted:
+  it repeated section 1's "'approve' -> accepted" (same probe, same prompt). The other look-alike "the line is
+  set" checks stay: each one is the setup step that the checks after it in its scenario depend on.
+- No hook changed.
+
 ## 2026-11-25.141
 
 **A reply that says it read a document is now checked against what that turn opened.**
