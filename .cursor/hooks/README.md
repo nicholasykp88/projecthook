@@ -1,7 +1,7 @@
 # Guardrails for this project
 
-Seven hooks, two tools and a rule file. A rule written in a document is read once and fades; a hook runs on
-the action itself.
+Seven hooks, two tools and a rule file — and one adapter that runs the same hooks for Qwen Code. A rule
+written in a document is read once and fades; a hook runs on the action itself.
 
 - **Install and update:** `.cursor/docs/install-mustdo.txt` — copy and paste, step by step.
 - **Why each check exists, and what went wrong before it:** projectHook's own `ARCHITECTURE.md` and
@@ -21,7 +21,7 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 | hook | event | what it does |
 |---|---|---|
 | `gate-understanding.py` | before a write, and before a shell command | refuses a code edit until the plan in `## What I understood` is complete (table below), approved for the plan as it now reads and in this chat, and the design documents exist, are no longer templates, and the drawing has a complete `## Contents` (until then it names `Generate Architecture`, and the documents and `.cursor/svn.conf` may be written with no plan); refuses a code edit in another project's folder (open that project's own window); judges a shell command that writes a code file (`write_text`, `sed -i`, `> file`, `cp` onto it) by the same chain; refuses the agent setting `Approved: yes` before the reader typed `approve` |
-| `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules and `hooks.json`; **asks the reader** before a shell command that writes into `.cursor/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a write to `.approval.json`, `reads.log`, `decisions.log` or `.last-reply.json`; a refused hook edit points to the bug-report page, because a local fix is overwritten by the next install |
+| `guard-hooks.py` | before a write, and before a shell command | refuses a tool edit of the hooks' code, the rules, `hooks.json` and `.qwen/settings.json`; **asks the reader** before a shell command that writes into `.cursor/` or `.qwen/`, applies a patch there, or runs `sudo`/`svnadmin`; refuses a write to `.approval.json`, `reads.log`, `decisions.log` or `.last-reply.json`; a refused hook edit points to the bug-report page, because a local fix is overwritten by the next install |
 | `gate-release.py` | before a service restart (a unit named for the project, or whose file or folders sit in it), or before `svn.py commit` of code in a project no service runs | refuses unless the release is documented — phase, approval, plan, `Tested:` and `Log:` at `VERIFY`/`RELEASE`, every `Edge:` case named in a `Tested:` line, every `Traces:` id present in `FLOW.md` and every changed code file named in one of those traces' `Involved:` lines (any trace when the plan names none), the project's `Docs:` checks, the stamp files it keeps, and nothing uncommitted in SVN (not asked of the commit itself) — then **asks the reader** |
 | `gate-release.py` | after that restart or commit ran | records the release (and the SVN revision) and resets the task to PLAN |
 | `remember-prompt.py` | when a prompt is sent | `approve` / `approved` / `I approve` sets the approval for this chat only and keeps the turn's record of reads and searches; any other message starts a new turn; a short `stop`, `cancel` or `not approved` clears it |
@@ -33,6 +33,10 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 |---|---|
 | `svn.py` | `check`, `checkout`, `status`, `commit`, `log`, `diff`, `revert` for this project, from `.cursor/svn.conf`; `commit` refuses data and secret files by name and secret-shaped added lines (key, token, password); with no `svn` installed it names the install command for the machine (`brew`, `apt` or `dnf`) |
 | `check-drift.py` | checks a design document's file-map line counts and `file.py:123` citations against the files, and that the drawing's `## Contents` lists every `##` and `###` heading; run without `--check`, it also lists every code file, `README.md` and project note the documents never mention, one line per folder (a dated folder like `20261128/` under a named one is not listed) — the list `Update Architecture` works through, which never fails `--check` |
+
+`qwen-adapter.py` is the one hook Qwen Code runs (from `.qwen/settings.json`, written by the install): each Qwen
+event becomes the Cursor event above, and the same hooks judge it — a refusal reaches Qwen with the same words.
+Open `qwen` in the project once and approve its hooks; until then Qwen runs none.
 
 `hookkit.py` is what the hooks share. Change it, not seven copies.
 

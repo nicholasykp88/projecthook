@@ -489,6 +489,10 @@ check "hook code -> refused" deny guard-hooks.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/hookkit.py\"}}"
 check "hooks.json -> refused" deny guard-hooks.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/.cursor/hooks.json\"}}"
+check "Qwen's settings -> refused" deny guard-hooks.py \
+  "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/.qwen/settings.json\"}}"
+check "Qwen's settings by shell -> put to the reader" ask guard-hooks.py \
+  "{\"command\":\"echo '{}' > $PROBE/.qwen/settings.json\"}"
 check "documentation -> allowed" allow guard-hooks.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/README.md\"}}"
 check "another project's file -> allowed" allow guard-hooks.py \
@@ -3500,6 +3504,122 @@ else
   printf '  FAIL  %-46s %s\n' "a second install changes nothing" "$(printf '%s' "$out2" | grep 'hooks.json' | head -1)"
   FAIL=$((FAIL + 1))
 fi
+
+echo
+echo "8e. Qwen Code meets the same gates, through the adapter"
+# **Qwen runs one hook, and it must reach every gate Cursor reaches.** Measured on 2026-12-09: with a top-level
+# `QWEN.md` Qwen read the documents and edited code with no plan. The payloads below are the shapes Qwen 0.29.7
+# sent a recording hook: its event names, its tool names, `session_id` for the chat, a 0-based read `offset`.
+QW="$PROBE/qwenproj"
+mkdir -p "$QW/.cursor/docs"
+printf '# a\n\n## Contents\n\n- Invariants\n\n## Invariants\n\n1. one\n' > "$QW/.cursor/docs/ARCHITECTURE.md"
+printf '# f\n\n## Traces\n\n1. one\n' > "$QW/.cursor/docs/FLOW.md"
+printf '# facts\n\n## Testing\n\nnone\n' > "$QW/.cursor/docs/AGENTS.md"
+cp "$PROBE/gov/.cursor/docs/WORKFLOW.md" "$QW/.cursor/docs/WORKFLOW.md"
+sed_i 's/^Approved: .*/Approved: no/' "$QW/.cursor/docs/WORKFLOW.md"
+printf 'def hello():\n    return 1\n' > "$QW/app.py"
+qwinstall="$("$KIT/install.sh" "$QW" 2>&1)"
+QWA="$QW/.cursor/hooks/qwen-adapter.py"
+qwen_decision() {  # qwen_decision <json> — what the adapter tells Qwen: deny, ask, or none
+  printf '%s' "$1" | python3 "$QWA" 2>/dev/null | python3 -c 'import sys, json
+try: print(json.load(sys.stdin).get("hookSpecificOutput", {}).get("permissionDecision", "none"))
+except Exception: print("no-json")'
+}
+qcheck() {  # qcheck <label> <expected> <json>
+  local got
+  got="$(qwen_decision "$3")"
+  if [ "$got" = "$2" ]; then
+    printf '  PASS  %-46s %s\n' "$1" "$got"; PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s got %s, want %s\n' "$1" "$got" "$2"; FAIL=$((FAIL + 1))
+  fi
+}
+qtruth() {  # qtruth <label> <what it shows> <exit code of the test>
+  if [ "$3" = 0 ]; then
+    printf '  PASS  %-46s %s\n' "$1" "$2"; PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s not %s\n' "$1" "$2"; FAIL=$((FAIL + 1))
+  fi
+}
+qedit() {  # qedit <session> <file> <old> <new> — Qwen's `edit` tool, as PreToolUse
+  printf '{"hook_event_name":"PreToolUse","session_id":"%s","prompt_id":"%s#1","cwd":"%s","tool_name":"edit","tool_input":{"file_path":"%s","old_string":"%s","new_string":"%s"}}' \
+    "$1" "$1" "$QW" "$2" "$3" "$4"
+}
+qprompt() {  # qprompt <session> <words> — the reader's message
+  printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","prompt_id":"%s#1","cwd":"%s","prompt":"%s"}' "$1" "$1" "$QW" "$2" \
+    | python3 "$QWA" >/dev/null 2>&1
+}
+
+python3 - "$QW/.qwen/settings.json" <<'PY'
+import json, sys
+settings = json.load(open(sys.argv[1]))
+events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
+commands = [hook["command"] for event in events for group in settings["hooks"][event] for hook in group["hooks"]]
+assert len(commands) == 6 and all(c.endswith("/.cursor/hooks/qwen-adapter.py") for c in commands)
+assert settings["context"]["fileName"] == [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
+PY
+qtruth "install writes Qwen's settings" "6 events, the two rules" $?
+printf '%s' "$qwinstall" | grep -q 'open `qwen` in this project once and approve its hooks'
+qtruth "install says Qwen asks once" "said" $?
+! grep -q qwen-adapter "$QW/.cursor/hooks.json"
+qtruth "Cursor's hooks.json is unchanged" "no adapter in it" $?
+
+qprompt qa "change hello"
+qcheck "Qwen edits code with no plan -> refused" deny "$(qedit qa "$QW/app.py" "return 1" "return 2")"
+qcheck "Qwen edits its settings -> refused" deny \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qa\",\"cwd\":\"$QW\",\"tool_name\":\"write_file\",\"tool_input\":{\"file_path\":\"$QW/.qwen/settings.json\",\"content\":\"{}\"}}"
+qcheck "Qwen patches a hook by shell -> put to the reader" ask \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qa\",\"cwd\":\"$QW\",\"tool_name\":\"run_shell_command\",\"tool_input\":{\"command\":\"cp /tmp/x.py $QW/.cursor/hooks/hookkit.py\"}}"
+
+printf '{"hook_event_name":"PostToolUseFailure","session_id":"qa","cwd":"%s","tool_name":"run_shell_command","tool_input":{"command":"rg qwen-no-such-term ."},"error":"exit 1"}' "$QW" \
+  | python3 "$QWA" >/dev/null 2>&1
+grep -q 'qwen-no-such-term' "$QW/.cursor/hooks/reads.log" 2>/dev/null
+qtruth "Qwen's rg with no match -> journaled" "journaled" $?
+
+qprompt qb "how does it work"
+qcheck "Qwen reads a document mid-file -> refused" deny \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qb\",\"cwd\":\"$QW\",\"tool_name\":\"read_file\",\"tool_input\":{\"file_path\":\"$QW/.cursor/docs/ARCHITECTURE.md\",\"offset\":4,\"limit\":2}}"
+qcheck "Qwen reads a document from the top -> allowed" none \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qb\",\"cwd\":\"$QW\",\"tool_name\":\"read_file\",\"tool_input\":{\"file_path\":\"$QW/.cursor/docs/ARCHITECTURE.md\"}}"
+
+python3 - "$QW/.cursor/docs/WORKFLOW.md" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace("- (not written yet)", "What was asked, in plain words. New because: the fixture needs one line a gate can see. Security: none because it is a test fixture.\n- Cause: none because it is a test fixture\n- Edge: none because it is a test fixture\n- Depends: none because it is a test fixture\n- Traces: none because it is a test fixture\n- Searched: `fixture` → nothing else\n- Read: ARCHITECTURE.md — invariants; FLOW.md — traces\n- Docs: ARCHITECTURE.md — invariants"))
+PY
+qprompt qc "approve"
+for doc in ARCHITECTURE.md FLOW.md; do
+  printf '{"hook_event_name":"PostToolUse","session_id":"qc","cwd":"%s","tool_name":"read_file","tool_input":{"file_path":"%s/.cursor/docs/%s"},"tool_response":"x"}' "$QW" "$QW" "$doc" \
+    | python3 "$QWA" >/dev/null 2>&1
+done
+printf '{"hook_event_name":"PostToolUse","session_id":"qc","cwd":"%s","tool_name":"grep_search","tool_input":{"pattern":"fixture","path":"%s"},"tool_response":"x"}' "$QW" "$QW" \
+  | python3 "$QWA" >/dev/null 2>&1
+qcheck "another Qwen session sets Approved -> refused" deny \
+  "$(qedit qd "$QW/.cursor/docs/WORKFLOW.md" "Approved: no" "Approved: yes")"
+qcheck "the session that typed approve sets it -> allowed" none \
+  "$(qedit qc "$QW/.cursor/docs/WORKFLOW.md" "Approved: no" "Approved: yes")"
+
+# The adapter reads `hooks.json` on every call, so a release that changes it needs no new Qwen approval — and a
+# guard that crashes still refuses, because its entry fails closed.
+python3 - "$QW/.cursor/hooks.json" <<'PY'
+import json, sys
+config = json.load(open(sys.argv[1]))
+config["hooks"]["preToolUse"].append({"command": "python3 -c 'raise SystemExit(3)'", "matcher": "Write",
+                                      "timeout": 5, "failClosed": True})
+json.dump(config, open(sys.argv[1], "w"), indent=2)
+PY
+qcheck "a fail-closed hook crashes under Qwen -> refused" deny \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qc\",\"cwd\":\"$QW\",\"tool_name\":\"write_file\",\"tool_input\":{\"file_path\":\"$QW/notes.txt\",\"content\":\"x\"}}"
+before_settings="$(file_hash < "$QW/.qwen/settings.json")"
+again="$("$KIT/install.sh" "$QW" 2>&1)"
+[ "$(file_hash < "$QW/.qwen/settings.json")" = "$before_settings" ] && printf '%s' "$again" | grep -q '.qwen/settings.json: unchanged'
+qtruth "a second install keeps Qwen's approval" "settings unchanged" $?
+
+printf '{"hook_event_name":"Stop","session_id":"qe","prompt_id":"qe#1","cwd":"%s","last_assistant_message":"I changed it."}' "$QW" \
+  | python3 "$QWA" >/dev/null 2>&1
+( cd "$QW/.cursor/hooks" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("qe") or "", end="")' ) | grep -q 'TLDR'
+qtruth "a Qwen reply with no TLDR -> a note" "noted" $?
 
 echo
 echo "9. An install that governs nothing says so"

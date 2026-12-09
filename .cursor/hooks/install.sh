@@ -707,6 +707,56 @@ config.write_text(json.dumps(existing, indent=2) + "\n")
 print(f"  hooks.json: {added} added, {updated} updated, {len(hooks)} event(s) in total")
 PY
 
+# **Qwen Code runs the same hooks, through one adapter.** Qwen reads `.qwen/settings.json`, not
+# `hooks.json`; `qwen-adapter.py` turns each Qwen event into the Cursor one and runs the entries above, so the
+# list of what runs stays in one file. `context.fileName` makes Qwen load the two rules Cursor always loads,
+# in place of `QWEN.md` — measured: Qwen 0.29.7 reads only names in that list, and paths into `.cursor/` work.
+# Merged like `hooks.json`: the reader's other settings and hooks are kept, ours are found by command.
+python3 - "$TARGET" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[1]).resolve()
+settings = target / ".qwen" / "settings.json"
+command = f"python3 {target}/.cursor/hooks/qwen-adapter.py"
+events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
+context_files = [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
+
+existing: dict = {}
+if settings.is_file():
+    try:
+        existing = json.loads(settings.read_text())
+    except ValueError:
+        print(f"  {settings} is not valid JSON — left untouched. Fix it and re-run.")
+        raise SystemExit(0)
+if not isinstance(existing, dict):
+    existing = {}
+before = json.dumps(existing, sort_keys=True)
+
+hooks = existing.setdefault("hooks", {})
+for event in events:
+    groups = [group for group in hooks.get(event, []) if isinstance(group, dict)]
+    ours = [hook for group in groups for hook in group.get("hooks", [])
+            if isinstance(hook, dict) and str(hook.get("command", "")).endswith("/.cursor/hooks/qwen-adapter.py")]
+    if ours:
+        for hook in ours:
+            hook["command"] = command
+    else:
+        groups.append({"matcher": "*", "hooks": [{"type": "command", "command": command}]})
+    hooks[event] = groups
+existing.setdefault("context", {})["fileName"] = context_files
+
+if json.dumps(existing, sort_keys=True) == before:
+    print("  .qwen/settings.json: unchanged")
+else:
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps(existing, indent=2) + "\n")
+    # Measured in Qwen 0.29.7: project hooks stay off until approved once in an interactive `qwen` here, and
+    # `qwen -p` skips them with a warning until then. The block is the same every release, so it is asked once.
+    print("  .qwen/settings.json: written — open `qwen` in this project once and approve its hooks")
+PY
+
 # **`AGENTS.md` is written only into a project, never into a workspace of them.** A skeleton for a folder
 # of projects would describe none of them. A project is recognised by its `WORKFLOW.md`, which is what
 # makes it governed — enrol first, then install.

@@ -3,6 +3,27 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.137
+
+**Qwen Code meets the same gates as Cursor, through one adapter.**
+
+- development's `QWEN.md` (three `@` imports) let Qwen read the documents, and nothing refused it a code edit with
+  no plan. Measured in `/tmp` with Qwen 0.29.7: it reads `QWEN.md` only at the top level, or the files named in
+  `.qwen/settings.json` `context.fileName`; its hooks are Claude-style (`PreToolUse`, `edit`, `run_shell_command`,
+  `session_id`, a 0-based read `offset`), and `permissionDecision: deny` blocks the tool with the reason.
+- New `qwen-adapter.py`, the one hook Qwen runs: it turns each Qwen event into the Cursor event and payload the
+  kit already reads, runs exactly the `.cursor/hooks.json` entries for it, honours `failClosed`, and answers in
+  Qwen's form. No other hook changed; `allow` is never sent, so Qwen's own permission prompt stays.
+- `install.sh` merges `.qwen/settings.json`: the adapter on six events, and `context.fileName` = the two rules
+  Cursor always loads. Qwen runs a project's hooks only after the reader approves them once in an interactive
+  `qwen`; the block is the same every release, so it is asked once.
+- `guard-hooks.py` refuses a tool edit of `.qwen/settings.json` and asks about a shell write into `.qwen/` —
+  rewriting it would switch the kit off for Qwen.
+- Live, real Qwen in `/tmp`: a code edit with no approval refused with the gate's text; after the reader typed
+  `approve`, Qwen set the line and the edit went through; a jump to line 9 of a document refused. Building it found
+  one gap: the read gate never ran, because the read event carried no tool name for its `Read` matcher.
+- Suite: 17 new checks; 15 fail on `.136`; 555 passed, 0 failed.
+
 ## 2026-11-25.136
 
 **A reply that only mentions the approval word is not a plan, and a shell command that fails is still journaled.**

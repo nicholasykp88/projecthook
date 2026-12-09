@@ -57,6 +57,7 @@ from pathlib import Path
 import hookkit
 
 HOOKS = Path(__file__).resolve().parent
+QWEN_SETTINGS = HOOKS.parent.parent / ".qwen" / "settings.json"
 
 # Only writes are gated. Reading the guardrails is not a risk.
 EDITING = {"Write", "StrReplace", "Edit", "Delete", "EditNotebook", "NotebookEdit"}
@@ -87,7 +88,7 @@ PROTECTED_STATE = {
 # `awk '$1 >= "2026-11-28"' decisions.log` was refused as a write to the record.
 SHELL_WRITE_ANYWHERE = re.compile(
     r"(?:>>?(?!=)|\btee\b|\brm\b|\bsed\s+-i|\bperl\s+-pi|\btruncate\b|\bdd\b|\bchmod\b|\bchown\b)"
-    r"[^|&;\n]*\.cursor",
+    r"[^|&;\n]*\.(?:cursor|qwen)\b",
     re.I,
 )
 # The last word of a `cp`/`mv`/`install` command, which is its destination.
@@ -131,7 +132,7 @@ def writes_into_hooks(command: str) -> bool:
             if not found:
                 continue
             words = found.group(1).split()
-            if words and ".cursor" in words[-1]:
+            if words and (".cursor" in words[-1] or ".qwen" in words[-1]):
                 return True
     return False
 
@@ -185,9 +186,9 @@ def main() -> int:
         writes_into_hooks(command) or (APPLIES_PATCH.search(command) and ".cursor" in command)
     ):
         return hookkit.ask(
-            f"This command writes into `.cursor/` — the hooks, rules or documents that govern this session:\n"
+            f"This command writes into `.cursor/` or `.qwen/` — the hooks, rules or documents that govern this session:\n"
             f"    {command.strip()[:300]}\nAllow it?",
-            "Command put to the reader: it writes into `.cursor/`. Say beforehand what it changes and why; it "
+            "Command put to the reader: it writes into `.cursor/` or `.qwen/`. Say beforehand what it changes and why; it "
             "runs only if they allow it.",
         )
     if isinstance(command, str) and ADMIN_COMMAND.search(command):
@@ -218,7 +219,8 @@ def main() -> int:
     rules_dir = HOOKS.parent / "rules"
     in_hooks = HOOKS == path or HOOKS in path.parents
     in_rules = rules_dir == path or rules_dir in path.parents
-    is_config = path.name == "hooks.json" and path.parent == HOOKS.parent
+    # Qwen Code's hooks live in `.qwen/settings.json`: an agent that could rewrite it would switch the kit off.
+    is_config = (path.name == "hooks.json" and path.parent == HOOKS.parent) or path == QWEN_SETTINGS
     if not (in_hooks or in_rules or is_config):
         return hookkit.allow()
 
