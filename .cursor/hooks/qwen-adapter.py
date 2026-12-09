@@ -85,6 +85,13 @@ def cursor_calls(payload: dict) -> list[tuple[str, dict]]:
         "workspace_roots": [cwd],
         "cwd": cwd,
     }
+    # **The host's approval mode travels with every call.** Measured in organization on 2026-12-09: Qwen answered
+    # its own restart question in 9 seconds (21:47:41 -> 21:47:50) and again in 16 (01:34:16 -> 01:34:32), with no
+    # message from the reader, because its `auto` mode reviews a tool permission itself. Qwen sends
+    # `permission_mode` on every event; Cursor sends none, so only a Qwen call carries it and the release gate can
+    # tell a question a person will see from one the host answers.
+    if isinstance(payload.get("permission_mode"), str):
+        base["permission_mode"] = payload["permission_mode"]
     tool = TOOL_NAMES.get(str(payload.get("tool_name")), str(payload.get("tool_name")))
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     command = tool_input.get("command")

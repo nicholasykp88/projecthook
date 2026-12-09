@@ -3,6 +3,28 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.140
+
+**A restart is refused where the tool would answer its own question — Qwen's `auto` mode asked and answered in
+9 and 16 seconds, with no message from the reader.**
+
+- organization `decisions.log`: the restart was asked at 21:47:41 and recorded at 21:47:50, and asked at 01:34:16
+  and recorded at 01:34:32. The reader's last message before each was 21:39 and 01:33:59 ("anything pending?"), so
+  the `ask` the kit relies on never reached a person.
+- Cause: the kit answers `ask` and trusts the host to show it. Qwen's `auto` mode reviews a tool permission itself
+  (`approvalModeToPermissionMode`: `auto` → `auto`) and sends `permission_mode` on every hook event — measured
+  payloads in `/tmp/qwprobe/payloads.jsonl` — which `qwen-adapter.py` dropped.
+- `qwen-adapter.py`: `permission_mode` is passed through into the Cursor payload. Cursor sends none, so a Cursor
+  call carries nothing new.
+- `gate-release.py` (`refuse_when_host_would_answer()`): the two places that answer `ask` for a governed project —
+  a restart with a passing verdict, and `commit_release()` — ask only when the field is absent (Cursor) or
+  `default`. Any other mode, including one the kit does not know, is refused with the fix named: `/approval-mode default`.
+- Unchanged: the ask for a restart of a unit no enrolled project owns, everything Cursor does, and every check
+  before the question.
+- Proved under both: 5 checks through the Cursor gate (no mode, `default`, `auto`, `yolo`, an unknown mode) and one
+  through `qwen-adapter.py` showing the mode arrives and Cursor's stays absent.
+- Suite: 5 new checks; 4 fail on `.139` (the three modes, and the adapter dropping the field).
+
 ## 2026-11-25.139
 
 **A search written with an escaped dot still searched for the name, and a grep inside the file counts — under Cursor

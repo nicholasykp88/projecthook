@@ -809,6 +809,19 @@ check "a declared check that cannot run -> refused" deny gate-release.py \
 D=$(docs_project docs-tested-ok 'Tested: browser_test.py -> PASS')
 check "a recorded test -> restart asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
+# **A question the host may answer itself is not a question.** Measured in organization on 2026-12-09: two
+# restarts were recorded 9 and 16 seconds after the question, with no message from the reader, under Qwen's
+# `auto` mode. Cursor sends no `permission_mode`, so its question stays a question.
+check "a restart with no mode (Cursor) -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+check "a restart in default mode -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"default\"}"
+check "a restart in auto mode -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"auto\"}"
+check "a restart in yolo mode -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"yolo\"}"
+check "a restart in a mode the kit does not know -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"auto_edit\"}"
 
 # **Each risky case the plan names must be tested.** Measured in organization release 211: its AI noted that a
 # failing save might drop the Outsider choice, tested 20 saves that work and none that fail, and shipped it.
@@ -3653,6 +3666,57 @@ printf '{"hook_event_name":"PostToolUse","session_id":"qf","cwd":"%s","tool_name
   | python3 "$QWA" >/dev/null 2>&1
 qcheck "Qwen's escaped grep pattern -> code edit allowed" none "$(qedit qf "$QW/app.py" "return 1" "return 3")"
 sed_i 's/^Approved: .*/Approved: no/' "$QW/.cursor/docs/WORKFLOW.md"
+
+# **Qwen's approval mode reaches the gate.** Measured in organization on 2026-12-09: two restarts were recorded 9
+# and 16 seconds after the question, with no message from the reader, under Qwen's `auto` mode. The adapter used to
+# drop `permission_mode`, so the gate could not tell which host was asking. The gate's own mode rules are proved
+# above; here the proof is that Qwen's mode arrives, and that a Cursor call carries none.
+python3 - "$QW" <<'PY'
+import json, os, subprocess, sys
+QW = sys.argv[1]
+adapter = QW + "/.cursor/hooks/qwen-adapter.py"
+seen = QW + "/.cursor/hooks/.seen-mode"
+probe = QW + "/.cursor/hooks/probe-mode.py"
+config_path = QW + "/.cursor/hooks.json"
+original = open(config_path).read()
+
+
+def forwarded(mode):
+    """The `permission_mode` the gate received, read back from a probe entry added to the real config."""
+    with open(probe, "w") as handle:
+        handle.write("import json,sys\np=json.load(sys.stdin)\n"
+                     f"open({seen!r},'w').write(str(p.get('permission_mode')))\n"
+                     "print(json.dumps({'permission': 'allow'}))\n")
+    config = json.loads(original)
+    config["hooks"]["preToolUse"].append({"command": f"python3 {probe}", "matcher": "Write", "timeout": 5,
+                                          "failClosed": True})
+    json.dump(config, open(config_path, "w"), indent=2)
+    payload = {"hook_event_name": "PreToolUse", "session_id": "qm", "cwd": QW, "tool_name": "write_file",
+               "tool_input": {"file_path": QW + "/notes.txt", "content": "x"}}
+    if mode is not None:
+        payload["permission_mode"] = mode
+    subprocess.run(["python3", adapter], input=json.dumps(payload), capture_output=True, text=True)
+    try:
+        with open(seen) as handle:
+            return handle.read()
+    except OSError:
+        return "(nothing)"
+    finally:
+        for path in (seen, probe):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+got_auto = forwarded("auto")
+got_none = forwarded(None)
+open(config_path, "w").write(original)
+print("auto ->", got_auto, "| Cursor (no mode) ->", got_none)
+assert got_auto == "auto", got_auto
+assert got_none == "None", got_none
+PY
+qtruth "Qwen's mode reaches the gate; Cursor's is absent" "auto, then None" $?
 
 # The adapter reads `hooks.json` on every call, so a release that changes it needs no new Qwen approval — and a
 # guard that crashes still refuses, because its entry fails closed.

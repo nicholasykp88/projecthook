@@ -36,7 +36,8 @@ parent folder carries no `.cursor/` of its own and guards nothing.
 
 `qwen-adapter.py` is the one hook Qwen Code runs (from `.qwen/settings.json`, written by the install): each Qwen
 event becomes the Cursor event above, and the same hooks judge it — a refusal reaches Qwen with the same words.
-Open `qwen` in the project once and approve its hooks; until then Qwen runs none.
+It passes Qwen's `permission_mode` through, so the release gate can refuse to ask a question Qwen's `auto` mode
+would answer itself. Open `qwen` in the project once and approve its hooks; until then Qwen runs none.
 
 `hookkit.py` is what the hooks share. Change it, not seven copies.
 
