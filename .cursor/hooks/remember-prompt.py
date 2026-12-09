@@ -53,11 +53,16 @@ NEGATION_BEFORE = re.compile(
 # clears were both `do not`.
 REVOKE = re.compile(r"\b(?:not\s+approved|stop|cancel)\b", re.I)
 
-# **A refusal is a short message.** Measured in `organization`: the reader typed `approve`, then Cursor delivered
+# **A yes or a no is a short message.** Measured in `organization`: the reader typed `approve`, then Cursor delivered
 # its 14,364-character subagent list as a user record — it says "do NOT substitute a different model" — and the
 # approval was gone when the agent set the line, so the reader had to type it twice. Instructions written by a
 # program are long; "stop" or "not approved" from a person is not.
-REVOKE_MAX_CHARS = 300
+#
+# **The same limit now guards the approval itself.** Measured in `organization` on 2026-12-09: vega pasted the five
+# questions the bot had asked her — one saying "an approved work order release" — and the 924-character message set
+# the approval at 05:04:32, so the agent built on a plan she had not agreed to. A yes is typed, not pasted: four
+# projects hold five such messages (924, 1,078 ×3, 2,018 characters), and every real approval on record is 23 to 174.
+SHORT_MESSAGE_MAX_CHARS = 300
 
 
 def is_hook_nudge(prompt: str) -> bool:
@@ -132,11 +137,15 @@ def main() -> int:
             # The flag outlives unrelated messages and is spent by the gate that uses it. Each change is logged
             # with the word and the length only — a prompt can hold a pasted password.
             revoke = REVOKE.search(typed)
-            if approving:
+            if approving and len(typed) <= SHORT_MESSAGE_MAX_CHARS:
                 set_approval(True, chat)
                 hookkit.record("approval", f"set: the reader's message ({len(typed)} characters) says approve "
                                            f"in chat {chat or '(unknown)'}")
-            elif revoke and len(typed) <= REVOKE_MAX_CHARS:
+            elif approving:
+                # Logged, never acted on: a pasted question list is not a person saying yes.
+                hookkit.record("approval", f"not set: `approve` in a {len(typed)}-character message is too long "
+                                           "to be the reader answering")
+            elif revoke and len(typed) <= SHORT_MESSAGE_MAX_CHARS:
                 set_approval(False, chat)
                 hookkit.record("approval", f"cleared: `{revoke.group(0)}` in a {len(typed)}-character message")
             elif revoke and hookkit.approval_state().get("approved") is True:

@@ -251,6 +251,12 @@ def approved_chat(project: Path) -> str | None:
 # while the work runs, not the plan, so filling them in does not need a second word.
 EVIDENCE_FIELDS = ("read", "searched", "docs", "docs unchanged because", "tested", "log")
 EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")" + hookkit.FIELD_LABEL, re.I)
+# **A heading of test results is evidence too.** Measured in `organization` on 2026-12-09: the agent wrote its
+# results under `### Tested (2026-12-09-275)` — a heading, so it has no colon and `EVIDENCE_LINE` did not match it,
+# and writing them changed the plan: 04:45:43 "The plan … changed after you approved it". The reader had to type
+# `approve` again for the agent's own test notes.
+EVIDENCE_HEADING = re.compile(r"^\s*#{1,6}\s*(" + "|".join(EVIDENCE_FIELDS) + r")"
+                             r"(?:\s*\([^()\n]*\))?\s*$", re.I)
 
 
 def plan_fingerprint(text: str) -> str:
@@ -260,7 +266,7 @@ def plan_fingerprint(text: str) -> str:
     in_evidence = False
     restatement = hookkit.RELEASE_BLOCK.sub("", hookkit.section(text, "## What I understood"))
     for line in restatement.splitlines():
-        if EVIDENCE_LINE.match(line):
+        if EVIDENCE_LINE.match(line) or EVIDENCE_HEADING.match(line):
             in_evidence = True
             continue
         if in_evidence and line.startswith((" ", "\t")):

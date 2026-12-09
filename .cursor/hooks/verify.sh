@@ -206,6 +206,16 @@ check "'approval' is not 'approved' -> refused" deny gate-understanding.py \
 printf '{"prompt": "yes ok go ahead"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
 check "'yes / ok / go' are not approval -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+# **A pasted text that happens to say "approved" is not the reader answering.** Measured in `organization` on
+# 2026-12-09: vega pasted the bot's five questions — one saying "an approved work order release" — and the
+# 924-character message set the approval, so the agent built on a plan she had not agreed to.
+pasted="$(printf 'Which step comes first, an approved work order release or a scheduled shift start? %.0s' $(seq 1 12))"
+printf '{"prompt": "%s"}' "$pasted" | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "a long pasted text saying 'approved' -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
+printf '{"prompt": "approve, and also change the colour"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
+check "a short 'approve' with more words -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$PROBE/gov/.cursor/docs/WORKFLOW.md\",\"old_string\":\"Approved: no\",\"new_string\":\"Approved: yes\"}}"
 # **Text Cursor writes is not the reader saying stop.** Measured in `organization`: after `approve`, Cursor's
 # 14,364-character subagent list arrived as a user record, its "do NOT" cleared the approval, and the reader
 # had to type the word twice. Each change of the flag is logged with the word and the length, never the text.
@@ -818,6 +828,21 @@ check "an Edge line with no backticked case -> refused" deny gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
 D=$(docs_project docs-edge-template $'Edge: `<a risky case>` → <what must happen>\nTested: x -> ok')
 check "the template's placeholder is no case -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+# **A case need not sit against its arrow.** Measured in `organization` on 2026-12-09: `` `Undo` under the newest
+# change → drawing back `` was called "no case", the release was held, and reworking four lines changed the plan.
+D=$(docs_project docs-edge-far $'Edge: `Undo` under the newest change → drawing back\nTested: happy path -> PASS')
+edge_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$D")" | python3 "$KIT/gate-release.py" 2>&1)"
+if grep -q '"permission": "deny"' <<< "$edge_out" && ! grep -q 'names no case' <<< "$edge_out" \
+   && grep -q 'Undo' <<< "$edge_out"; then
+  printf '  PASS  %-46s refused, case named\n' "a case not touching its arrow is still a case"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a case not touching its arrow is still a case" "$(head -c 200 <<< "$edge_out")"
+  FAIL=$((FAIL + 1))
+fi
+D=$(docs_project docs-edge-far-tested $'Edge: `Undo` under the newest change → drawing back\nTested: Undo -> drawing back')
+check "and tested by that name -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
 
 # **A fix ships only with a test that failed before it.** The reader picked "test first". The fixture's own
@@ -2370,6 +2395,11 @@ printf '\n### Last release (x)\n- SVN: r1\n' >> "$PG_STATE"
 pg_code "a release note added -> still the same plan" allow
 sed_i '/^### Last release (x)/,$d' "$PG_STATE"
 pg_code "a release note removed -> still the same plan" allow
+# **Test results written as a heading are evidence too.** Measured in `organization` on 2026-12-09: the agent wrote
+# them under `### Tested (2026-12-09-275)`, the plan changed, and the reader typed `approve` again for its own notes.
+printf '\n### Tested (2026-12-09-9)\n- Tested: the results go here\n' >> "$PG_STATE"
+pg_code "test results under a heading -> still the same plan" allow
+sed_i '/^### Tested (2026-12-09-9)$/,$d' "$PG_STATE"
 if ! approval_given "$PG_HOOKS"; then
   printf '  PASS  %-46s spent\n' "the second approve was used once"
   PASS=$((PASS + 1))

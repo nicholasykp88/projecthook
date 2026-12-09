@@ -580,7 +580,22 @@ def log_pattern(project: Path) -> str:
 
 # A case is the backticked words just before an arrow, so `save fails` → the form keeps `login_username` names one
 # case and not two. A template placeholder (`<…>`) is no case.
+#
+# **An arrow is not the only way to write one.** Measured in `organization` on 2026-12-09: `` - Edge: `Undo` under
+# the newest change → drawing back `` was reported as an Edge line naming no case, the release was held, the agent
+# reworded four lines to satisfy it, and the plan changed — so the reader typed `approve` a third time. When no case
+# sits against an arrow, the first backticked case in the line is the case.
 EDGE_CASE = re.compile(r"`([^`<]+)`\s*(?:→|->)")
+BACKTICKED = re.compile(r"`([^`<]+)`")
+
+
+def edge_cases(claim: str) -> list[str]:
+    """The risky cases an `Edge:` line names."""
+    cases = EDGE_CASE.findall(claim)
+    if cases:
+        return cases
+    first = BACKTICKED.search(claim)
+    return [first.group(1)] if first else []
 
 
 def untested_edges(project: Path) -> list[str]:
@@ -594,7 +609,7 @@ def untested_edges(project: Path) -> list[str]:
     for claim in hookkit.state_fields(project, "edge"):
         if claim.lower().startswith("none because"):
             continue
-        cases = EDGE_CASE.findall(claim)
+        cases = edge_cases(claim)
         if not cases:
             problems.append(f"no case: {claim}")
         problems.extend(case for case in cases if case.strip().lower() not in tested)

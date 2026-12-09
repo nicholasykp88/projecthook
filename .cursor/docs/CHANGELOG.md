@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.135
+
+**A pasted text no longer approves a plan; test results under a heading and an Edge case away from its arrow no
+longer cost a second `approve`.**
+
+- organization `decisions.log` 05:04:32: vega's 924-character paste of the bot's five questions held "an approved
+  work order release" and set the approval. Four projects held five such messages (924, 1,078 ×3, 2,018
+  characters); every real approval on record is 23–174. `remember-prompt.py`: the approval word now meets the
+  300-character limit the refusal words already had, renamed `SHORT_MESSAGE_MAX_CHARS`; a longer one is logged
+  `not set:` and still starts a turn.
+- organization 04:45:43 "The plan … changed after you approved it": the agent wrote its results under
+  `### Tested (2026-12-09-275)`, a heading with no colon, so `EVIDENCE_LINE` read it as plan.
+  `gate-understanding.py`: `EVIDENCE_HEADING` — a heading named after an evidence field — is evidence too.
+- organization 04:46:38: `` `Undo` under the newest change → drawing back `` was "an Edge line that names no case";
+  the agent reworded four lines and the reader typed `approve` again. `gate-release.py`: `edge_cases()` keeps the
+  cases against an arrow and, when there are none, takes the line's first backticked words.
+- Suite: 5 new checks; 4 fail on `.134` (long paste approved, heading changed the plan, far case not named, far
+  case tested by name still refused). Live: a 995-character paste → `not set:`, then `approve` → `set:`.
+
 ## 2026-11-25.134
 
 **A field with a label in brackets — `- Read (2nd): …` — is that field, so correcting it no longer voids `approve`.**
