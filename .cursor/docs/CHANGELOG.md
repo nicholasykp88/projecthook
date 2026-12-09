@@ -3,6 +3,20 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.143
+
+**A normal release no longer tells you to restart the agent. Only a kit update does.**
+
+- The reader asked why "restart the agent or open a new chat" kept appearing in Qwen and Cursor. Measured in
+  organization's Qwen chat c5e652fe on 2026-12-09: 5 of 7 TLDR replies ended with it, and only one (14:11) had
+  a "Kit was .137; now .138" note in the 40 rows before it. The rest copied the release block in `rules.mdc`,
+  which hard-coded the restart line for every release in every project, kit change or not.
+- The release block now ends `- nothing — it is finished`. The restart line is asked for only when the kit
+  version went up — projectHook's own release, or a kit note this turn. The reload note from `.123`
+  (install's alarm, the agent told at its next tool call, the reply checked) is unchanged and still enforces it.
+- New suite check "a normal release asks for no restart": it fails on `.142`'s rule and passes on this one.
+- Not changed, as the reader chose: the alarm file tracked in organization's SVN, and how often the kit ships.
+
 ## 2026-11-25.142
 
 **The suite's checks sit under headings that say what they test; one exact copy is gone.**

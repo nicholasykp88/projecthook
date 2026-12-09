@@ -149,6 +149,8 @@ as a private note at your next tool call — follow it, and do not mention it. T
   ```
   Released: <stamp> · SVN r<N> · GitHub <tag-or-BLOCKED> · live since <HH:MM>
   What you do next:
-  - restart the agent or open a new chat
+  - nothing — it is finished
   ```
-  (Or that reload line plus one more action. An open chat keeps the old rules until then.)
+  (Or one action the reader must take.) Only when the kit version went up — projectHook's own release, or a
+  kit note this turn — the next step is `- restart the agent or open a new chat`: an open chat keeps the old
+  rules until then. Any other release does not ask for it.

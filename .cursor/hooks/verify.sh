@@ -4241,6 +4241,17 @@ else
   printf '  FAIL  %-46s unit\n' "reload alarm becomes a kit note"
   FAIL=$((FAIL + 1))
 fi
+# A normal release must not ask for a restart. Measured in organization's Qwen chat on 2026-12-09: 5 of 7
+# replies ended with the restart line, and only one had a kit note before it — the rest copied the template.
+release_block="$(awk '/After a release, end with this block/ {on=1} on && /^  ```/ {fences++; next} fences == 1 {print}' "$RULES_FILE")"
+if printf '%s' "$release_block" | grep -q 'nothing — it is finished' \
+   && ! printf '%s' "$release_block" | grep -q 'restart the agent'; then
+  printf '  PASS  %-46s nothing — it is finished\n' "a normal release asks for no restart"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s the template asks every release\n' "a normal release asks for no restart"
+  FAIL=$((FAIL + 1))
+fi
 
 # The instruction sheet this kit ships must reach the project. Measured: `*.txt` was missing from the
 # copy list, so every other file arrived and this one never did.
