@@ -2403,6 +2403,17 @@ KITDIR="$READGATE/.cursor/hooks" check "Read and Docs lines quoting <img> -> all
 sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md — <the sections you used>; FLOW.md — <the traces you used>/' "$READGATE/.cursor/docs/WORKFLOW.md"
 KITDIR="$READGATE/.cursor/hooks" check "the Read hint left as written -> refused" deny gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+# **A section in brackets names the section.** Measured in organization on 2026-12-09: Qwen wrote
+# `FLOW.md (trace 13)`, was refused twice, and read the gate's own source to find the rule.
+sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md (invariants); FLOW.md (trace 1)/' "$READGATE/.cursor/docs/WORKFLOW.md"
+KITDIR="$READGATE/.cursor/hooks" check "Read sections in brackets -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md (); FLOW.md ()/' "$READGATE/.cursor/docs/WORKFLOW.md"
+KITDIR="$READGATE/.cursor/hooks" check "empty brackets name nothing -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
+sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md and FLOW.md/' "$READGATE/.cursor/docs/WORKFLOW.md"
+KITDIR="$READGATE/.cursor/hooks" check "a bare file name is still no claim -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 # The journal: a `Grep` writes its path as before and its pattern on a separate `Search` line — and a `Search`
 # line naming a document is not a read of it, or the bypass `read-journal.py` closed would be back.
@@ -3599,6 +3610,22 @@ qcheck "another Qwen session sets Approved -> refused" deny \
   "$(qedit qd "$QW/.cursor/docs/WORKFLOW.md" "Approved: no" "Approved: yes")"
 qcheck "the session that typed approve sets it -> allowed" none \
   "$(qedit qc "$QW/.cursor/docs/WORKFLOW.md" "Approved: no" "Approved: yes")"
+
+# **The same claim shape works under Qwen, not only Cursor.** Measured in organization on 2026-12-09: Qwen wrote
+# `FLOW.md (trace 1)` and the gate refused it twice. The reader's rule is that one kit serves both agents, so this
+# shape is proved through the adapter as well as through Cursor above. A second `approve` is needed because the
+# check above spent the first one.
+sed_i 's/^- Read: .*$/- Read: ARCHITECTURE.md (invariants); FLOW.md (trace 1)/' "$QW/.cursor/docs/WORKFLOW.md"
+sed_i 's/^Approved: .*/Approved: yes/' "$QW/.cursor/docs/WORKFLOW.md"
+qprompt qf "approve"
+for doc in ARCHITECTURE.md FLOW.md; do
+  printf '{"hook_event_name":"PostToolUse","session_id":"qf","cwd":"%s","tool_name":"read_file","tool_input":{"file_path":"%s/.cursor/docs/%s"},"tool_response":"x"}' "$QW" "$QW" "$doc" \
+    | python3 "$QWA" >/dev/null 2>&1
+done
+printf '{"hook_event_name":"PostToolUse","session_id":"qf","cwd":"%s","tool_name":"grep_search","tool_input":{"pattern":"fixture","path":"%s"},"tool_response":"x"}' "$QW" "$QW" \
+  | python3 "$QWA" >/dev/null 2>&1
+qcheck "Qwen's bracketed Read line -> code edit allowed" none "$(qedit qf "$QW/app.py" "return 1" "return 3")"
+sed_i 's/^Approved: .*/Approved: no/' "$QW/.cursor/docs/WORKFLOW.md"
 
 # The adapter reads `hooks.json` on every call, so a release that changes it needs no new Qwen approval — and a
 # guard that crashes still refuses, because its entry fails closed.

@@ -449,7 +449,11 @@ def read_claim(project: Path) -> str:
 # **Naming a file is not reading it.** Measured: `Read: ARCHITECTURE.md and FLOW.md` was accepted, though
 # it says nothing about what either file contains — so the claim cost one line to write and proved
 # nothing. A section claim has a separator and something after it: `— invariants 2, 15`, `: logging`.
-SECTION_CLAIM = re.compile(r"[—–\-:§]\s*\S")
+#
+# **A section in brackets names the section, whichever agent wrote it.** Measured in organization on 2026-12-09:
+# Qwen wrote `FLOW.md (trace 13)` and was refused twice (21:40:02, 21:40:22), then read this file to find the rule.
+# Of 61 `Read:` lines naming a document in the saved chats, 3 use brackets and 35 a dash or colon.
+SECTION_CLAIM = re.compile(r"[—–\-:§]\s*\S|\([^()\n]*\S[^()\n]*\)")
 DESIGN_NAMES_ANY = re.compile(r"\b(?:architecture\.md|agent_memory\.md|flow\.md)\b", re.I)
 
 

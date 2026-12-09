@@ -3,6 +3,21 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.138
+
+**A section written in brackets — `FLOW.md (trace 13)` — counts, so the plan Qwen writes is accepted first time.**
+
+- organization `decisions.log` 21:40:02 and 21:40:22: the gate refused the plan twice with "names `architecture.md`,
+  `flow.md`, `changelog.md` but not what you read in it", for a `Read:` line that says `FLOW.md (trace 13)`. The
+  agent then read `gate-understanding.py` itself to work out the rule.
+- Cause: `SECTION_CLAIM` wanted a dash, colon or `§` between the document name and the section, and Qwen writes
+  the section in brackets. Of 61 `Read:` lines naming a document in the saved chats, 3 use brackets, 35 a dash or colon.
+- `gate-understanding.py`: `SECTION_CLAIM` also accepts a bracket holding something — `(trace 13)`, `(Controls, events)`.
+  `()` is still no claim, and `Read: ARCHITECTURE.md and FLOW.md` is still refused.
+- Proved under both agents, since one kit serves Cursor and Qwen Code: the Cursor check, and the same shape through
+  `qwen-adapter.py`.
+- Suite: 3 new checks; 2 fail on `.137` (the bracketed `Read:` line under Cursor, and under Qwen).
+
 ## 2026-11-25.137
 
 **Qwen Code meets the same gates as Cursor, through one adapter.**
