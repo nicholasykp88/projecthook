@@ -660,17 +660,18 @@ def journal_line(chat: str | None, tool: str, detail: str) -> None:
     log_line(JOURNAL, f"{chat or ''}\t{tool}\t{detail}")
 
 
-def pending_reply_note(chat: str | None) -> str:
-    """The reply checker's last note for this chat that has not reached the agent yet, or "".
+def pending_reply_note(chat: str | None, kind: str = "ReplyNote") -> str:
+    """The reply checker's last note of `kind` for this chat that has not reached the agent yet, or "".
 
     A `ReplyNote` line is cancelled by a later `ReplyNoteSent`; a newer note replaces an older one. The note is
-    stored as a JSON string, because it can hold line breaks and the journal is one call per line.
+    stored as a JSON string, because it can hold line breaks and the journal is one call per line. A `HeldNote` is
+    the same, but `gate-understanding.py` refuses the next tool call with it instead of handing it over after one.
     """
     pending = ""
     for tool, detail in journal_entries(chat) or []:
-        if tool == "ReplyNote":
+        if tool == kind:
             pending = detail
-        elif tool == "ReplyNoteSent":
+        elif tool == kind + "Sent":
             pending = ""
     try:
         note = json.loads(pending) if pending else ""
@@ -679,9 +680,9 @@ def pending_reply_note(chat: str | None) -> str:
     return note if isinstance(note, str) else ""
 
 
-def journal_reply_note(note: str, chat: str | None) -> None:
-    """Leave a note for this chat's next turn, in the journal's one-line form."""
-    journal_line(chat, "ReplyNote", json.dumps(note))
+def journal_reply_note(note: str, chat: str | None, kind: str = "ReplyNote") -> None:
+    """Leave a note of `kind` for this chat's next turn, in the journal's one-line form."""
+    journal_line(chat, kind, json.dumps(note))
 
 
 def reset_journal(chat: str | None) -> None:
@@ -691,12 +692,11 @@ def reset_journal(chat: str | None) -> None:
     survives the reset.** It is written when a turn ends and read at the next turn's first tool call, so the
     reader's prompt falls between the two.
     """
-    note = pending_reply_note(chat)
+    notes = {kind: pending_reply_note(chat, kind) for kind in ("ReplyNote", "HeldNote")}
     owner = chat or ""
     kept = [f"{line_chat}\t{tool}\t{detail}" for line_chat, tool, detail in journal_lines() or []
             if line_chat != owner]
-    if note:
-        kept.append(f"{owner}\tReplyNote\t{json.dumps(note)}")
+    kept.extend(f"{owner}\t{kind}\t{json.dumps(note)}" for kind, note in notes.items() if note)
     try:
         JOURNAL.write_text("".join(line + "\n" for line in kept))
     except OSError:

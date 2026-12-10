@@ -831,14 +831,19 @@ def main() -> int:
         problems.append(f"it is longer than {MAX_LINES} lines")
     if mostly_chinese(text):
         problems.append("it is not in English")
+    chat = hookkit.conversation(payload)
+    # **Rule 3 is refused, not noted.** The note goes out as a `HeldNote`: `gate-understanding.py` refuses the
+    # agent's next tool call with it, once. The reader: "all the 10 golden rules. is hard rules!!!".
     if claims_unverified_check(text, payload):
         reason = ("it says it read a document, and no read, search or command this turn shows it — open the file "
                   "and say which part, or drop the claim"
-                  if read_claim_problem(text, hookkit.conversation(payload))
+                  if read_claim_problem(text, chat)
                   else "it claims a check was run or a result was verified, and no tool call in this turn "
-                       "supports it")
-        problems.append(reason)
-    chat = hookkit.conversation(payload)
+                       "supports it — run the command now")
+        hookkit.record("nudge", f"held: {reason}")
+        hookkit.journal_reply_note(
+            f"Refused once — your previous reply broke rule 3: {reason}. Correct the claim in this reply. The reader "
+            "did not see this note, so do not mention it.", chat, "HeldNote")
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
     problems.extend(proposal_gaps(text, chat))

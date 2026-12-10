@@ -3,6 +3,30 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.148
+
+**Principles 3, 5 and 7 are refused by a hook, not left as words — and `.147`'s Cursor search half works.**
+
+- The reader: "all the 10 golden rules. is hard rules!!!", then picked A — everything a script can check. Measured
+  by searching the hooks: 1, 2, 4, 6, 8, 9 and 3's `Tested:` were already refused; 5 (`any`), 7 (a swallowed error)
+  and 3's "a claim needs a tool call" (a private note since `.122`) had no refusal.
+- `gate-understanding.py` `code_rule_breaks()`, at the end of `judge_edit()`: a write that adds a Python `Any` type or
+  import, a TypeScript `: any`/`as any`/`<any>`/`any[]`, an `except …:` holding only `pass`, or an empty JS/TS
+  `catch {}` is refused, naming the line. Only added text counts — more matches in the new text than in the text it
+  replaces — because eight projects already hold 1,545 `any` types and 376 silent catches. A shell write is judged on
+  its command text. Comments are cut off first.
+- `nudge-reply.py`: an unbacked claim is journaled as a `HeldNote`, not in the `ReplyNote`; `gate-understanding.py`
+  refuses the agent's next tool call with it once (`HeldNoteSent`). `hookkit.reset_journal` keeps it across the
+  reader's message, as it keeps the `ReplyNote`. The reader still never sees it (`.122`'s hide choice).
+- `.147`'s fault, mine: Cursor's `preToolUse` names a `Grep`'s place `file_path` — a probe hook on 2026-12-10 23:05
+  showed `{"pattern": …, "file_path": …/ARCHITECTURE.md}` — and the gate read only `path`, so every Cursor search was
+  judged as the whole workspace: a Grep of the drawing itself was refused, a Grep of another project's code allowed.
+  The suite fed `path`, which only Qwen's adapter sends. Now both keys.
+- `rules.mdc`: principles 3, 5 and 7 say what is refused; clear code, the smallest change, following the design and
+  a settled question stay judgement, checked by the reader.
+- Suite: "rules 5 and 7 on what a write adds", "an unbacked claim refuses the next call", and two `file_path` Grep
+  asserts in "no code before the design documents" — all three FAIL on `.147`, PASS here.
+
 ## 2026-11-25.147
 
 **Hard rule: an AI cannot read, search or print a project's code until it opened the drawing, FLOW.md and

@@ -1817,6 +1817,9 @@ assert denied(shell("cat lib/a.py", probe / "gov6")), "cat of code first"
 assert denied(shell("cd lib && sed -n 1,5p *.py", probe / "gov6")), "a wildcard"
 assert denied(shell("rg x", probe / "gov6")), "rg with no path searches the folder"
 assert not denied(grep(docs / "FLOW.md")), "a document grep is free"
+cursor_grep = lambda path: run("gate-understanding.py", {"tool_name": "Grep", "tool_input": {"file_path": str(path), "pattern": "x"}})
+assert not denied(cursor_grep(docs / "ARCHITECTURE.md")), "Cursor names the place file_path: a document is free"
+assert denied(cursor_grep(probe / "gov6/lib/a.py")), "Cursor names the place file_path: code is judged"
 assert not denied(shell("rg Contents .cursor/docs", probe / "gov6")), "a search of the documents is free"
 assert not denied(read(probe / "gov6/config.yaml")), "a settings file is not code"
 assert not denied(read(probe / "gov6/.cursor/hooks/x.py")), "an installed kit file is not the project's code"
@@ -1855,6 +1858,69 @@ else
   FAIL=$((FAIL + 1))
 fi
 rm -rf "$PROBE/gov6" "$PROBE/gov7" "$PROBE/kitsrc" "$LOOSE"
+
+# **Rules 5 and 7 are refused on what a write adds.** The reader: "all the 10 golden rules. is hard rules!!!".
+# Measured on 2026-12-10: 1,545 `any` types and 376 silent catches already in eight projects — old lines pass.
+if ( cd "$KIT" && python3 - <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", "gate-understanding.py")
+gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
+breaks = gate.code_rule_breaks
+old_any = "def f(x: Any) -> int:\n    return 1\n"
+assert breaks(".py", old_any, old_any + "y = 2\n") == [], "an old Any line is kept"
+assert breaks(".py", "", "def f(x) -> Any:\n    pass\n"), "an added Any return"
+assert breaks(".py", "", "from typing import Any\n"), "Any imported"
+assert breaks(".py", "", "x = 1  # any user may call it\nname = 'Any'\n") == [], "the word in a comment or a string"
+assert breaks(".ts", "", "let x: any = 1;"), "a TS any"
+assert breaks(".ts", "", "const y = z as any;"), "as any"
+assert breaks(".ts", "", "// any caller\nlet n: number = 1;") == [], "a TS comment"
+said = breaks(".py", "try:\n    a()\nexcept OSError:\n    log(e)\n", "try:\n    a()\nexcept Exception:\n    pass\n")
+assert said and "rule 7" in said[0], said
+assert breaks(".py", "", "try:\n    a()\nexcept OSError: pass\n"), "one-line except pass"
+assert breaks(".py", "", "except OSError:\n    log.debug('gone', exc_info=True)\n") == [], "a logged error"
+assert breaks(".js", "", "try { a() } catch (e) {}"), "an empty catch"
+assert breaks(".js", "", "try { a() } catch (e) { console.error(e) }") == [], "a logged catch"
+assert breaks(".md", "", "x: any\nexcept: pass\n") == [], "a document is not code"
+assert breaks(".yaml", "", "key: any") == [], "settings are not code"
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s added any / silent catch refused; old kept\n' "rules 5 and 7 on what a write adds"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "rules 5 and 7 on what a write adds"
+  FAIL=$((FAIL + 1))
+fi
+
+# **Rule 3 is refused once, not noted.** A reply claiming a check no tool call backed leaves a `HeldNote`; the next
+# call to the gate is refused with it, the one after is free, and the reader's message in between keeps it.
+if ( cd "$KIT" && python3 - <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+import hookkit
+journal = Path("reads.log")
+journal.write_text("")
+def gate(payload):
+    done = subprocess.run([sys.executable, "gate-understanding.py"], input=json.dumps({"conversation_id": "h1", **payload}),
+                          text=True, capture_output=True)
+    return json.loads([line for line in done.stdout.splitlines() if line.strip()][-1])
+hookkit.journal_reply_note("Refused once — your previous reply broke rule 3: run the command now.", "h1", "HeldNote")
+hookkit.reset_journal("h1")
+first = gate({"command": "ls"})
+assert first.get("permission") == "deny" and "rule 3" in first.get("agent_message", ""), first
+assert gate({"command": "ls"}).get("permission") != "deny", "refused once only"
+hookkit.journal_reply_note("Refused once — rule 3.", "h2", "HeldNote")
+assert gate({"command": "ls"}).get("permission") != "deny", "another chat's note"
+journal.write_text("")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s once, this chat, survives the prompt\n' "an unbacked claim refuses the next call"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "an unbacked claim refuses the next call"
+  FAIL=$((FAIL + 1))
+fi
 
 # **The journal keeps the whole command.** Measured in organization: `install.sh --force` sat past character
 # 400 of a version-checking command, the journal kept the cut line, and the reply checker said it never ran.

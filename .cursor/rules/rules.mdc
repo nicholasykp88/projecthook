@@ -45,6 +45,7 @@ A hook's rule is a hard rule: follow the refusal, never route around it.
 3. **Evidence, not theory.** Reproduce it, then measure it. When a fix is deployed, prove it arrived. If you
    were wrong, say so plainly. State as fact only what a command, read or search showed in this turn; anything
    else is `unknown` or `my guess`, said once. Do only what the approved plan says — anything more is a new plan.
+   **Enforced:** a reply that claims a check or a read no tool call backed refuses your next tool call once.
    **Prove with the smallest measure.** A prove ask is not a release: run only the command(s) that measure that
    claim (e.g. `check-drift.py --check` for docs match; `verify.sh 2>&1 | grep <name>` for one behaviour). The
    full `verify.sh` suite is for a release, or when the reader asks for the whole suite — not for every prove.
@@ -72,10 +73,11 @@ A hook's rule is a hard rule: follow the refusal, never route around it.
    a short message cancels it. Write the plan first, then set the line; **a changed plan needs a new
    `approve`**. `Read:`, `Searched:`, `Docs:`, `Tested:` and `Log:` are evidence and may be filled in afterwards.
 5. **Human-maintainable code.** Clear over clever. Explicit over magic. Never use `any`. Types before
-   implementation.
+   implementation. **Enforced:** a write that adds an `any` type (Python `Any`, TypeScript `any`) is refused.
 6. **Document in the same change** — in the document the table names, not a new file. `Docs:` says which.
 7. **Instrument it, then debug from the log.** Write the log line when you build the thing. A bug report is a
    timestamp: read the log for that window before the code. A fix is verified when a log line shows it.
+   **Enforced:** a write that adds a swallowed error (`except …: pass`, an empty `catch {}`) is refused.
 8. **Search before you write.** Find the helper that exists; use it, extend it, or say why a second is needed,
    and change every copy together. `Searched:` `` `<term>` `` → every file holding it (or → nothing else), after
    a `Grep` or `rg` for that term.
@@ -83,6 +85,9 @@ A hook's rule is a hard rule: follow the refusal, never route around it.
    wrong, say so first — never add a second pattern beside the first.
 10. **A settled question stays settled.** Ask only what you cannot measure yourself; once the reader has
     answered, do not ask again in new words. If a command can check it, check it — then act and report.
+
+Every rule a script can check is refused by a hook. What no script can judge — clear code, the smallest change,
+following the design, a settled question — is still a hard rule, and the reader checks it.
 
 ## Replying
 

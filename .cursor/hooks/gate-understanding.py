@@ -72,6 +72,16 @@ CODE_SUFFIXES = {
     ".ipynb",
 }
 
+# **Rules 5 and 7, judged on what a write adds.** The reader: "all the 10 golden rules. is hard rules!!!". Measured
+# on 2026-12-10 over eight projects: `Any`/`any` types 1,545 times, `except …: pass` 370, an empty `catch {}` 6 — so
+# old code is never judged, only a write that holds more of them than the text it replaces. A comment is cut off
+# first, so `# any user` passes.
+ANY_TYPE_PY = re.compile(r"(?::|->|\[|,|\|)\s*(?:typing\.)?Any\b|\bimport\b[^\n]*\bAny\b|\btyping\.Any\b")
+ANY_TYPE_TS = re.compile(r"(?::|<|\||\bas)\s*any\b|\bany\s*\[\]")
+SILENT_EXCEPT = re.compile(r"^[ \t]*except\b[^\n]*:[ \t]*(?:pass\b|\n[ \t]*pass[ \t]*$)", re.M)
+EMPTY_CATCH = re.compile(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}")
+SCRIPT_SUFFIXES = {".js", ".jsx", ".mjs", ".ts", ".tsx"}
+
 # **Which files a shell command writes, read from its text.** The destination decides, as in `guard-hooks.py`:
 # a program that writes (`write_text`, `open(…, 'w')`, `sed -i`) is taken to write every code path it names,
 # while a redirect, `tee`, `cp`, `mv` or `install` writes only its destination — so `python3 x.py > /tmp/out`
@@ -900,6 +910,60 @@ def refuse_code_before_design(path: Path | None, payload: dict, how: str) -> int
     return hookkit.deny(message, message)
 
 
+def code_rule_breaks(suffix: str, before: str, after: str) -> list[str]:
+    """Rule 5 and rule 7 broken by turning `before` into `after` in a file with `suffix`: one sentence per rule."""
+    rules: list[tuple[str, re.Pattern[str]]] = []
+    if suffix == ".py":
+        rules = [("rule 5 (never use `any`)", ANY_TYPE_PY), ("rule 7 (an error must be logged)", SILENT_EXCEPT)]
+    elif suffix in {".ts", ".tsx"}:
+        rules = [("rule 5 (never use `any`)", ANY_TYPE_TS), ("rule 7 (an error must be logged)", EMPTY_CATCH)]
+    elif suffix in SCRIPT_SUFFIXES:
+        rules = [("rule 7 (an error must be logged)", EMPTY_CATCH)]
+    comment = "#" if suffix == ".py" else "//"
+
+    def without_comments(text: str) -> str:
+        return "\n".join(line.split(comment, 1)[0] for line in text.splitlines())
+
+    broken = []
+    for rule, pattern in rules:
+        old = pattern.findall(without_comments(before))
+        new = [match.group(0) for match in pattern.finditer(without_comments(after))]
+        if len(new) > len(old):
+            added = next((hit for hit in new if hit not in old), new[-1])
+            shown = " ".join(added.split())
+            broken.append(f"{rule}: `{shown}`")
+    return broken
+
+
+def refuse_code_rule_breaks(path: Path, before: str, after: str) -> int | None:
+    """A refusal (already printed) when a write adds an `any` type or a silently swallowed error, else None."""
+    broken = code_rule_breaks(path.suffix.lower(), before, after)
+    if not broken:
+        return None
+    hookkit.record("code rule", f"{path.name}: " + "; ".join(broken))
+    message = (f"This write to {path.name} breaks " + "; ".join(broken) + ". Name the real type instead of `any`; "
+               "log a caught error (or let it raise) instead of ignoring it. Old lines are not judged — only what "
+               "this write adds. Fix it, then retry.")
+    return hookkit.deny(message, message)
+
+
+def edit_texts(payload: dict, path: Path) -> tuple[str, str] | None:
+    """The text an editor edit replaces and the text it writes, or None for an edit that carries neither."""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    content = tool_input.get("content") if isinstance(tool_input.get("content"), str) else tool_input.get("contents")
+    if isinstance(content, str):
+        try:
+            return path.read_text(errors="replace") if path.is_file() else "", content
+        except OSError:
+            return "", content
+    old, new = tool_input.get("old_string"), tool_input.get("new_string")
+    if isinstance(old, str) and isinstance(new, str):
+        return old, new
+    return None
+
+
 def refuse_code_by_shell(command: str, payload: dict) -> int | None:
     """A refusal (already printed) for a shell part that prints or searches code before the documents, else None.
 
@@ -1080,6 +1144,16 @@ def unindexed_drawing(project: Path) -> Path | None:
 def main() -> int:
     payload = hookkit.read_payload()
 
+    # **Rule 3, refused once.** A reply that claimed a check or a read no tool call backed leaves a `HeldNote`
+    # (`nudge-reply.py`); the next call that reaches this gate is refused with it. The reader never sees it (`.122`).
+    if payload.get("hook_event_name") != "afterShellExecution":
+        chat = hookkit.conversation(payload)
+        held = hookkit.pending_reply_note(chat, "HeldNote")
+        if held:
+            hookkit.journal_line(chat, "HeldNoteSent", "")
+            hookkit.record("held", held[:200])
+            return hookkit.deny(held, held)
+
     # `beforeReadFile` carries the file and the text the read returned, and neither a tool name nor a command.
     if payload.get("hook_event_name") == "beforeReadFile" or ("file_path" in payload and "content" in payload):
         return judge_read(payload, hookkit.conversation(payload))
@@ -1127,7 +1201,8 @@ def main() -> int:
         return refused if refused is not None else hookkit.allow()
     if hookkit.tool_name(payload) == "Grep":
         tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-        raw = tool_input.get("path")
+        # Cursor's `preToolUse` names the place as `file_path` (probe, 2026-12-10 23:05); Qwen's adapter as `path`.
+        raw = tool_input.get("path") or tool_input.get("file_path")
         searched = resolved(raw) if isinstance(raw, str) and raw else hookkit.ROOT
         refused = refuse_code_before_design(searched, payload, "was searched")
         return refused if refused is not None else hookkit.allow()
@@ -1147,14 +1222,17 @@ def main() -> int:
             return refused
         hookkit.journal_line(chat, "ShellStart", f"{time.time():.3f}")
         for written in shell_code_targets(command, payload):
-            refused = judge_edit(payload, str(written), chat)
+            refused = judge_edit(payload, str(written), chat, command)
             if refused is not None:
                 return refused
     return hookkit.allow()
 
 
-def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
+def judge_edit(payload: dict, target: str, chat: str | None, command: str | None = None) -> int | None:
     """The plan gate for one written file: a refusal (already printed), or None when the write may go ahead.
+
+    `command` is the shell command writing it, when there is one: its text carries the code a heredoc or an inline
+    program writes, so it is what rules 5 and 7 judge.
 
     **An editor edit and a shell write are one decision.** Measured in organization release 215: 30 code
     changes went through `python3 - <<PY … write_text` and 3 through the editor, and only the 3 were judged —
@@ -1613,7 +1691,8 @@ def judge_edit(payload: dict, target: str, chat: str | None) -> int | None:
                 "them to type `approve`; then retry. Never ask the reader to edit the file.",
             )
 
-    return None
+    texts = ("", command) if command is not None else edit_texts(payload, gated)
+    return refuse_code_rule_breaks(gated, *texts) if texts is not None else None
 
 
 if __name__ == "__main__":
