@@ -832,18 +832,13 @@ def main() -> int:
     if mostly_chinese(text):
         problems.append("it is not in English")
     chat = hookkit.conversation(payload)
-    # **Rule 3 is refused, not noted.** The note goes out as a `HeldNote`: `gate-understanding.py` refuses the
-    # agent's next tool call with it, once. The reader: "all the 10 golden rules. is hard rules!!!".
     if claims_unverified_check(text, payload):
-        reason = ("it says it read a document, and no read, search or command this turn shows it — open the file "
-                  "and say which part, or drop the claim"
-                  if read_claim_problem(text, chat)
-                  else "it claims a check was run or a result was verified, and no tool call in this turn "
-                       "supports it — run the command now")
-        hookkit.record("nudge", f"held: {reason}")
-        hookkit.journal_reply_note(
-            f"Refused once — your previous reply broke rule 3: {reason}. Correct the claim in this reply. The reader "
-            "did not see this note, so do not mention it.", chat, "HeldNote")
+        problems.append("it says it read a document, and no read, search or command this turn shows it — open the "
+                        "file and say which part, or drop the claim"
+                        if read_claim_problem(text, chat)
+                        else "it claims a check was run or a result was verified, and no tool call in this turn "
+                             "supports it — run the command now")
+    problems.extend(design_unopened_gaps(text, chat))
     problems.extend(ledger_gaps(payload))
     problems.extend(choice_scenario_gaps(text))
     problems.extend(proposal_gaps(text, chat))
@@ -856,13 +851,66 @@ def main() -> int:
     return answer(payload, chat, problems, warning)
 
 
+def unopened_design(chat: str | None) -> list[str]:
+    """The open project's drawing, FLOW.md and CHANGELOG.md (each kept, not a template) this chat has not opened.
+
+    Opened means a `Read`, `Grep` or `Glob` of that exact file this turn — another project's copy does not count.
+    """
+    project = hookkit.ROOT
+    if not hookkit.governed(project):
+        return []
+    drawing = next((name for name in hookkit.DRAWINGS if hookkit.doc(project, name).is_file()), None)
+    wanted: list[str] = [name for name in (drawing, "FLOW.md") if name and hookkit.doc(project, name).is_file()]
+    changelog = hookkit.doc(project, "CHANGELOG.md")
+    try:
+        if changelog.is_file() and not hookkit.is_template(changelog.read_text(errors="replace")):
+            wanted.append("CHANGELOG.md")
+    except OSError:
+        hookkit.record("nudge", f"cannot read {changelog}")
+    journaled = hookkit.journal_entries(chat)
+    if journaled is None:
+        return []
+    seen = set()
+    for tool, detail in journaled:
+        if tool in ("Read", "Grep", "Glob") and detail:
+            try:
+                seen.add(Path(detail).resolve())
+            except (OSError, ValueError):
+                continue
+    return [name for name in wanted if hookkit.doc(project, name).resolve() not in seen]
+
+
+def design_unopened_gaps(text: str, chat: str | None) -> list[str]:
+    """A plan for `approve`, lettered choices or an answer naming code, in a turn that did not open the documents.
+
+    **Understanding comes from the documents, since `2026-11-25.149`.** Measured in organization's Qwen chat 05c95bb7:
+    one read of WORKFLOW.md, then another chat's plan shown for `approve`. The reader: "when touching code, when ask
+    thing related to code … you need to search the md documents!!!!!!!!!! is a must".
+    """
+    prose = FENCE.sub("", text)
+    kinds = []
+    if asks_for_approve(text):
+        kinds.append("asks the reader to approve a plan")
+    if len({m.group(1) for m in OPTION_LINE.finditer(CODE.sub("", text))}) >= 2:
+        kinds.append("offers the reader choices")
+    if any(not name.lower().endswith((".md", ".json")) for name in CODE_NAME.findall(prose)):
+        kinds.append("answers about code")
+    if not kinds:
+        return []
+    unopened = unopened_design(chat)
+    if not unopened:
+        return []
+    return [f"it {' and '.join(kinds)}, and this turn did not open {', '.join(unopened)} — open them, check what you "
+            "said against them, and correct it in this reply"]
+
+
 def answer(payload: dict, chat: str | None, problems: list[str], warning: list[str]) -> int:
-    """Every broken rule and every unsent shell note is a private note only — never a chat message.
+    """Every broken rule and every unsent shell note is one `HeldNote` — never a chat message.
 
     **The reader chose hide on 2026-12-06 ("A"):** "nudge reply message error hide". `.120` / `.121` had sent a
-    visible redo here; that message truncated reading. The private note is what every project already got after
-    "please dont show this … it truncated user reading experience". `payload` stays in the signature for callers;
-    Cursor's `loop_count` no longer chooses a chat message.
+    visible redo here; that message truncated reading. **Since `2026-11-25.149` it is a refusal, not a note** (the
+    reader: "also. rules are hard gated"): `gate-understanding.py` refuses the agent's next tool call with it, once.
+    `payload` stays in the signature for callers; Cursor's `loop_count` no longer chooses a chat message.
     """
     _ = payload
     shown = [note.rstrip(".") for note in unsent_shown_notes(chat)]
@@ -873,12 +921,12 @@ def answer(payload: dict, chat: str | None, problems: list[str], warning: list[s
         return 0
     hookkit.record("nudge", "; ".join(problems))
     note = (
-        "Your previous reply broke the replying rules: " + "; ".join(problems) + ". "
+        "Refused once — your previous reply broke the replying rules: " + "; ".join(problems) + ". "
         "Follow them in this reply. The reader did not see this note, so do not mention it."
     )
     if warning:
         note += "\nOpen the reply with these lines, then the TLDR:\n" + "\n".join(warning)
-    hookkit.journal_reply_note(note, chat)
+    hookkit.journal_reply_note(note, chat, "HeldNote")
     return 0
 
 

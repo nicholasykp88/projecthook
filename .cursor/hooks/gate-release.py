@@ -784,15 +784,15 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
         return {
             "permission": "deny",
             "user_message": (
-                f"{listed} has not changed since the last deploy, but the code has. Bring it in step, or "
-                "say why nothing in it is now wrong. A drawing that describes the old behaviour is worse "
-                "than none — the next reader trusts it."
+                f"{listed} has not changed since the last deploy, but the code has. The release waits until it "
+                "holds this change. A drawing that describes the old behaviour is worse than none — the next "
+                "reader trusts it."
             ),
             "agent_message": (
                 f"Deploy blocked: {listed} is byte-identical to the last deploy while product code has "
                 "changed since then. Update the section this change made inaccurate (and the "
-                "`Last verified against the code` line), or, if nothing in it is now wrong, say so in "
-                f"`{hookkit.STATE_FILE}` under `## What I understood`."
+                "`Last verified against the code` line), then retry. A note in "
+                f"`{hookkit.STATE_FILE}` does not count — the document has to hold the change."
             ),
         }
 

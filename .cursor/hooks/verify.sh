@@ -31,9 +31,27 @@ file_mode() {  # file_mode <file> — the permission bits, e.g. 600
   python3 -c 'import os, sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$1"
 }
 
+open_docs() {  # open_docs <project> [chat] — journal a Read of each design document the project keeps
+  local d
+  for d in ARCHITECTURE.md AGENT_MEMORY.md FLOW.md CHANGELOG.md; do
+    [ -f "$1/.cursor/docs/$d" ] || continue
+    printf '{"tool_name":"Read","conversation_id":"%s","tool_input":{"path":"%s"}}' "${2:-}" "$1/.cursor/docs/$d" \
+      | python3 "${KITDIR:-$KIT}/read-journal.py" >/dev/null 2>&1
+  done
+}
+
 check() {
   # check <label> <expected> <hook> <json>
   local label="$1" want="$2" hook="$3" payload="$4" got
+  # **Setting the approval line waits for the documents, since `.149`.** A check that sets it opens the project's
+  # documents first, as an agent must, so each such check still tests what its label says.
+  case "$payload" in
+    *'"new_string":"Approved: yes"'*)
+      eval "$(printf '%s' "$payload" | python3 -c 'import json, shlex, sys
+from pathlib import Path
+p = json.load(sys.stdin)
+print("open_docs " + shlex.quote(str(Path(p["tool_input"]["path"]).parents[2])) + " " + shlex.quote(p.get("conversation_id") or ""))' 2>/dev/null)" ;;
+  esac
   got="$(printf '%s' "$payload" | python3 "${KITDIR:-$KIT}/$hook" 2>/dev/null \
         | python3 -c 'import sys,json
 try: print(json.load(sys.stdin).get("permission","?"))
@@ -58,7 +76,7 @@ try: print(json.load(sys.stdin).get("conversation_id") or "")
 except Exception: print("")' 2>/dev/null)"
   if [ -f "$hooks/reads.log" ]; then had=yes; saved="$(cat "$hooks/reads.log"; printf x)"; fi
   printf '%s' "$payload" | python3 "$hooks/nudge-reply.py" >/dev/null 2>&1
-  ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None), end="")' "$chat" 2>/dev/null )
+  ( cd "$hooks" && python3 -c 'import hookkit, sys; print(hookkit.pending_reply_note(sys.argv[1] or None, "HeldNote"), end="")' "$chat" 2>/dev/null )
   if [ "$had" = yes ]; then printf '%s' "${saved%x}" > "$hooks/reads.log"; else rm -f "$hooks/reads.log"; fi
 }
 
@@ -1228,7 +1246,7 @@ fi
 # message error hide" (2026-12-06, "A"); `.120` / `.121` had still redone here.
 rm -f "$KIT/reads.log"
 in_project="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
-project_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+project_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None, "HeldNote"))' 2>/dev/null )"
 if [ -z "$in_project" ] && grep -q 'does not start with TLDR' <<< "$project_note"; then
   printf '  PASS  %-46s private note\n' "a project's broken answer is not redone"; PASS=$((PASS + 1))
 else
@@ -1239,7 +1257,7 @@ fi
 rm -f "$KIT/reads.log"
 printf '{"response":"The plan is written: in requests and tasks the mic sends your voice.","loop_count":0}' \
   | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
-quote_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+quote_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None, "HeldNote"))' 2>/dev/null )"
 if grep -qF 'it opens with "The plan is written: in requests and tasks…"; put "TLDR: " before' <<< "$quote_note"; then
   printf '  PASS  %-46s quoted\n' "no TLDR -> the note quotes 8 opening words"; PASS=$((PASS + 1))
 else
@@ -1249,7 +1267,7 @@ fi
 printf '# the kit\n\nhookkit.py is shared by every hook\n' > "$PROBE/.cursor/docs/ARCHITECTURE.md"
 rm -f "$KIT/reads.log"
 kit_out="$(printf '{"response":"a reply with no heading at all","loop_count":0}' | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
-kit_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+kit_note="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None, "HeldNote"))' 2>/dev/null )"
 if [ -z "$kit_out" ] && grep -q 'does not start with TLDR' <<< "$kit_note"; then
   printf '  PASS  %-46s private note\n' "the kit folder's broken answer is not redone"
   PASS=$((PASS + 1))
@@ -1260,7 +1278,7 @@ fi
 rm -f "$KIT/reads.log"
 clean="$(printf '{"response":"TLDR: Done.\\nExample: Mina saves the form and sees it again.","loop_count":0}' \
   | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
-clean_note="$(grep -c '	ReplyNote	' "$KIT/reads.log" 2>/dev/null || true)"
+clean_note="$(grep -c '	HeldNote	' "$KIT/reads.log" 2>/dev/null || true)"
 clean_note="${clean_note:-0}"
 if [ -z "$clean" ] && [ "$clean_note" = 0 ]; then
   printf '  PASS  %-46s no message\n' "an answer that broke no rule is not redone"; PASS=$((PASS + 1))
@@ -1275,17 +1293,17 @@ rm -f "$KIT/reads.log"
 bad_reply='{"response":"a reply with no heading at all","loop_count":1}'
 stdout_of_nudge="$(printf '%s' "$bad_reply" | python3 "$KIT/nudge-reply.py" 2>/dev/null)"
 printf '{"prompt":"what next"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-kept_over_prompt="$(grep -c '^	ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
+kept_over_prompt="$(grep -c '^	HeldNote	' "$KIT/reads.log" 2>/dev/null)"
 printf '{"prompt":"and then"}' | python3 "$KIT/remember-prompt.py" >/dev/null 2>&1
-kept_without_tool="$(grep -c '^	ReplyNote	' "$KIT/reads.log" 2>/dev/null)"
-first_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/x.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
-second_call="$(printf '{"tool_name":"Read","tool_input":{"path":"%s/y.md"}}' "$PROBE" | python3 "$KIT/read-journal.py" 2>/dev/null)"
+kept_without_tool="$(grep -c '^	HeldNote	' "$KIT/reads.log" 2>/dev/null)"
+first_call="$(printf '{"command":"ls","cwd":"/tmp"}' | python3 "$KIT/gate-understanding.py" 2>/dev/null)"
+second_call="$(printf '{"command":"ls","cwd":"/tmp"}' | python3 "$KIT/gate-understanding.py" 2>/dev/null)"
 printf '{"response":"a first bad reply","loop_count":1}' | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
 printf '{"response":"TLDR: x\\n%s","loop_count":1}' "$(printf 'w%.0s ' $(seq 1 200))" | python3 "$KIT/nudge-reply.py" >/dev/null 2>&1
-newest="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None))' 2>/dev/null )"
+newest="$( cd "$KIT" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None, "HeldNote"))' 2>/dev/null )"
 rm -f "$KIT/reads.log"
 if [ -z "$stdout_of_nudge" ] && [ "$kept_over_prompt" = 1 ] && [ "$kept_without_tool" = 1 ] \
-   && grep -q 'does not start with TLDR' <<< "$first_call" && grep -q 'additional_context' <<< "$first_call" \
+   && grep -q 'does not start with TLDR' <<< "$first_call" && grep -q '"permission": "deny"' <<< "$first_call" \
    && ! grep -q 'replying rules' <<< "$second_call" \
    && grep -q 'words' <<< "$newest" && ! grep -q 'does not start with TLDR' <<< "$newest"; then
   printf '  PASS  %-46s silent; kept; once; newest wins\n' "a broken rule is a private note to the agent"
@@ -2696,11 +2714,38 @@ dg_add() { KITDIR="$DG_HOOKS" check "$1" "$2" gate-understanding.py \
 dg_shell() { KITDIR="$DG_HOOKS" check "$1" "$2" gate-understanding.py "{\"command\":\"$3\",\"cwd\":\"$DOCGATE\"}"; }
 printf 'Read\t%s/.cursor/docs/WORKFLOW.md\n' "$DOCGATE" > "$DG_HOOKS/reads.log"
 dg_add "plan line written, no document opened -> refused" deny '- Traces: none because test\n- Edge: `empty cart` → nothing saved'
-dg_add "Asked and Limits only -> allowed" allow '- Traces: none because test\n- Asked: also a coupon\n- Limits: no new page'
+dg_add "Asked and Limits, no document opened -> refused" deny '- Traces: none because test\n- Asked: also a coupon\n- Limits: no new page'
 dg_add "evidence lines only -> allowed" allow '- Traces: none because test\n- Tested: `cart` -> ok\n- Log: grep cart'
 dg_add "a plan line deleted -> allowed" allow ''
 dg_shell "plan written by shell, nothing opened -> refused" deny "echo '- Edge: x' >> .cursor/docs/WORKFLOW.md"
 dg_shell "plan line read by shell -> allowed" allow "grep -n 'Edge:' .cursor/docs/WORKFLOW.md 2>&1"
+# **The approval line and the reply wait for the documents too, since `.149`.** Measured in organization's Qwen
+# chat 05c95bb7: one read of WORKFLOW.md, then another chat's plan shown for `approve`.
+command cp "$DG_STATE" "$PROBE/docgate-workflow.md"
+sed_i 's/^Approved: yes$/Approved: no/' "$DG_STATE"
+printf '{"prompt": "approve"}' | python3 "$DG_HOOKS/remember-prompt.py" >/dev/null 2>&1
+printf 'Read\t%s/.cursor/docs/WORKFLOW.md\n' "$DOCGATE" > "$DG_HOOKS/reads.log"
+early_approval="$(printf '{"tool_name":"StrReplace","tool_input":{"path":"%s","old_string":"Approved: no","new_string":"Approved: yes"}}' "$DG_STATE" \
+  | python3 "$DG_HOOKS/gate-understanding.py" 2>/dev/null)"
+printf '{"response":"TLDR: Pick one.\\nExample: Mina opens the cart and sees it.\\nA. Same page. Mina sees one list.\\nB. New page. Mina sees two.\\nMy pick: A, because it is smaller.\\nWhat you do next:\\n- type approve","loop_count":0}' \
+  | python3 "$DG_HOOKS/nudge-reply.py" >/dev/null 2>&1
+early_reply="$( cd "$DG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None, "HeldNote"))' 2>/dev/null )"
+dg_reads
+printf '{"response":"TLDR: Pick one.\\nExample: Mina opens the cart and sees it.\\nA. Same page. Mina sees one list.\\nB. New page. Mina sees two.\\nMy pick: A, because it is smaller.\\nWhat you do next:\\n- type approve","loop_count":0}' \
+  | python3 "$DG_HOOKS/nudge-reply.py" >/dev/null 2>&1
+read_reply="$( cd "$DG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note(None, "HeldNote"))' 2>/dev/null )"
+printf '{"approved": false}' > "$DG_HOOKS/.approval.json"
+command cp "$PROBE/docgate-workflow.md" "$DG_STATE"
+if grep -q '"permission": "deny"' <<< "$early_approval" && grep -q 'waits until this chat has opened' <<< "$early_approval" \
+   && grep -q 'offers the reader choices' <<< "$early_reply" && grep -q 'did not open' <<< "$early_reply" \
+   && ! grep -q 'did not open' <<< "$read_reply"; then
+  printf '  PASS  %-46s approval and reply refused; opened -> free\n' "the approval and a reply wait for the documents"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s approval=[%s] early=[%s] opened=[%s]\n' "the approval and a reply wait for the documents" \
+    "$(head -c 120 <<< "$early_approval")" "$(head -c 160 <<< "$early_reply")" "$(head -c 160 <<< "$read_reply")"
+  FAIL=$((FAIL + 1))
+fi
 dg_reads
 dg_add "documents opened, then plan written -> allowed" allow '- Traces: none because test\n- Edge: `empty cart` → nothing saved'
 dg_shell "documents opened, plan written by shell -> allowed" allow "echo '- Edge: x' >> .cursor/docs/WORKFLOW.md"
@@ -2889,6 +2934,10 @@ else
   FAIL=$((FAIL + 1))
 fi
 : > "$GG_HOOKS/reads.log"
+# **Every shell command in a project waits for its design documents, since `.149`.**
+jg_shell "a command in a project, documents unopened -> refused" deny "ls -la"
+jg_shell "rg of the documents, documents unopened -> allowed" allow "rg -n line .cursor/docs"
+KITDIR="$GG_HOOKS" open_docs "$GAPGATE" j1
 # **A shell command naming a document waits for a search of it, however it picks lines.**
 jg_shell "sed -n 20,30p of a document, unsearched -> refused" deny "sed -n 20,30p .cursor/docs/JUMPS.md"
 jg_shell "awk NR of a document, unsearched -> refused" deny "awk 'NR>=20' .cursor/docs/JUMPS.md"
@@ -2960,7 +3009,7 @@ first_stop="$(stop_out)"
 : > "$GG_HOOKS/reads.log"
 jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
 answered="$(stop_out)"
-kept="$( cd "$GG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("j1"))' 2>/dev/null )"
+kept="$( cd "$GG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("j1", "HeldNote"))' 2>/dev/null )"
 if [ -z "$first_stop" ] && [ -z "$answered" ] && grep -q 'JUMPS.md from line 20' <<< "$kept"; then
   printf '  PASS  %-46s private note\n' "a project's unsent shell note is kept, not sent"; PASS=$((PASS + 1))
 else
@@ -2973,7 +3022,7 @@ cp "$gg_arch" "$gg_arch.saved" && printf '\nhookkit.py is shared by every hook\n
 : > "$GG_HOOKS/reads.log"
 jg_after "python3 show.py" "$(jg_lines 20 | head -n 5)"
 answered="$(stop_out)"
-kept_kit="$( cd "$GG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("j1"))' 2>/dev/null )"
+kept_kit="$( cd "$GG_HOOKS" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("j1", "HeldNote"))' 2>/dev/null )"
 mv "$gg_arch.saved" "$gg_arch"
 if [ -z "$answered" ] && grep -q 'JUMPS.md from line 20' <<< "$kept_kit"; then
   printf '  PASS  %-46s private note\n' "kit folder: unsent shell note stays private"; PASS=$((PASS + 1))
@@ -4047,7 +4096,7 @@ qtruth "a second install keeps Qwen's approval" "settings unchanged" $?
 
 printf '{"hook_event_name":"Stop","session_id":"qe","prompt_id":"qe#1","cwd":"%s","last_assistant_message":"I changed it."}' "$QW" \
   | python3 "$QWA" >/dev/null 2>&1
-( cd "$QW/.cursor/hooks" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("qe") or "", end="")' ) | grep -q 'TLDR'
+( cd "$QW/.cursor/hooks" && python3 -c 'import hookkit; print(hookkit.pending_reply_note("qe", "HeldNote") or "", end="")' ) | grep -q 'TLDR'
 qtruth "a Qwen reply with no TLDR -> a note" "noted" $?
 
 echo

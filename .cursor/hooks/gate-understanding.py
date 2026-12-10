@@ -644,9 +644,11 @@ def unopened_documents(payload: dict, project: Path, target: Path) -> list[str]:
 # 2026-12-08: the Plan B plan was written from code alone, its `Read:` naming only code files; the reader typed
 # `approve` at 23:31:57, and the first code edit at 23:33:55 was refused for unopened `architecture.md`, `flow.md`,
 # `changelog.md` — so the plan changed and needed a second `approve`. These are the lines a proposed change is made
-# of. `Asked:` and `Limits:` are not: they are written before choices are offered. The evidence lines are filled in
-# after approval.
-PLAN_FIELDS = ("reused", "new because", "security", "cause", "edge", "depends", "traces")
+# of — and, since `2026-11-25.149`, the understanding it starts from (`Asked:`, `Limits:`, `Found:`, `Decision:`): the
+# reader, "also the referand search in md files for understanding. !!!! without refering cannot proceed". Only the
+# evidence lines, filled in after approval, stay free.
+PLAN_FIELDS = ("asked", "limits", "found", "decision",
+               "reused", "new because", "security", "cause", "edge", "depends", "traces")
 PLAN_FIELD_NAMED = re.compile(r"\b(?:" + "|".join(PLAN_FIELDS) + r")" + hookkit.FIELD_LABEL, re.I)
 STATE_FILE_NAMED = re.compile(r"[\w./~-]*" + re.escape(hookkit.STATE_FILE))
 
@@ -681,10 +683,10 @@ def refuse_plan_before_documents(payload: dict, project: Path, state: Path) -> i
     return hookkit.deny(
         f"The plan waits until the AI has opened {listed} in this turn — a plan written from the code alone is "
         "the one that changes after you approve it.",
-        f"Edit blocked: this write adds plan lines (`Reused:`, `Edge:`, `Traces:` …) to {hookkit.STATE_FILE}, and "
-        f"this turn's record holds no `Read` or `Grep` of {listed}. Open each one — its invariants, the traces "
-        "this change touches, the changelog entries for this code — then write the plan from what they say. "
-        "`Asked:` and `Limits:` stay free.",
+        f"Edit blocked: this write adds plan lines (`Asked:`, `Limits:`, `Reused:`, `Edge:` …) to "
+        f"{hookkit.STATE_FILE}, and this turn's record holds no `Read` or `Grep` of {listed}. Open each one — its "
+        "invariants, the traces this change touches, the changelog entries for this code — then write what you "
+        "understood and the plan from what they say. Only evidence lines (`Tested:`, `Log:` …) stay free.",
     )
 
 
@@ -867,7 +869,6 @@ def start_line(document: Path, content: str) -> int | None:
 # any document; `.146`'s note to the agent moved Qwen to the drawing and FLOW.md within 5 s and never to CHANGELOG.md.
 # The reader: "hard rules!!!!!" — so reading, searching or printing a project's code waits for the same documents the
 # code edit needs (`unopened_documents()`). File names (`Glob`) stay free; so do the documents themselves.
-SHOWS_CODE = re.compile(r"^\s*(?:sudo\s+)?(?:cat|sed|head|tail|less|more|awk|grep|egrep|fgrep|rg|nl|bat)\b")
 
 
 def kit_source(project: Path) -> bool:
@@ -965,14 +966,17 @@ def edit_texts(payload: dict, path: Path) -> tuple[str, str] | None:
 
 
 def refuse_code_by_shell(command: str, payload: dict) -> int | None:
-    """A refusal (already printed) for a shell part that prints or searches code before the documents, else None.
+    """A refusal (already printed) for a shell part that touches a project's code before the documents, else None.
 
-    A part counts when it starts with a reader (`SHOWS_CODE`); each code file it names and each folder it searches is
-    judged. `rg` with no path searches the folder it runs in.
+    **Every part counts, since `2026-11-25.149`** — running, testing, `svn` or `ls` in a project is work on its code
+    (the reader: "when touching code … you need to search the md documents!!!!!!!!!! is a must"). Each existing path
+    a part names is judged; a part naming none is judged by the folder it runs in. The documents under `.cursor/docs`
+    are not code (`code_project()`), so `rg … .cursor/docs` is always the way in. A `cd` only sets that folder
+    (`command_folder()`): judged as a folder, `cd <project> && rg … .cursor/docs` was refused.
     """
     base = command_folder(command, payload)
     for part in COMMAND_SEGMENT.split(command):
-        if not SHOWS_CODE.search(part):
+        if not part.strip() or part.split()[0] == "cd":
             continue
         targets = []
         for word in part.split()[1:]:
@@ -983,10 +987,10 @@ def refuse_code_by_shell(command: str, payload: dict) -> int | None:
                 path = resolved(str(candidate))
                 if path is not None and path.exists():
                     targets.append(path)
-        if not targets and part.split()[0:1] == ["rg"]:
+        if not targets:
             targets.append(base)
         for path in targets:
-            refused = refuse_code_before_design(path, payload, "is read by this shell command")
+            refused = refuse_code_before_design(path, payload, "is touched by this shell command")
             if refused is not None:
                 return refused
     return None
@@ -1263,6 +1267,19 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
     project_of_edit = hookkit.project_of_path(target)
     if hookkit.governed(project_of_edit) and gated.name == hookkit.STATE_FILE:
         if approved_by_this_edit(project_of_edit, payload, gated):
+            # **The approval waits for the documents, since `2026-11-25.149`.** Measured in organization's Qwen chat
+            # 05c95bb7: a plan written by another chat was shown for `approve` after one read of WORKFLOW.md. The
+            # approve turn keeps the plan turn's reads, so a plan made from the documents passes at once.
+            unopened = unopened_documents(payload, project_of_edit, gated)
+            if unopened:
+                listed = ", ".join(f"`{document_name(project_of_edit, name)}`" for name in unopened)
+                return hookkit.deny(
+                    f"Your approval is recorded once the AI has opened {listed} and checked the plan against them.",
+                    f"Edit blocked: `Approved: yes` waits until this chat has opened {listed} — the plan you showed "
+                    "was not checked against them. Grep `## Contents` with each as the path (or read it), check the "
+                    "plan against what they say, then retry. If the plan must change, show it and ask for `approve` "
+                    "again.",
+                )
             if reader_said_approved(chat):
                 after = text_after_edit(gated, payload)
                 spend_approval(project_of_edit, plan_fingerprint(after) if after is not None else None, chat)

@@ -3,6 +3,29 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.149
+
+**Every step of the work waits for the drawing, `FLOW.md` and `CHANGELOG.md` — and every reply rule is a refusal.**
+
+- The reader, on organization's Qwen chat 05c95bb7 (one read of `WORKFLOW.md`, then another chat's plan shown for
+  `approve`): "when touching code, when ask thing related to code … you need to search the md documents!!!!!!!!!! is a
+  must", "the rules not only apply to you, it apply to distribution too", "also. rules are hard gated".
+- `gate-understanding.py`: every shell part in a governed project but a `cd` is judged by what it names or the folder
+  it runs in (`.148` judged only `cat`/`rg`… parts, so `ls`, tests and `svn` ran free); `Asked:`, `Limits:`,
+  `Found:`, `Decision:` are plan lines, refused before the documents; setting `Approved: yes` is refused until this
+  chat opened them, even after `approve`. `.cursor/docs` stays free, so `rg … .cursor/docs` is the way in — a first
+  draft judged the `cd` before it and refused that too; the suite caught it.
+- `nudge-reply.py`: every broken reply rule is one `HeldNote`, which refuses the agent's next tool call once (`.148`
+  did this for an unbacked claim only; the rest was a `ReplyNote` the agent could ignore). New break: a reply asking
+  for `approve`, offering lettered choices or naming code while the documents are unopened this turn
+  (`design_unopened_gaps()`). The reader still never sees a note (`.122`).
+- `gate-release.py`: the stale-document refusal no longer offers "or say why nothing in it is now wrong" — the
+  document has to hold the change. `rules.mdc`: the design paragraph covers running and the approval; principle 3
+  gains "Test with a real example"; principle 6 says what is enforced.
+- Suite: "a command in a project, documents unopened", "Asked and Limits, no document opened", "the approval and a
+  reply wait for the documents" — FAIL on `.148` (20 failures in all), PASS here; 38 older checks now open the
+  fixture's documents first (`open_docs`) or read the `HeldNote`.
+
 ## 2026-11-25.148
 
 **Principles 3, 5 and 7 are refused by a hook, not left as words — and `.147`'s Cursor search half works.**

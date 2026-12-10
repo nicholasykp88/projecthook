@@ -32,10 +32,12 @@ updates is worse than none.
 | propose new work | the backlog `AGENTS.md` names | that backlog |
 | change a hook | `.cursor/hooks/README.md` | its row |
 
-**The design comes before the code — enforced.** Reading, searching or printing a project's code (`Read`, `Grep`,
-`cat`, `sed`, `rg` …) is refused until this turn opened its drawing, `FLOW.md` and `CHANGELOG.md` — a read from the
-top, or a `Grep` with the document as its path. Open them first, every turn, before you think about a cause.
-A hook's rule is a hard rule: follow the refusal, never route around it.
+**The design comes before the code — enforced.** Reading, searching, running or printing a project's code (`Read`,
+`Grep`, `cat`, `rg`, a test, `svn`, `ls` in its folder …) is refused until this turn opened its drawing, `FLOW.md`
+and `CHANGELOG.md` — a read from the top, or a `Grep` with the document as its path; searching `.cursor/docs` is
+always free. Writing what you understood (`Asked:`, `Limits:`) or the plan, and the approval line, wait too. A reply
+that asks for `approve`, offers choices or names code without them refuses your next action once. Open them first,
+every turn, before you think about a cause. A hook's rule is a hard rule: follow the refusal, never route around it.
 
 ## Principles
 
@@ -46,6 +48,7 @@ A hook's rule is a hard rule: follow the refusal, never route around it.
    were wrong, say so plainly. State as fact only what a command, read or search showed in this turn; anything
    else is `unknown` or `my guess`, said once. Do only what the approved plan says — anything more is a new plan.
    **Enforced:** a reply that claims a check or a read no tool call backed refuses your next tool call once.
+   **Test with a real example:** every release names one live run — a person doing one thing, and what they saw.
    **Prove with the smallest measure.** A prove ask is not a release: run only the command(s) that measure that
    claim (e.g. `check-drift.py --check` for docs match; `verify.sh 2>&1 | grep <name>` for one behaviour). The
    full `verify.sh` suite is for a release, or when the reader asks for the whole suite — not for every prove.
@@ -75,6 +78,7 @@ A hook's rule is a hard rule: follow the refusal, never route around it.
 5. **Human-maintainable code.** Clear over clever. Explicit over magic. Never use `any`. Types before
    implementation. **Enforced:** a write that adds an `any` type (Python `Any`, TypeScript `any`) is refused.
 6. **Document in the same change** — in the document the table names, not a new file. `Docs:` says which.
+   **Enforced:** a release is refused until the drawing, `FLOW.md` and `CHANGELOG.md` hold this change.
 7. **Instrument it, then debug from the log.** Write the log line when you build the thing. A bug report is a
    timestamp: read the log for that window before the code. A fix is verified when a log line shows it.
    **Enforced:** a write that adds a swallowed error (`except …: pass`, an empty `catch {}`) is refused.
@@ -91,8 +95,8 @@ following the design, a settled question — is still a hard rule, and the reade
 
 ## Replying
 
-Speak like a person in the room: short, clear, easy — decision first, then why. A broken reply rule comes back
-as a private note at your next tool call — follow it, and do not mention it. The reader never sees that note.
+Speak like a person in the room: short, clear, easy — decision first, then why. A broken reply rule refuses
+your next tool call once, with the rule it broke — follow it, and do not mention it. The reader never sees it.
 
 - **The shape — enforced. Copy this reply; change only the words.**
   ```
