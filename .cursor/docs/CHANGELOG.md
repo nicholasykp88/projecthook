@@ -3,6 +3,18 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.158
+
+**Qwen compiles Python files to check them without a click, in every project.**
+
+- The reader, 05:45, of organization's `cd … && python3.11 -m py_compile … && python3.11 -c "import db, models …"`:
+  "this also need approval?" Qwen's own prompt, not the kit: no `ask` in `decisions.log`; Qwen's record shows the
+  reader's click at 21:23:04 and 21:43:42 UTC. `install.sh` adds `Bash(python3 -m py_compile *)` and
+  `Bash(/usr/bin/python3.11 -m py_compile *)` to `permissions.allow`: compiling runs none of the files' code. The
+  `-c` part of that command is an inline script and still asks — no narrow rule fits code that can do anything.
+- Suite: the Qwen-settings check asserts both rules; its "never allowed" list names `python3 -c`, not every
+  `python3 -`, which had caught the compile check.
+
 ## 2026-11-25.157
 
 **A copy into a throwaway test kit under `/tmp` is no longer put to the reader, and every project's Qwen runs

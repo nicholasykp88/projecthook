@@ -4004,8 +4004,9 @@ qtruth "install writes Qwen's settings" "6 events, the two rules" $?
 python3 - "$QW/.qwen/settings.json" <<'PY'
 import json, sys
 allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
-assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(rm -rf .playwright-mcp)"} <= set(allow)
-assert not any(rule.startswith(("Bash(date", "Bash(rm -f", "Bash(systemctl", "Bash(python3 -")) for rule in allow)
+assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(rm -rf .playwright-mcp)",
+        "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"} <= set(allow)
+assert not any(rule.startswith(("Bash(date", "Bash(rm -f", "Bash(systemctl", "Bash(python3 -c")) for rule in allow)
 PY
 qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules in permissions.allow" $?
 printf '%s' "$qwinstall" | grep -q 'open `qwen` in this project once and approve its hooks'

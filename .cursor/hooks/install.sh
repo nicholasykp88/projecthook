@@ -728,7 +728,8 @@ context_files = [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
 # Not here: `date` (`date -s` sets the clock), a restart, inline scripts, `rm` of anything but the browser's own folder.
 allowed = ["Edit", "mcp__playwright", "Bash(node --check *)", "Bash(wc *)", "Bash(grep *)", "Bash(svn status*)",
            "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(python3 .cursor/hooks/svn.py update*)",
-           "Bash(python3 .cursor/hooks/check-drift.py --check .)", "Bash(rm -rf .playwright-mcp)"]
+           "Bash(python3 .cursor/hooks/check-drift.py --check .)", "Bash(rm -rf .playwright-mcp)",
+           "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"]
 
 existing: dict = {}
 if settings.is_file():
