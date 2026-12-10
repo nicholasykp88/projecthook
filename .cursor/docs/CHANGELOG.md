@@ -3,6 +3,28 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.147
+
+**Hard rule: an AI cannot read, search or print a project's code until it opened the drawing, FLOW.md and
+CHANGELOG.md in that turn — Cursor and Qwen, and the kit itself.**
+
+- The reader, after `.146`: "it doesnt read architecture and flow or changlog … THIS IS NOT ACCEPTABLE. hard
+  rules!!!!!", then "in hook, we only have hard rules to be hook an follow!!!". Measured in Qwen chat a4c1db7b
+  (organization, 14:26): `.146`'s note fired at the first code read and Qwen opened ARCHITECTURE.md and FLOW.md 3–5 s
+  later, CHANGELOG.md never.
+- `gate-understanding.py` `refuse_code_before_design()`: a `Read` of a governed project's code file, a `Grep` over
+  code (no path: the workspace) and a shell part starting with `cat`, `sed`, `head`, `tail`, `less`, `more`, `awk`,
+  `grep`, `rg`, `nl` or `bat` that names a code file or folder are refused until this turn opened every document a code
+  edit needs (`unopened_documents()` — the drawing, FLOW.md except for `tests/`, CHANGELOG.md when kept). A `Read` of
+  each, or a `Grep` with it as the path, opens it. File names (`Glob`), settings files and the documents stay free.
+- `install.sh`: `Grep` joins gate-understanding's `preToolUse` matcher — a changed `hooks.json` entry, so restart the
+  Cursor agent once. Qwen needs nothing: its `grep_search` arrives as `Grep` through the adapter.
+- The kit's own source is judged too: `.cursor/hooks/` counts as code where the drawing names `hookkit.py` — the
+  reader: "you forgot to fix yourself"; this chat had read `read-journal.py` before `ARCHITECTURE.md`.
+- `rules.mdc`: "The design comes before the code — enforced", and a hook's rule is a hard rule.
+- `.146`'s note (`read-journal.py` `code_first_note_for_agent`) deleted — replaced.
+- Suite: "no code before the design documents" — FAIL on `.146`, PASS here.
+
 ## 2026-11-25.146
 
 **An AI that opens code before the design documents is told, at once, to read them first — in Cursor and in Qwen.**

@@ -101,8 +101,7 @@ def main() -> int:
     if payload.get("hook_event_name") == "postToolUseFailure":
         return hookkit.allow()
     told = [note for note in (reply_note_for_agent(chat), kit_note_for_agent(chat), shown_note_for_agent(chat),
-                              code_first_note_for_agent(chat), release_note_for_agent(chat),
-                              release_held_for_agent(chat)) if note]
+                              release_note_for_agent(chat), release_held_for_agent(chat)) if note]
     if told:
         print(json.dumps({"permission": "allow", "additional_context": "\n\n".join(told)}))
         return 0
@@ -188,49 +187,6 @@ def release_note_for_agent(chat: str | None) -> str:
         if word and word[0] == "yes":
             hookkit.journal_line(chat, "ReleaseNoteSent", "")
             return RELEASE_NOTE
-    return ""
-
-
-CODE_FIRST_NOTE = ("You opened code ({name}) before the design documents of {project} this turn. Before you decide a cause "
-                   "or a fix, open the design document's `## Contents` and the section for this part, its FLOW.md "
-                   "trace, and for a fault the log for that time — the rules' \"Which document answers which "
-                   "question\" table.")
-
-
-def code_first_note_for_agent(chat: str | None) -> str:
-    """Once per turn, when this chat read a project's code before its drawing or FLOW.md, the note to read them first.
-
-    **The plan file is not the design.** `WORKFLOW.md`, `CHANGELOG.md` or `AGENTS.md` alone do not count: the reader
-    asked "architechure no need to search?" — 6 of 179 Cursor turns that opened a document first opened only those.
-
-    **The gates come too late for the reading order.** They fire at the plan write and the code edit, so documents
-    opened after the cause is decided still pass. Measured on 2026-12-10 over every saved chat: of 390 Cursor turns
-    that read code, 213 read it before any document (99 never opened one); Qwen 11 of 19. Organization's link bug:
-    24 calls on code and the database, the fix chosen, then the documents — while its own reasoning quoted the rule.
-    """
-    entries = hookkit.journal_entries(chat) or []
-    if any(tool == "CodeFirstNoteSent" for tool, _ in entries):
-        return ""
-    # One project's design does not cover another's code: a chat may work in two projects in one turn.
-    designed: set[Path] = set()
-    for tool, detail_text in entries:
-        if tool not in {"Read", "Grep"}:
-            continue
-        path = Path(detail_text)
-        design = path.name in hookkit.DESIGN_DOCS or (tool == "Grep" and path.name == "docs")
-        if ".cursor" in path.parts and design:
-            owner = hookkit.owning_project(path)
-            if owner is not None:
-                designed.add(owner)
-            continue
-        if tool != "Read" or path.suffix.lower() not in hookkit.CODE_SCAN_SUFFIXES or ".cursor" in path.parts:
-            continue
-        project = hookkit.owning_project(path)
-        if project is None or project in designed:
-            continue
-        hookkit.journal_line(chat, "CodeFirstNoteSent", "")
-        hookkit.record("code-first", f"{project.name}: {path} read before its design documents this turn")
-        return CODE_FIRST_NOTE.format(name=path.name, project=project.name)
     return ""
 
 

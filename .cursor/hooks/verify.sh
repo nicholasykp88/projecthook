@@ -1772,55 +1772,89 @@ else
 fi
 rm -rf "$PROBE/gov4" "$PROBE/gov5"
 
-# **Code read before any document is told, while the agent works, to read the documents first.** Measured on
-# 2026-12-10: 213 of 390 Cursor turns and 11 of 19 Qwen turns that read code read it before any document.
-mkdir -p "$PROBE/gov6/.cursor/docs" "$PROBE/gov6/.cursor/hooks" "$PROBE/gov6/lib" "$PROBE/gov7/.cursor/docs" "$PROBE/loose/lib"
-printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov6/.cursor/docs/WORKFLOW.md"
-printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov7/.cursor/docs/WORKFLOW.md"
-if ( cd "$KIT" && python3 - "$PROBE" <<'PY'
+# **No code is shown before the drawing, FLOW.md and CHANGELOG.md — a hard rule.** Measured on 2026-12-10: 213 of
+# 390 Cursor turns and 11 of 19 Qwen turns that read code read it first; `.146`'s note never brought CHANGELOG.md.
+mkdir -p "$PROBE/gov6/.cursor/docs" "$PROBE/gov6/lib" "$PROBE/gov6/tests" "$PROBE/gov7/.cursor/docs" \
+  "$PROBE/kitsrc/.cursor/docs" "$PROBE/kitsrc/.cursor/hooks" "$PROBE/gov6/.cursor/hooks"
+for g in gov6 gov7 kitsrc; do
+  printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/$g/.cursor/docs/WORKFLOW.md"
+  printf '# the drawing\n\n## Contents\n' > "$PROBE/$g/.cursor/docs/ARCHITECTURE.md"
+  printf '# Flow\n' > "$PROBE/$g/.cursor/docs/FLOW.md"
+  printf '# Changelog\n\n## 1\n' > "$PROBE/$g/.cursor/docs/CHANGELOG.md"
+done
+printf '# the kit\n\n## Contents\n\nhookkit.py is shared\n' > "$PROBE/kitsrc/.cursor/docs/ARCHITECTURE.md"
+echo 'x = 1' > "$PROBE/gov6/lib/a.py"; echo 'x = 1' > "$PROBE/gov6/tests/t.py"; echo 'a: 1' > "$PROBE/gov6/config.yaml"
+echo 'x = 1' > "$PROBE/gov6/.cursor/hooks/x.py"; echo 'x = 1' > "$PROBE/kitsrc/.cursor/hooks/x.py"
+LOOSE="$(mktemp -d "${TMPDIR:-/tmp}/hookkit-loose.XXXXXX")"; echo 'x = 1' > "$LOOSE/a.py"
+if ( cd "$KIT" && python3 - "$PROBE" "$LOOSE" <<'PY'
 import json, subprocess, sys
 from pathlib import Path
-probe = Path(sys.argv[1])
+probe, loose = Path(sys.argv[1]), Path(sys.argv[2])
 journal = Path("reads.log")
-def call(tool, path):
-    payload = {"tool_name": tool, "tool_input": {"path": str(path)}, "conversation_id": "c1"}
-    run = subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
-    return json.loads(run.stdout).get("additional_context", "") if run.stdout.strip() else ""
+def run(hook, payload):
+    payload = {"conversation_id": "c1", **payload}
+    done = subprocess.run([sys.executable, hook], input=json.dumps(payload), text=True, capture_output=True)
+    lines = [line for line in done.stdout.splitlines() if line.strip()]
+    return json.loads(lines[-1]) if lines else {}
+def opened(tool, path):
+    run("read-journal.py", {"tool_name": tool, "tool_input": {"path": str(path)}})
+def read(path):
+    return run("gate-understanding.py", {"hook_event_name": "beforeReadFile", "file_path": str(path), "content": "x = 1"})
+def grep(path):
+    return run("gate-understanding.py", {"tool_name": "Grep", "tool_input": {"path": str(path), "pattern": "x"}})
+def shell(command, cwd):
+    return run("gate-understanding.py", {"command": command, "cwd": str(cwd)})
+def denied(answer):
+    return answer.get("permission") == "deny"
+docs = probe / "gov6/.cursor/docs"
 journal.write_text("")
-NOTE = "before the design documents"
-told = call("Read", probe / "gov6/lib/a.py")
-assert NOTE + " of gov6" in told and "a.py" in told, told
-assert NOTE not in call("Read", probe / "gov6/lib/b.js")
+answer = read(probe / "gov6/lib/a.py")
+assert denied(answer), answer
+said = answer.get("agent_message", "")
+assert all(name in said for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md")), said
+assert denied(grep(probe / "gov6/lib")), "a code folder searched first"
+assert denied(shell("cat lib/a.py", probe / "gov6")), "cat of code first"
+assert denied(shell("cd lib && sed -n 1,5p *.py", probe / "gov6")), "a wildcard"
+assert denied(shell("rg x", probe / "gov6")), "rg with no path searches the folder"
+assert not denied(grep(docs / "FLOW.md")), "a document grep is free"
+assert not denied(shell("rg Contents .cursor/docs", probe / "gov6")), "a search of the documents is free"
+assert not denied(read(probe / "gov6/config.yaml")), "a settings file is not code"
+assert not denied(read(probe / "gov6/.cursor/hooks/x.py")), "an installed kit file is not the project's code"
+assert not denied(read(loose / "a.py")), "an ungoverned folder"
+opened("Read", docs / "WORKFLOW.md")
+assert denied(read(probe / "gov6/lib/a.py")), "the plan file alone is not the design"
+opened("Read", docs / "ARCHITECTURE.md")
+opened("Grep", docs / "FLOW.md")
+answer = read(probe / "gov6/lib/a.py")
+said = answer.get("agent_message", "")
+assert denied(answer) and "CHANGELOG.md" in said and "FLOW.md" not in said, answer
+opened("Grep", docs / "CHANGELOG.md")
+assert not denied(read(probe / "gov6/lib/a.py")), "all three opened"
+assert not denied(grep(probe / "gov6/lib"))
+assert not denied(shell("cat lib/a.py", probe / "gov6"))
 journal.write_text("")
-call("Read", probe / "gov6/.cursor/docs/WORKFLOW.md")
-assert NOTE in call("Read", probe / "gov6/lib/a.py"), "the plan file alone is not the design"
+for name in ("ARCHITECTURE.md", "CHANGELOG.md"):
+    opened("Read", docs / name)
+assert not denied(read(probe / "gov6/tests/t.py")), "tests/ does not need FLOW.md"
 journal.write_text("")
-call("Read", probe / "gov6/.cursor/docs/ARCHITECTURE.md")
-assert NOTE not in call("Read", probe / "gov6/lib/a.py")
-journal.write_text("")
-call("Grep", probe / "gov6/.cursor/docs/FLOW.md")
-assert NOTE not in call("Read", probe / "gov6/lib/a.py")
-journal.write_text("")
-call("Grep", probe / "gov6/.cursor/docs")
-assert NOTE not in call("Read", probe / "gov6/lib/a.py")
-journal.write_text("")
-call("Read", probe / "gov7/.cursor/docs/ARCHITECTURE.md")
-assert NOTE + " of gov6" in call("Read", probe / "gov6/lib/a.py"), "another project's design does not count"
-journal.write_text("")
-assert NOTE not in call("Read", probe / "gov6/.cursor/hooks/x.py")
-assert NOTE not in call("Read", probe / "loose/lib/a.py")
-assert NOTE not in call("Read", probe / "gov6/notes.md")
+for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md"):
+    opened("Read", probe / "gov7/.cursor/docs" / name)
+assert denied(read(probe / "gov6/lib/a.py")), "another project's documents do not count"
+assert denied(read(probe / "kitsrc/.cursor/hooks/x.py")), "the kit's own source is its product"
+for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md"):
+    opened("Read", probe / "kitsrc/.cursor/docs" / name)
+assert not denied(read(probe / "kitsrc/.cursor/hooks/x.py"))
 journal.write_text("")
 print("ok")
 PY
 ); then
-  printf '  PASS  %-46s once; plan file alone: told; design first, kit or loose: none\n' "code read before the documents is told"
+  printf '  PASS  %-46s read, grep, cat, rg refused; all three: allowed\n' "no code before the design documents"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s unit\n' "code read before the documents is told"
+  printf '  FAIL  %-46s unit\n' "no code before the design documents"
   FAIL=$((FAIL + 1))
 fi
-rm -rf "$PROBE/gov6" "$PROBE/gov7" "$PROBE/loose"
+rm -rf "$PROBE/gov6" "$PROBE/gov7" "$PROBE/kitsrc" "$LOOSE"
 
 # **The journal keeps the whole command.** Measured in organization: `install.sh --force` sat past character
 # 400 of a version-checking command, the journal kept the cut line, and the reply checker said it never ran.

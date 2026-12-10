@@ -851,11 +851,93 @@ def start_line(document: Path, content: str) -> int | None:
     return None if found < 0 else text.count("\n", 0, found) + 1
 
 
+# **No code is shown before the design.** The gates used to ask for the documents only at the plan write and the code
+# edit, so an agent read the code, chose the cause, and opened the documents afterwards to fill in the plan. Measured
+# on 2026-12-10 over every saved chat: 213 of 390 Cursor turns and 11 of 19 Qwen turns that read code read it before
+# any document; `.146`'s note to the agent moved Qwen to the drawing and FLOW.md within 5 s and never to CHANGELOG.md.
+# The reader: "hard rules!!!!!" — so reading, searching or printing a project's code waits for the same documents the
+# code edit needs (`unopened_documents()`). File names (`Glob`) stay free; so do the documents themselves.
+SHOWS_CODE = re.compile(r"^\s*(?:sudo\s+)?(?:cat|sed|head|tail|less|more|awk|grep|egrep|fgrep|rg|nl|bat)\b")
+
+
+def kit_source(project: Path) -> bool:
+    """Whether `project` is the kit's own source — its drawing names `hookkit.py`, the test `install.sh` uses."""
+    drawing = design_file(project)
+    try:
+        return drawing is not None and "hookkit.py" in drawing.read_text(errors="replace")
+    except OSError:
+        return False
+
+
+def code_project(path: Path) -> Path | None:
+    """The governed project whose code `path` (a file, or a folder to search) is, else None.
+
+    Under `.cursor/` nothing is a project's code — the kit's files are installed, not written there — except in the
+    kit's own source, where `.cursor/hooks/` is the product.
+    """
+    project = hookkit.owning_project(path)
+    if project is None:
+        return None
+    inside = path.relative_to(project).parts
+    if inside[:1] == (".cursor",) and not (kit_source(project) and inside[1:2] == ("hooks",)):
+        return None
+    if path.is_dir():
+        return project
+    return project if path.suffix.lower() in hookkit.CODE_SCAN_SUFFIXES else None
+
+
+def refuse_code_before_design(path: Path | None, payload: dict, how: str) -> int | None:
+    """A refusal (already printed) when `path` is code of a project whose documents this turn has not opened."""
+    project = code_project(path) if path is not None else None
+    if project is None:
+        return None
+    unopened = unopened_documents(payload, project, path)
+    if not unopened:
+        return None
+    names = ", ".join(f"`{document_name(project, name)}`" for name in unopened)
+    message = (f"{path.name} {how} before this turn opened {names} of {project.name}. The design comes before the "
+               "code: grep `## Contents` with each document as the path (or read it from the top), then retry.")
+    return hookkit.deny(message, message)
+
+
+def refuse_code_by_shell(command: str, payload: dict) -> int | None:
+    """A refusal (already printed) for a shell part that prints or searches code before the documents, else None.
+
+    A part counts when it starts with a reader (`SHOWS_CODE`); each code file it names and each folder it searches is
+    judged. `rg` with no path searches the folder it runs in.
+    """
+    base = command_folder(command, payload)
+    for part in COMMAND_SEGMENT.split(command):
+        if not SHOWS_CODE.search(part):
+            continue
+        targets = []
+        for word in part.split()[1:]:
+            if word.startswith("-"):
+                continue
+            named = base / Path(word.strip("'\"")).expanduser()
+            for candidate in (named.parent.glob(named.name) if "*" in named.name else [named]):
+                path = resolved(str(candidate))
+                if path is not None and path.exists():
+                    targets.append(path)
+        if not targets and part.split()[0:1] == ["rg"]:
+            targets.append(base)
+        for path in targets:
+            refused = refuse_code_before_design(path, payload, "is read by this shell command")
+            if refused is not None:
+                return refused
+    return None
+
+
 def judge_read(payload: dict, chat: str | None) -> int:
-    """`beforeReadFile`: refuse a jump into a project document that this turn has not located."""
+    """`beforeReadFile`: refuse code read before the documents, and a jump into a document not located this turn."""
     raw, content = payload.get("file_path"), payload.get("content")
     document = resolved(raw) if isinstance(raw, str) and raw else None
-    if document is None or not isinstance(content, str) or not project_document(document):
+    if document is None or not isinstance(content, str):
+        return hookkit.allow()
+    refused = refuse_code_before_design(document, payload, "was opened")
+    if refused is not None:
+        return refused
+    if not project_document(document):
         return hookkit.allow()
     line = start_line(document, content)
     if line is None:
@@ -1043,11 +1125,20 @@ def main() -> int:
     if hookkit.tool_name(payload) in EDITING:
         refused = judge_edit(payload, hookkit.edited_path(payload), chat)
         return refused if refused is not None else hookkit.allow()
+    if hookkit.tool_name(payload) == "Grep":
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        raw = tool_input.get("path")
+        searched = resolved(raw) if isinstance(raw, str) and raw else hookkit.ROOT
+        refused = refuse_code_before_design(searched, payload, "was searched")
+        return refused if refused is not None else hookkit.allow()
 
     # **A shell command that writes code passes the same chain as an editor edit.** The start time goes into the
     # turn journal first, so `read-journal.py` can measure afterwards what the command really changed — the
     # part of a write that its text hides.
     if isinstance(command, str):
+        refused = refuse_code_by_shell(command, payload)
+        if refused is not None:
+            return refused
         refused = refuse_unlocated_command(command, payload, chat)
         if refused is not None:
             return refused

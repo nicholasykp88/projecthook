@@ -32,6 +32,11 @@ updates is worse than none.
 | propose new work | the backlog `AGENTS.md` names | that backlog |
 | change a hook | `.cursor/hooks/README.md` | its row |
 
+**The design comes before the code — enforced.** Reading, searching or printing a project's code (`Read`, `Grep`,
+`cat`, `sed`, `rg` …) is refused until this turn opened its drawing, `FLOW.md` and `CHANGELOG.md` — a read from the
+top, or a `Grep` with the document as its path. Open them first, every turn, before you think about a cause.
+A hook's rule is a hard rule: follow the refusal, never route around it.
+
 ## Principles
 
 1. **Understand before changing.** Find the root cause; a patch that hides a symptom is not a fix.

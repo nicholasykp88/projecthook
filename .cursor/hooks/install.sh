@@ -613,7 +613,7 @@ afterShellExecution gate-release.py false systemctl|service|svn.py 20 -
 afterShellExecution gate-understanding.py false .* 10 -
 beforeShellExecution guard-hooks.py true .* 10 -
 beforeShellExecution gate-understanding.py true .* 10 -
-preToolUse gate-understanding.py true Write|StrReplace|Edit|Delete|EditNotebook|NotebookEdit 10 -
+preToolUse gate-understanding.py true Write|StrReplace|Edit|Delete|EditNotebook|NotebookEdit|Grep 10 -
 preToolUse guard-hooks.py true Write|StrReplace|Edit|Delete|EditNotebook|NotebookEdit 10 -
 beforeReadFile gate-understanding.py true Read 10 -
 beforeSubmitPrompt remember-prompt.py false * 5 -
