@@ -725,11 +725,17 @@ context_files = [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
 # What Qwen may do without a click — measured in organization's Qwen on 2026-12-11: the reader clicked 34 edits,
 # 33 browser steps and 30 shell commands in one session, most of them checks, clean-ups and kit commits. Cursor
 # asks for none of them; the gates still judge each one. A `deny` rule wins in Qwen, so a reader blocks one there.
-# Not here: `date` (`date -s` sets the clock), a restart, inline scripts, `rm` of anything but the browser's own folder.
+# **A `Bash(...)` rule is a prefix, not a command.** Qwen matches `Bash(x)` against `x` and `x <anything>`, and a
+# `>` write rides along. Measured with Qwen's own `PermissionManager` (`.159`): `Bash(rm -rf .playwright-mcp)`
+# allowed `rm -rf .playwright-mcp /etc`, and `Bash(grep *)` allowed `grep a b > /etc/x`. So no `rm` rule, and the
+# `ask` rule makes any command holding `>` ask — Qwen's explicit ask beats an allow.
+# Not here: `date` (`date -s` sets the clock), a restart, inline scripts, any `rm`.
 allowed = ["Edit", "mcp__playwright", "Bash(node --check *)", "Bash(wc *)", "Bash(grep *)", "Bash(svn status*)",
            "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(python3 .cursor/hooks/svn.py update*)",
-           "Bash(python3 .cursor/hooks/check-drift.py --check .)", "Bash(rm -rf .playwright-mcp)",
+           "Bash(python3 .cursor/hooks/check-drift.py --check .)",
            "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"]
+asked = ["Bash(*>*)"]
+retired = ["Bash(rm -rf .playwright-mcp)"]
 
 existing: dict = {}
 if settings.is_file():
@@ -757,9 +763,11 @@ existing.setdefault("context", {})["fileName"] = context_files
 permissions = existing.get("permissions")
 if not isinstance(permissions, dict):
     permissions = existing["permissions"] = {}
-if not isinstance(permissions.get("allow"), list):
-    permissions["allow"] = []
-permissions["allow"] += [rule for rule in allowed if rule not in permissions["allow"]]
+for kind, rules in (("allow", allowed), ("ask", asked)):
+    if not isinstance(permissions.get(kind), list):
+        permissions[kind] = []
+    permissions[kind] += [rule for rule in rules if rule not in permissions[kind]]
+permissions["allow"] = [rule for rule in permissions["allow"] if rule not in retired]
 
 if json.dumps(existing, sort_keys=True) == before:
     print("  .qwen/settings.json: unchanged")

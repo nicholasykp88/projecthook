@@ -3,6 +3,24 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.159
+
+**`.157`'s Qwen rules let a delete of any folder and a write to any file through with no click; both now ask.**
+
+- `.157` read a Qwen `Bash(...)` rule as an exact command. It is a prefix: Qwen's `matchesCommandPattern` takes a
+  pattern without `*` as the command or the command plus a space and anything, and a `Bash(x *)` rule matches the
+  whole segment, a `>` included. Measured at 06:15 with Qwen's own `PermissionManager` on the kit's rules:
+  `rm -rf .playwright-mcp /etc` → allow, `grep a b > /etc/x` → allow, `svn status > /etc/x` → allow.
+- `install.sh`: no `rm` rule; `Bash(rm -rf .playwright-mcp)` is removed from `permissions.allow` where an earlier
+  install wrote it (also a reader's own rule of the same text). `permissions.ask` gains `Bash(*>*)` — Qwen's explicit
+  ask beats an allow, so a `>` write asks. Measured after: both commands above → ask; `svn status`, `node --check`,
+  `svn.py commit` → allow. `svn status 2>&1` now asks, as it did before `.157`.
+- Also measured, not changed here: a command starting `cd <dir> &&` asks even when every part is allowed, and
+  Qwen's agents start most commands that way — so the shell rules have barely fired. The reader, 06:09: "check qwen".
+- Suite: the settings check asserts no `rm` rule and the ask rule; an install over `.157`'s settings removes the
+  delete rule and keeps a reader's own; a new check runs the installed Qwen's `PermissionManager` on the installed
+  settings — six commands, skipped where Qwen is not installed.
+
 ## 2026-11-25.158
 
 **Qwen compiles Python files to check them without a click, in every project.**

@@ -4003,12 +4003,48 @@ PY
 qtruth "install writes Qwen's settings" "6 events, the two rules" $?
 python3 - "$QW/.qwen/settings.json" <<'PY'
 import json, sys
-allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
-assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(rm -rf .playwright-mcp)",
+permissions = json.load(open(sys.argv[1]))["permissions"]
+allow = permissions["allow"]
+assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)",
         "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"} <= set(allow)
-assert not any(rule.startswith(("Bash(date", "Bash(rm -f", "Bash(systemctl", "Bash(python3 -c")) for rule in allow)
+assert not any(rule.startswith(("Bash(date", "Bash(rm", "Bash(systemctl", "Bash(python3 -c")) for rule in allow)
+assert "Bash(*>*)" in permissions["ask"]
 PY
-qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules in permissions.allow" $?
+qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules; no rm; '>' asks" $?
+
+# **Qwen judges these rules, so Qwen's own checker proves them.** A `Bash(...)` rule is a prefix: measured in
+# `.159`, `Bash(rm -rf .playwright-mcp)` let `rm -rf .playwright-mcp /etc` run, and `Bash(grep *)` let
+# `grep a b > /etc/x` run, with no click. This runs the installed Qwen's `PermissionManager` on the settings the
+# install just wrote; where Qwen is not installed it is skipped, not passed.
+QWEN_BIN="$(command -v qwen 2>/dev/null)"
+QWEN_PM="$( [ -n "$QWEN_BIN" ] && grep -l 'var PermissionManager=class' "$(dirname "$(readlink -f "$QWEN_BIN")")"/chunks/*.js 2>/dev/null | head -1)"
+if [ -n "$QWEN_PM" ] && command -v node >/dev/null; then
+  qwen_judged="$(QWEN_PM="$QWEN_PM" SETTINGS="$QW/.qwen/settings.json" ROOT="$QW" node --input-type=module 2>&1 <<'JS'
+const { PermissionManager } = await import(process.env.QWEN_PM);
+const fs = await import('node:fs');
+const permissions = JSON.parse(fs.readFileSync(process.env.SETTINGS, 'utf8')).permissions;
+const root = process.env.ROOT;
+const pm = new PermissionManager({
+  getPermissionsAllow: () => permissions.allow, getPermissionsAsk: () => permissions.ask ?? [], getPermissionsDeny: () => [],
+  getProjectRoot: () => root, getCwd: () => root, getApprovalMode: () => 'default',
+  getWorkspaceContext: () => ({ isPathWithinWorkspace: p => p.startsWith(root), getDirectories: () => [root] }),
+});
+pm.initialize();
+const cases = [['rm -rf .playwright-mcp /etc', 'ask'], ['grep a b > /etc/x', 'ask'], ['svn status 2>&1', 'ask'],
+  ['svn status', 'allow'], ['node --check a.js', 'allow'], ['python3 .cursor/hooks/svn.py commit -m x', 'allow']];
+for (const [command, want] of cases) {
+  const got = await pm.isCommandAllowed(command, root);
+  console.log(got === want ? 'ok' : 'WRONG', `${command} -> ${got}`);
+}
+JS
+)"
+  ! printf '%s\n' "$qwen_judged" | grep -qv '^ok' && [ "$(printf '%s\n' "$qwen_judged" | grep -c '^ok')" -eq 6 ]
+  judged=$?
+  qtruth "Qwen's own checker: no delete, no '>' write unasked" "6 commands judged as planned" "$judged"
+  [ "$judged" = 0 ] || printf '%s\n' "$qwen_judged" | grep -v '^ok' | head -3 | sed 's/^/        /'
+else
+  printf '  skip  %-46s %s\n' "Qwen's own checker judges the rules" "qwen or node not installed"
+fi
 printf '%s' "$qwinstall" | grep -q 'open `qwen` in this project once and approve its hooks'
 qtruth "install says Qwen asks once" "said" $?
 ! grep -q qwen-adapter "$QW/.cursor/hooks.json"
@@ -4153,6 +4189,15 @@ python3 -c 'import json, sys
 allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
 assert "Bash(make *)" in allow and len(allow) == len(set(allow))' "$QW/.qwen/settings.json"
 qtruth "a second install keeps the reader's own Qwen rule" "kept, no duplicate" $?
+python3 -c 'import json, sys
+settings = json.load(open(sys.argv[1]))
+settings["permissions"]["allow"].append("Bash(rm -rf .playwright-mcp)")
+json.dump(settings, open(sys.argv[1], "w"), indent=2)' "$QW/.qwen/settings.json"
+"$KIT/install.sh" "$QW" >/dev/null 2>&1
+python3 -c 'import json, sys
+allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
+assert "Bash(rm -rf .playwright-mcp)" not in allow and "Bash(make *)" in allow' "$QW/.qwen/settings.json"
+qtruth "an install over .157's settings removes its delete rule" "removed, reader's rule kept" $?
 
 printf '{"hook_event_name":"Stop","session_id":"qe","prompt_id":"qe#1","cwd":"%s","last_assistant_message":"I changed it."}' "$QW" \
   | python3 "$QWA" >/dev/null 2>&1
