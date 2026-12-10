@@ -722,6 +722,13 @@ settings = target / ".qwen" / "settings.json"
 command = f"python3 {target}/.cursor/hooks/qwen-adapter.py"
 events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
 context_files = [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
+# What Qwen may do without a click — measured in organization's Qwen on 2026-12-11: the reader clicked 34 edits,
+# 33 browser steps and 30 shell commands in one session, most of them checks, clean-ups and kit commits. Cursor
+# asks for none of them; the gates still judge each one. A `deny` rule wins in Qwen, so a reader blocks one there.
+# Not here: `date` (`date -s` sets the clock), a restart, inline scripts, `rm` of anything but the browser's own folder.
+allowed = ["Edit", "mcp__playwright", "Bash(node --check *)", "Bash(wc *)", "Bash(grep *)", "Bash(svn status*)",
+           "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(python3 .cursor/hooks/svn.py update*)",
+           "Bash(python3 .cursor/hooks/check-drift.py --check .)", "Bash(rm -rf .playwright-mcp)"]
 
 existing: dict = {}
 if settings.is_file():
@@ -746,6 +753,12 @@ for event in events:
         groups.append({"matcher": "*", "hooks": [{"type": "command", "command": command}]})
     hooks[event] = groups
 existing.setdefault("context", {})["fileName"] = context_files
+permissions = existing.get("permissions")
+if not isinstance(permissions, dict):
+    permissions = existing["permissions"] = {}
+if not isinstance(permissions.get("allow"), list):
+    permissions["allow"] = []
+permissions["allow"] += [rule for rule in allowed if rule not in permissions["allow"]]
 
 if json.dumps(existing, sort_keys=True) == before:
     print("  .qwen/settings.json: unchanged")

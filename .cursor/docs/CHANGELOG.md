@@ -3,6 +3,27 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.157
+
+**A copy into a throwaway test kit under `/tmp` is no longer put to the reader, and every project's Qwen runs
+edits, the browser and the kit's own checks and commits without a click.**
+
+- The reader, 05:16, of a copy of draft hooks into `/tmp/kitdraft/.cursor/hooks/`: "like this also need approval?"
+  `decisions.log`: 241 of 369 guard questions named `/tmp/`. `guard-hooks.py` `writes_into_hooks()` now skips a
+  `cp`/`mv`/`install`/`ln` whose absolute destination resolves under `/tmp` and outside the kit's own project
+  (`hookkit.ROOT`). `/tmp/../…`, a link out of `/tmp`, a relative destination and the suite's own probe (a project
+  under `/tmp`) are still asked; a state file is still refused.
+- The reader, 05:20–05:28: "you read qwen conversation, and see which doesnt need approve", then "you distribute
+  with projecthook". Organization's Qwen chat 0a005996 had 34 edit, 33 browser and 30 shell clicks. `install.sh`
+  now adds the kit's rules to `.qwen/settings.json` `permissions.allow`, keeping the reader's own: `Edit`,
+  `mcp__playwright`, `node --check`, `wc`, `grep`, `svn status`, `svn.py commit`/`update`,
+  `check-drift.py --check .`, `rm -rf .playwright-mcp`. Not allowed: `date` (`date -s` sets the clock), a restart,
+  inline scripts, `curl` inside `$(…)` (Qwen asks for any substitution), `rm` of anything else, a project's own
+  commands. Qwen checks each `&&` part on its own, so an allowed command beside another still asks for the other.
+- Suite: guard checks for a `/tmp` scratch kit, `..` out of `/tmp`, a relative destination and a state file; the
+  Qwen-settings checks look for the kit rules and keep a reader's own rule; section 9e's honest session copies a hook
+  into a `/tmp` scratch kit (allowed, on disk) and into the project's own hooks (asked), under Qwen and Cursor.
+
 ## 2026-11-25.156
 
 **Every suite run now acts out a real session that edits and adds code, under Qwen and under Cursor; Cursor's

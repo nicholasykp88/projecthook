@@ -126,12 +126,20 @@ def writes_into_hooks(command: str) -> bool:
         return False
     if SHELL_WRITE_ANYWHERE.search(command):
         return True
-    # `cp a b`, `mv a b`, `install -m 755 a b`: only the destination can be a write.
+    # `cp a b`, `mv a b`, `install -m 755 a b`: only the destination can be a write. A copy into a throwaway
+    # kit under `/tmp` is not this project's guardrail — its hooks run only in a window opened on that folder —
+    # so it is not asked; the resolved path decides, so `/tmp/../` or a link out of `/tmp` still is.
     for segment in command.split("&&"):
         for line in segment.splitlines():
             for found in LAST_ARG.finditer(line):
                 words = found.group(1).split()
-                if words and (".cursor" in words[-1] or ".qwen" in words[-1]):
+                if not words or (".cursor" not in words[-1] and ".qwen" not in words[-1]):
+                    continue
+                destination = Path(words[-1].strip("'\""))
+                resolved = destination.resolve()
+                throwaway = (destination.is_absolute() and resolved.is_relative_to("/tmp")
+                             and not resolved.is_relative_to(hookkit.ROOT))
+                if not throwaway:
                     return True
     return False
 

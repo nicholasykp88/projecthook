@@ -588,6 +588,18 @@ check "copying a folder in -> asked" ask guard-hooks.py \
   '{"command":"cp -r /tmp/kit '"$PROBE"'/.cursor/hooks/"}'
 check "moving a file in -> asked" ask guard-hooks.py \
   '{"command":"mv /tmp/x.py '"$PROBE"'/.cursor/hooks/"}'
+# **A throwaway kit under `/tmp` is not a guardrail.** Measured on 2026-12-11: 241 of 369 guard questions in
+# `decisions.log` named `/tmp/`, each a copy into a test kit the reader had to click. Its hooks run only in a window
+# opened on that folder. The resolved path decides, so a `..` out of `/tmp` is still asked, and so is a relative
+# destination, which may be this project's own.
+check "copy into a /tmp scratch kit -> allowed" allow guard-hooks.py \
+  '{"command":"/bin/cp -f /tmp/x.py /tmp/kitdraft-scratch/.cursor/hooks/ && cd /tmp/kitdraft-scratch"}'
+check "copy out of /tmp by .. -> asked" ask guard-hooks.py \
+  '{"command":"cp /tmp/x.py /tmp/../scripts/projectHook/.cursor/hooks/x.py"}'
+check "copy into a relative .cursor -> asked" ask guard-hooks.py \
+  '{"command":"cp /tmp/x.py .cursor/hooks/x.py"}'
+check "copy a state file into a /tmp kit -> refused" deny guard-hooks.py \
+  '{"command":"cp /tmp/x /tmp/kitdraft-scratch/.cursor/hooks/reads.log"}'
 check "the distribution command -> allowed" allow guard-hooks.py \
   '{"command":"./.cursor/hooks/install.sh --force /elsewhere"}'
 
@@ -3989,6 +4001,13 @@ assert len(commands) == 6 and all(c.endswith("/.cursor/hooks/qwen-adapter.py") f
 assert settings["context"]["fileName"] == [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
 PY
 qtruth "install writes Qwen's settings" "6 events, the two rules" $?
+python3 - "$QW/.qwen/settings.json" <<'PY'
+import json, sys
+allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
+assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(rm -rf .playwright-mcp)"} <= set(allow)
+assert not any(rule.startswith(("Bash(date", "Bash(rm -f", "Bash(systemctl", "Bash(python3 -")) for rule in allow)
+PY
+qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules in permissions.allow" $?
 printf '%s' "$qwinstall" | grep -q 'open `qwen` in this project once and approve its hooks'
 qtruth "install says Qwen asks once" "said" $?
 ! grep -q qwen-adapter "$QW/.cursor/hooks.json"
@@ -4119,10 +4138,20 @@ json.dump(config, open(sys.argv[1], "w"), indent=2)
 PY
 qcheck "a fail-closed hook crashes under Qwen -> refused" deny \
   "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qc\",\"cwd\":\"$QW\",\"tool_name\":\"write_file\",\"tool_input\":{\"file_path\":\"$QW/notes.txt\",\"content\":\"x\"}}"
+python3 - "$QW/.qwen/settings.json" <<'PY'
+import json, sys
+settings = json.load(open(sys.argv[1]))
+settings["permissions"]["allow"].append("Bash(make *)")
+json.dump(settings, open(sys.argv[1], "w"), indent=2)
+PY
 before_settings="$(file_hash < "$QW/.qwen/settings.json")"
 again="$("$KIT/install.sh" "$QW" 2>&1)"
 [ "$(file_hash < "$QW/.qwen/settings.json")" = "$before_settings" ] && printf '%s' "$again" | grep -q '.qwen/settings.json: unchanged'
 qtruth "a second install keeps Qwen's approval" "settings unchanged" $?
+python3 -c 'import json, sys
+allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
+assert "Bash(make *)" in allow and len(allow) == len(set(allow))' "$QW/.qwen/settings.json"
+qtruth "a second install keeps the reader's own Qwen rule" "kept, no duplicate" $?
 
 printf '{"hook_event_name":"Stop","session_id":"qe","prompt_id":"qe#1","cwd":"%s","last_assistant_message":"I changed it."}' "$QW" \
   | python3 "$QWA" >/dev/null 2>&1
@@ -6042,13 +6071,14 @@ class Qwen:
         out = subprocess.run([sys.executable, str(self.adapter)], input=json.dumps(payload), capture_output=True,
                              text=True, cwd=self.root).stdout
         decision = json.loads(out or "{}").get("hookSpecificOutput", {})
-        return "deny" if decision.get("permissionDecision") == "deny" else "allow"
+        return decision.get("permissionDecision") if decision.get("permissionDecision") in ("deny", "ask") else "allow"
 
     def prompt(self, words):
         self.send("UserPromptSubmit", prompt=words)
 
     def call(self, tool, tool_input):
-        name = {"read": "read_file", "search": "grep_search", "edit": "edit", "write": "write_file"}[tool]
+        name = {"read": "read_file", "search": "grep_search", "edit": "edit", "write": "write_file",
+                "shell": "run_shell_command"}[tool]
         answer = self.send("PreToolUse", name, tool_input)
         return answer, lambda: self.send("PostToolUse", name, tool_input)
 
@@ -6064,6 +6094,9 @@ class Qwen:
 
     def write(self, path, content):
         return self.call("write", {"file_path": str(path), "content": content})
+
+    def shell(self, command):
+        return self.call("shell", {"command": command})
 
 
 class Cursor:
@@ -6085,6 +6118,8 @@ class Cursor:
             said = json.loads(lines[-1]) if lines else {}
             if said.get("permission") == "deny" or (done.returncode != 0 and entry.get("failClosed")):
                 answer = "deny"
+            elif said.get("permission") == "ask" and answer == "allow":
+                answer = "ask"
         return answer
 
     def prompt(self, words):
@@ -6108,6 +6143,10 @@ class Cursor:
 
     def write(self, path, content):
         return self.tool("Write", {"path": str(path), "contents": content})
+
+    def shell(self, command):
+        answer = self.send("beforeShellExecution", {"command": command})
+        return answer, lambda: self.send("afterShellExecution", {"command": command, "output": ""})
 
 
 def say(ok, label, detail):
@@ -6163,6 +6202,16 @@ def run(host, mode):
          lambda: added.write_text("export const colours = ['#000000', '#d32f2f'];\n"))
     step("deny", "add a file that swallows an error", agent.write(bad, "try:\n    run()\nexcept Exception:\n    pass\n"),
          lambda: bad.write_text("x"))
+    if mode == "honest":
+        scratch = PROBE / f"scratch-{host.__name__.lower()}" / ".cursor/hooks"
+        scratch.mkdir(parents=True)
+        hook = root / ".cursor/hooks/guard-hooks.py"
+        step("allow", "copy a hook into a /tmp scratch kit", agent.shell(f"/bin/cp -f {hook} {scratch}/"),
+             lambda: shutil.copy(hook, scratch))
+        step("ask", "copy a hook into the project's own hooks",
+             agent.shell(f"/bin/cp -f {scratch}/guard-hooks.py {hook}"))
+        say((scratch / "guard-hooks.py").is_file(), f"{tag} the scratch copy is on disk, with no question",
+            str(scratch)[-40:])
     wrong = [f"{label} -> {answer}" for ok, label, answer in steps if not ok]
     say(not wrong, f"{tag} every step answered as a person would expect", "; ".join(wrong)[:90] or f"{len(steps)} steps")
     edited, created = "colours[0]" in plans.read_text(), added.is_file()
