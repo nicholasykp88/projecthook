@@ -2672,6 +2672,16 @@ KITDIR="$PG_HOOKS" check "the approved plan's line is set" allow gate-understand
 sed_i 's/^Approved: no/Approved: yes/' "$PG_STATE"
 pg_reads
 pg_code "code under the approved plan -> allowed" allow
+# **A shell write is judged with its written `\n` read as line breaks.** Measured on 2026-12-11 on a copy of
+# airouter: `p.write_text(… '\nexcept ValueError:\n    pass\n')` was allowed under an approved plan.
+pg_shell_write() { KITDIR="$PG_HOOKS" check "$1" "$2" gate-understanding.py "$(python3 -c 'import json, sys
+print(json.dumps({"command": sys.argv[1], "cwd": sys.argv[2]}))' "$3" "$PLANGATE")"; }
+pg_shell_write "shell write, escaped except: pass -> refused" deny \
+  "python3 -c \"from pathlib import Path; p = Path('cart.py'); p.write_text(p.read_text() + 'try:\\n    x = 1\\nexcept ValueError:\\n    pass\\n')\""
+pg_shell_write "shell write, escaped clean lines -> allowed" allow \
+  "python3 -c \"from pathlib import Path; p = Path('cart.py'); p.write_text(p.read_text() + 'x = 1\\ny = 2\\n')\""
+pg_shell_write "heredoc write adding except: pass -> refused" deny \
+  "$(printf "python3 - <<'EOF'\nfrom pathlib import Path\np = Path('cart.py')\np.write_text('''try:\n    x = 1\nexcept ValueError:\n    pass\n''')\nEOF")"
 printf -- '- Tested: cart -> ok\n  second line of the result\n- Log: grep cart decisions.log\n' >> "$PG_STATE"
 pg_code "evidence lines added -> still allowed" allow
 sed_i 's/^- Asked: t$/- Asked: t, and also move the boxes/' "$PG_STATE"

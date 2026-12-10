@@ -1709,7 +1709,9 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
                 "them to type `approve`; then retry. Never ask the reader to edit the file.",
             )
 
-    texts = ("", command) if command is not None else edit_texts(payload, gated)
+    # A shell write's `\n` inside a string is a line break in the file it writes, so it is judged as one: written
+    # as two characters, `except …:\n    pass` slipped past rule 7 (a copy of airouter, 2026-12-11).
+    texts = ("", command.replace("\\n", "\n")) if command is not None else edit_texts(payload, gated)
     return refuse_code_rule_breaks(gated, *texts) if texts is not None else None
 
 
