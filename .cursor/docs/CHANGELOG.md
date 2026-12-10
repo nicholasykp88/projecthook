@@ -3,6 +3,23 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.155
+
+**A read of a document's top lines no longer opens the gate to code; `trace 4/21` names both traces.**
+
+- `.154` checked the plan's sections at the code edit. Before that, a short read still counted as "opened" for
+  reading code, writing the plan and the approval line. At 04:30 Qwen read 30, 20, 12 and 14 lines of the four
+  documents ("Docs opened") and went to the code. The reader: "it open md file, but just read the first xxx line
+  just to pass the gate. but not search on related line for understanding". `opened_this_turn()` now counts a
+  `Read` only when it covered the whole file: no `ReadLines` after it, or lines 1 to the end. A `Grep` with the
+  document as its path counts as before. The refusal and `rules.mdc` now say: search each document for what the
+  task is about, or read it whole.
+- organization's plan named "trace 4/21". `TRACE_IDS` joined ids only by `,`, `&` or `and`, so the gate asked
+  for trace 4 alone. `/` now joins them too.
+- Suite: "a read of the top lines does not open a document", "a whole read, a read past the end or a search opens
+  it", "a Read: naming trace 4/21 asks for both traces". They fail on the `.154` gate and pass here (614 passed,
+  0 failed).
+
 ## 2026-11-25.154
 
 **Five gate flaws from organization's Qwen sessions of 2026-12-11, each reproduced on a `/tmp` copy first.**

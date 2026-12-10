@@ -5956,6 +5956,24 @@ say(gate.unreached_sections(sec, ["architecture.md", "flow.md"], claim, "lines")
 contents_only = gate.unreached_sections(sec, ["architecture.md"], "read: architecture.md — contents", "lines")
 say(len(contents_only) == 1 and "names no section" in contents_only[0], "a Read: naming only the contents is refused",
     contents_only[0][:60] if contents_only else "allowed")
+
+# 6. A read of the top lines does not open a document; a whole read, a read past its end or a search does.
+def opened(chat, *calls):
+    journal(chat, *calls)
+    return gate.opened_this_turn({"conversation_id": chat}, arch, sec)
+
+top_only = opened("o1", ("Read", {"path": str(arch), "offset": 1, "limit": 30}))
+say(not top_only, "a read of the top lines does not open a document", f"opened={top_only}")
+whole, past_end = opened("o2", ("Read", {"path": str(arch)})), opened("o3", ("Read", {"path": str(arch), "limit": 500}))
+searched = opened("o4", ("Grep", {"path": str(arch), "pattern": "plan bot"}))
+say(whole and past_end and searched, "a whole read, a read past the end or a search opens it",
+    f"whole={whole} past-end={past_end} search={searched}")
+
+# 7. `trace 4/21` names both traces.
+flow421 = sec / "flow421.md"
+flow421.write_text("# Flow\n\n**4. Link a task.**\nx\n**21. Link a request.**\ny\n")
+ids = [title for _, title in gate.named_headings(flow421, "flow.md — trace 4/21 (task↔request link)")]
+say(len(ids) == 2, "a Read: naming trace 4/21 asks for both traces", str(ids)[:60])
 PYEOF
 )"
 while IFS=$'\t' read -r verdict label detail; do

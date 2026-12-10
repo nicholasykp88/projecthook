@@ -34,8 +34,8 @@ updates is worse than none.
 
 **The design comes before the code — enforced.** Reading, searching, running or printing a project's code (`Read`,
 `Grep`, `cat`, `rg`, a test, `svn`, `ls` in its folder …) is refused until this turn opened its drawing, `FLOW.md`
-and `CHANGELOG.md` — a read from the top, or a `Grep` with the document as its path; searching `.cursor/docs` is
-always free. Writing what you understood (`Asked:`, `Limits:`) or the plan, and the approval line, wait too. A reply
+and `CHANGELOG.md` — a `Grep` with the document as its path for what the task is about, or a whole read; a read
+of the top lines does not count; searching `.cursor/docs` is always free. Writing what you understood (`Asked:`, `Limits:`) or the plan, and the approval line, wait too. A reply
 that asks for `approve`, offers choices or names code without them refuses your next action once. Open them first,
 every turn, before you think about a cause. A hook's rule is a hard rule: follow the refusal, never route around it.
 

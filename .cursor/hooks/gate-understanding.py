@@ -496,7 +496,7 @@ MD_HEADING = re.compile(r"^#{2,6}\s+(.+?)\s*$")
 TRACE_HEADING = re.compile(r"^(?:\*\*)?(\d+[a-z]?)\.\s+(.+?)(?:\*\*|$)")
 # A paragraph that opens in bold is a section too: organization's drawing writes "**The plan bot (release 267 …).**".
 BOLD_LEAD = re.compile(r"^\*\*(.+?)\*\*")
-TRACE_IDS = re.compile(r"\btraces?\s+((?:\d+[a-z]?(?:\s*(?:,|&|and)\s*)?)+)")
+TRACE_IDS = re.compile(r"\btraces?\s+((?:\d+[a-z]?(?:\s*(?:,|&|/|and)\s*)?)+)")
 
 
 def named_headings(document: Path, claim: str) -> list[tuple[int, str]]:
@@ -511,7 +511,7 @@ def named_headings(document: Path, claim: str) -> list[tuple[int, str]]:
     except OSError:
         return []
     claim = claim.replace("`", "").replace("*", "").lower()
-    trace_ids = {part for found in TRACE_IDS.findall(claim) for part in re.split(r"[\s,&]+|and", found) if part}
+    trace_ids = {part for found in TRACE_IDS.findall(claim) for part in re.split(r"[\s,&/]+|and", found) if part}
     named: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines(), 1):
         trace = TRACE_HEADING.match(line)
@@ -715,28 +715,37 @@ def document_name(project: Path, name: str) -> str:
 def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     """Whether this turn read the given document.
 
-    A `Read` of the file, or a `Grep`/`Glob` naming it, counts — in this payload's chat only.
+    A whole `Read` of the file, or a `Grep`/`Glob` naming it, counts — in this payload's chat only.
+
+    **A read of the top lines is not a read of the document.** Measured in organization on 2026-12-11: after
+    `approve` Qwen read the first 30, 20 and 12 lines of the three documents (chat 0a005996, 03:44:49), and again
+    30, 20, 12 and 14 lines at 04:30 — titles and contents only — and each opened the gate to code. A `Read` now
+    counts only when no `ReadLines` follows it, or its lines run from 1 to the file's last line.
     """
-    paths = read_paths_this_turn(hookkit.conversation(payload))
-    if paths is None:
+    entries = hookkit.journal_entries(hookkit.conversation(payload))
+    if entries is None:
         return True
 
     # **The comparison is by resolved path, not by substring.** Measured: `short in seen` allowed six
     # bypasses — recording a `Read` of *another project's* `ARCHITECTURE.md`, of `ARCHITECTURE.md.bak`, of
     # `/tmp/fake-ARCHITECTURE.md`, of a *directory* named `ARCHITECTURE.md`, and even a `Grep` whose pattern
     # was the file name. Any of them satisfied "this document was opened", so the `Read:` claim cost nothing.
-    #
-    # A path that cannot be resolved is compared as text, so an odd entry can never crash the gate.
-    try:
-        wanted = document.resolve()
-    except (OSError, ValueError):
-        wanted = document
-    for seen in paths:
-        try:
-            candidate = Path(seen).resolve()
-        except (OSError, ValueError):
+    # A path that cannot be resolved never matches, so an odd entry can never crash the gate.
+    wanted = resolved(str(document)) or document
+    for at, (tool, detail) in enumerate(entries):
+        if tool not in ("Read", "Grep", "Glob") or not detail or resolved(detail) != wanted:
             continue
-        if candidate == wanted:
+        following = entries[at + 1] if at + 1 < len(entries) else ("", "")
+        if tool != "Read" or following[0] != "ReadLines":
+            return True
+        first, _, last = following[1].partition(" ")[0].partition("-")
+        if first != "1":
+            continue
+        try:
+            total = len(document.read_text(errors="replace").splitlines())
+        except OSError:
+            total = 0
+        if not last or (last.isdigit() and int(last) >= total):
             return True
     return False
 
@@ -1021,7 +1030,8 @@ def refuse_code_before_design(path: Path | None, payload: dict, how: str) -> int
         return None
     names = ", ".join(f"`{document_name(project, name)}`" for name in unopened)
     message = (f"{path.name} {how} before this turn opened {names} of {project.name}. The design comes before the "
-               "code: grep `## Contents` with each document as the path (or read it from the top), then retry.")
+               "code: search each document for what this task is about (the feature, the screen, the reader's word) with "
+               "the document as the path, or read it whole — a read of its top lines does not count — then retry.")
     return hookkit.deny(message, message)
 
 
