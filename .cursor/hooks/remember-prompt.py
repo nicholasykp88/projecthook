@@ -33,6 +33,12 @@ import hookkit
 # payload carries no "this came from a hook" flag.
 HOOK_NUDGE = "your last reply broke the replying rules"
 
+# **A message typed while Qwen runs a tool is part of the turn it interrupts.** Qwen delivers it as a new prompt
+# that starts with this marker. Measured in organization on 2026-12-11 03:22:21: the reader's "yes. it works",
+# typed mid-build, emptied the turn's reads and the next 7 edits and searches were refused for documents opened a
+# minute earlier.
+QWEN_MID_TURN = "[user message received during tool execution]"
+
 # **Every way a person says yes, and nothing that only looks like it.** Measured: the reader typed `approve`
 # and nothing happened, because the pattern accepted only `approved` — so the tool demanded one conjugation
 # and the friction it exists to remove came straight back. `approve`, `approved`, `approves` and
@@ -132,7 +138,7 @@ def main() -> int:
             # **`approve` continues the turn that wrote the plan.** Measured over six projects: 88 of 108
             # "not opened / not searched this turn" refusals came within five minutes of an approve, the agent
             # re-reading what it had read one message earlier. The plan's fingerprint still guards the code.
-            if not approving:
+            if not approving and not typed.lower().startswith(QWEN_MID_TURN):
                 hookkit.reset_journal(chat)
             # The flag outlives unrelated messages and is spent by the gate that uses it. Each change is logged
             # with the word and the length only — a prompt can hold a pasted password.

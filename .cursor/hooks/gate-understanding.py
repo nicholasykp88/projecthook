@@ -50,6 +50,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -96,7 +97,9 @@ CODE_PATH = re.compile(r"[\w./~-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|sql|ya?ml|ip
 # `>` and `>>` to a file; not `2>&1`, not `>=`, not `->`.
 REDIRECT_TO = re.compile(r"(?<![\d&>-])>>?(?![=&>])\s*['\"]?([^\s'\"|&;<>()]+)")
 TEE_TO = re.compile(r"\btee\s+(?:-a\s+)?['\"]?([^\s'\"|&;<>()]+)")
-COPY_TO = re.compile(r"\b(?:cp|mv|install)\b([^|&;\n]*)$", re.M)
+# Each copy up to the next `|`, `&`, `;` or line break. Measured on 2026-12-11 03:01: anchored at the line's end, the
+# pattern missed `cp mock.html static/x.html && chown …`, and the copy went live with no approved plan.
+COPY_TO = re.compile(r"\b(?:cp|mv|install)\b([^|&;\n]*)")
 
 
 def shell_code_targets(command: str, payload: dict) -> list[Path]:
@@ -481,6 +484,116 @@ def claim_for_document(claim_text: str, name: str) -> str:
         following = DESIGN_NAMES_ANY.search(rest)
         return rest[:following.start()] if following else rest
     return ""
+
+
+# **A section the plan names must be reached, not the file touched.** Measured in organization's Qwen chat 0a005996
+# on 2026-12-11 03:44:49: after `approve` the agent read the first 30, 20 and 12 lines of the drawing, FLOW.md and
+# CHANGELOG.md — the titles and contents — and that counted as opening them; its plan named "The plan bot" and
+# trace 14b, which none of those lines hold. The reader: "it doesnt search? just open for what?" — and chose that
+# every heading the `Read:` line names is reached this turn: a read covering it, or a search that finds it.
+MD_HEADING = re.compile(r"^#{2,6}\s+(.+?)\s*$")
+# A trace opens its line with its number, in bold (`**14b. Ask the plan bot**`) or plain (`1. one`).
+TRACE_HEADING = re.compile(r"^(?:\*\*)?(\d+[a-z]?)\.\s+(.+?)(?:\*\*|$)")
+# A paragraph that opens in bold is a section too: organization's drawing writes "**The plan bot (release 267 …).**".
+BOLD_LEAD = re.compile(r"^\*\*(.+?)\*\*")
+TRACE_IDS = re.compile(r"\btraces?\s+((?:\d+[a-z]?(?:\s*(?:,|&|and)\s*)?)+)")
+
+
+def named_headings(document: Path, claim: str) -> list[tuple[int, str]]:
+    """The headings of `document` that a `Read:` text names, as (line number, heading line).
+
+    A `#` heading or a paragraph's bold opening is named by its title, or by the part before ` — ` or ` (`; a numbered
+    line (a FLOW trace, `**14b. …**` or `1. …`) by `trace 14b` (or a list, `traces 2, 14b`) or by its title. Names
+    shorter than 4 letters are not matched.
+    """
+    try:
+        text = document.read_text(errors="replace")
+    except OSError:
+        return []
+    claim = claim.replace("`", "").replace("*", "").lower()
+    trace_ids = {part for found in TRACE_IDS.findall(claim) for part in re.split(r"[\s,&]+|and", found) if part}
+    named: list[tuple[int, str]] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        trace = TRACE_HEADING.match(line)
+        heading = MD_HEADING.match(line) or BOLD_LEAD.match(line)
+        if trace:
+            ident, title = trace.group(1).lower(), trace.group(2)
+        elif heading:
+            ident, title = "", heading.group(1)
+        else:
+            continue
+        title = title.replace("`", "").replace("*", "").strip().rstrip(".:").lower()
+        names = {title, re.split(r"\s+[—–-]\s+|\s*\(", title)[0].strip()}
+        if ident in trace_ids or any(len(name) >= 4 and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", claim)
+                                     for name in names):
+            named.append((number, line))
+    return named
+
+
+def heading_reached(document: Path, number: int, line: str, entries: list[tuple[str, str]]) -> bool:
+    """Whether this turn's journal shows the heading at `number` reached: a whole read of `document`, a read whose
+    lines cover it, a `Grep` in the file or its folder whose pattern matches it, or an `rg`/`grep` naming the file
+    with a pattern that matches it."""
+    wanted = resolved(str(document))
+
+    def same(path_text: str) -> bool:
+        return resolved(path_text) == wanted
+
+    def matches(pattern: str) -> bool:
+        try:
+            return re.search(pattern, line, re.I) is not None
+        except re.error:
+            return pattern.lower() in line.lower()
+
+    for at, (tool, detail) in enumerate(entries):
+        following = entries[at + 1] if at + 1 < len(entries) else ("", "")
+        if tool == "Read" and same(detail):
+            if following[0] != "ReadLines":
+                return True
+            span, _, path_text = following[1].partition(" ")
+            first, _, last = span.partition("-")
+            if same(path_text) and first.isdigit() and int(first) <= number and (not last or number <= int(last)):
+                return True
+        elif tool == "Grep" and following[0] == "Search" and (same(detail) or resolved(detail) == wanted.parent):
+            if matches(following[1]):
+                return True
+        elif tool == "Shell" and document.name in detail and re.search(r"(?<![\w-])(?:rg|grep)\s", detail):
+            try:
+                words = shlex.split(detail)
+            except ValueError:
+                words = detail.split()
+            if any(len(word) >= 3 and not word.startswith("-") and document.name not in word and matches(word)
+                   for word in words if word not in ("rg", "grep")):
+                return True
+    return False
+
+
+def unreached_sections(project: Path, needed: list[str], claim_text: str, chat: str | None) -> list[str]:
+    """For each needed document, what its `Read:` text names that this turn did not reach — or, when the text names
+    no heading but the contents, that. One phrase per document; none when the journal cannot tell."""
+    entries = hookkit.journal_entries(chat)
+    if entries is None:
+        return []
+    problems: list[str] = []
+    for name in needed:
+        claim = claim_for_document(claim_text, name)
+        document = hookkit.doc(project, document_name(project, name))
+        if not claim or not document.is_file():
+            continue
+        named = named_headings(document, claim)
+        if not [line for _, line in named if "contents" not in line.lower()]:
+            problems.append(f"`{document.name}`: the `Read:` text names no section of it — write the heading as it "
+                            "reads (a title, `trace 14b`, a changelog version)")
+            continue
+        missed: list[str] = []
+        for number, line in named:
+            if heading_reached(document, number, line, entries):
+                continue
+            bold = BOLD_LEAD.match(line)
+            missed.append((bold.group(0) if bold else line.strip())[:100])
+        if missed:
+            problems.append(f"`{document.name}`: " + ", ".join(f"`{line}`" for line in missed))
+    return problems
 
 
 def updated_claim(project: Path) -> str:
@@ -966,6 +1079,21 @@ def edit_texts(payload: dict, path: Path) -> tuple[str, str] | None:
     return None
 
 
+def expanded(path: Path) -> list[Path]:
+    """The files a shell word names: its wildcard expanded, or the word itself.
+
+    **A `*` in a shell word is not always a wildcard.** Measured in organization on 2026-12-11 03:23:38: a test's
+    `(q.x-p.x)**2` reached `Path.glob()`, which raised `Invalid pattern: '**'`, and the gate crashed — failing
+    closed, so the test never ran. A word that is no valid pattern is taken as a plain name.
+    """
+    if "*" not in path.name:
+        return [path]
+    try:
+        return list(path.parent.glob(path.name))
+    except ValueError:
+        return [path]
+
+
 def refuse_code_by_shell(command: str, payload: dict) -> int | None:
     """A refusal (already printed) for a shell part that touches a project's code before the documents, else None.
 
@@ -984,7 +1112,7 @@ def refuse_code_by_shell(command: str, payload: dict) -> int | None:
             if word.startswith("-"):
                 continue
             named = base / Path(word.strip("'\"")).expanduser()
-            for candidate in (named.parent.glob(named.name) if "*" in named.name else [named]):
+            for candidate in expanded(named):
                 path = resolved(str(candidate))
                 if path is not None and path.exists():
                     targets.append(path)
@@ -1022,8 +1150,7 @@ def named_documents(text: str, base: Path) -> list[Path]:
     for name in DOCUMENT_PATH.findall(text):
         path = Path(name).expanduser()
         path = path if path.is_absolute() else base / path
-        candidates = path.parent.glob(path.name) if "*" in path.name else [path]
-        for candidate in candidates:
+        for candidate in expanded(path):
             document = resolved(str(candidate))
             if document is not None and project_document(document) and document.is_file() and document not in found:
                 found.append(document)
@@ -1509,6 +1636,17 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
             "must name. Read the file (or `Grep` it for the sections you need), then retry. A "
             "restatement copied from memory is exactly the drift those documents exist to prevent — and "
             "this is the check that makes the claim mean something.",
+        ))
+
+    opened = [name for name in needed if name not in missing and name not in unnamed and name not in unopened]
+    unreached = unreached_sections(project, opened, claim_text, chat)
+    if unreached:
+        listed = "; ".join(unreached)
+        problems.append((
+            f"The plan says what it took from these sections, and this turn has not opened them: {listed}.",
+            f"Edit blocked: the `Read:` line in {where} names sections this turn has not reached — {listed}. "
+            "Grep each heading in its file (or read from the line the search shows), then retry. Reading the "
+            "first lines of a document shows its contents, not the section the plan relies on.",
         ))
 
     # **Rule 8, checked.** After the documents, because a search is aimed by what the design says owns the thing.

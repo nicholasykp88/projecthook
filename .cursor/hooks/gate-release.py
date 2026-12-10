@@ -51,6 +51,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -645,7 +646,28 @@ def unproven_fix(project: Path) -> bool:
 
 
 def verdict(project: Path, committing: bool = False) -> dict[str, str]:
-    """Allow or deny, with a sentence saying what is missing.
+    """Allow, or deny with every problem the release has — one refusal, not one per attempt.
+
+    **Every problem at once.** Measured in organization on 2026-12-11 03:26–03:28: the checks stopped at the first
+    problem, so one release took five restart attempts, each refused for the next thing (phase, untested cases,
+    SVN, the host's mode, SVN again).
+    """
+    problems = list(release_problems(project, committing))
+    if not problems:
+        return {"permission": "allow"}
+    if len(problems) == 1:
+        return problems[0]
+    return {
+        "permission": "deny",
+        "user_message": f"{len(problems)} things hold this release:\n" + "\n".join(
+            f"{at}. {problem['user_message']}" for at, problem in enumerate(problems, 1)),
+        "agent_message": f"Deploy blocked by {len(problems)} problems — fix all of them, then retry once:\n" + "\n".join(
+            f"{at}. {problem['agent_message']}" for at, problem in enumerate(problems, 1)),
+    }
+
+
+def release_problems(project: Path, committing: bool = False) -> Iterator[dict[str, str]]:
+    """Each refusal the release earns, in the order a reader fixes them.
 
     `committing` is the release by `svn.py commit`: the commit itself empties `svn status`, so that check is skipped.
     """
@@ -659,7 +681,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     words = phase.get("approved", "no").lower().split()
     approved = words[0] if words else "no"
     if current not in ("VERIFY", "RELEASE"):
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{where}: workflow phase is {current or 'unset'} — a deploy happens in VERIFY or "
@@ -671,7 +693,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
             ),
         }
     if approved != "yes":
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{where}: this work is not marked approved. Set `Approved: yes` only after the plan "
@@ -687,7 +709,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # request — no script can — but it guarantees the reader was shown a plain-words restatement
     # before anything shipped, which is the part that catches a misreading in time.
     if not hookkit.understood(project):
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"`## What I understood` in {where} is still empty. Restate in plain words what was "
@@ -710,7 +732,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # Only checked where the project keeps an architecture file: a project without one has nothing
     # that can go stale, and demanding one would turn a documentation habit into a barrier.
     if stamp and architecture and architecture != stamp:
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{project.name}/{hookkit.DOCS}/ARCHITECTURE.md is stamped {architecture} but the release is "
@@ -724,7 +746,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
 
     if stamp and not release_page_has_entry(project, stamp):
         day = stamp_date(stamp)
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"Nothing on {project.name}'s Release page for {day or stamp}. Add an entry before "
@@ -739,7 +761,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # answers "what changed, and why?", which is the question the next agent asks and the one a release
     # page cannot answer. The heading carries the whole stamp, so two releases in a day are two entries.
     if stamp and not changelog_has_entry(project, stamp):
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{project.name}/{hookkit.DOCS}/CHANGELOG.md has no `## {stamp}` entry. Add one saying what changed and "
@@ -760,7 +782,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     for command in docs_commands(project):
         problem = run_doc_check(project, command)
         if problem:
-            return {
+            yield {
                 "permission": "deny",
                 "user_message": (
                     f"{where} declares a doc check and it failed — {problem}. Fix the document or the "
@@ -781,7 +803,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     stale = stale_documents(project)
     if stale:
         listed = ", ".join(f"`{name}`" for name in stale)
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{listed} has not changed since the last deploy, but the code has. The release waits until it "
@@ -801,7 +823,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     unknown = unknown_traces(project)
     if unknown:
         ids = ", ".join(unknown)
-        return {
+        yield {
             "permission": "deny",
             "user_message": f"The plan names trace {ids} in `Traces:`, and FLOW.md has no such trace.",
             "agent_message": (
@@ -816,15 +838,15 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
         if len(unlisted) > 10:
             named += f" and {len(unlisted) - 10} more"
         traces = hookkit.plan_traces(project)
-        where = f"the `Involved:` line of trace {', '.join(traces)}" if traces else "any trace's `Involved:` line"
-        return {
+        involved = f"the `Involved:` line of trace {', '.join(traces)}" if traces else "any trace's `Involved:` line"
+        yield {
             "permission": "deny",
             "user_message": (
-                f"{named} changed since the last deploy but is not in {where} in FLOW.md. "
+                f"{named} changed since the last deploy but is not in {involved} in FLOW.md. "
                 "Add each to the trace of the feature it serves, so the next change finds every file."
             ),
             "agent_message": (
-                f"Deploy blocked: {named} changed since the last deploy and is not in {where} in `FLOW.md`. "
+                f"Deploy blocked: {named} changed since the last deploy and is not in {involved} in `FLOW.md`. "
                 "Add it there as `Involved: <path> (since <release>), …`, or name the trace it belongs to in "
                 "`Traces:` (a changed plan needs `approve`) — the file map at the top does not count."
             ),
@@ -839,7 +861,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # check, that release was still allowed, because there was no line to fail.
     tested = tested_result(project)
     if tested.startswith("no result:"):
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{where} has a `Tested:` line with no result in it. Write what you ran and what it "
@@ -852,7 +874,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
             ),
         }
     if not tested:
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{where} says {current}, which claims the work has been checked, but records no test. "
@@ -872,7 +894,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     untested = untested_edges(project)
     unnamed = [problem[len("no case: "):] for problem in untested if problem.startswith("no case: ")]
     if unnamed:
-        return {
+        yield {
             "permission": "deny",
             "user_message": f"{where} has an `Edge:` line that names no case in backticks.",
             "agent_message": (
@@ -880,9 +902,9 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
                 "happen>` — the case in backticks, then an arrow — or `Edge: none because <reason>`."
             ),
         }
-    if untested:
+    elif untested:
         listed = ", ".join(f"`{case}`" for case in untested)
-        return {
+        yield {
             "permission": "deny",
             "user_message": f"{where} names risky cases that were not tested: {listed}.",
             "agent_message": (
@@ -895,7 +917,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # **A fix is proven by a test that failed before it.** The reader picked "test first": a `Tested:` line
     # that only passes cannot tell a fix from a test that never reached the fault.
     if unproven_fix(project):
-        return {
+        yield {
             "permission": "deny",
             "user_message": f"{where} names a fault's cause, but no test shows it failing before the fix.",
             "agent_message": (
@@ -910,7 +932,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # checked has no line at all.
     logged = log_pattern(project)
     if logged.startswith("no pattern:"):
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{where} has a `Log:` line with no usable pattern. Write what the journal should show, "
@@ -923,7 +945,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
             ),
         }
     if not logged:
-        return {
+        yield {
             "permission": "deny",
             "user_message": (
                 f"{where} says {current} but records no `Log:` line. Name the event this release "
@@ -940,7 +962,7 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     # need committing again. A restart runs what is on disk, so what is on disk must be what SVN holds.
     uncommitted = "" if committing else svn.release_problem(project)
     if uncommitted:
-        return {
+        yield {
             "permission": "deny",
             "user_message": f"{project.name}: {uncommitted}.",
             "agent_message": (
@@ -949,7 +971,6 @@ def verdict(project: Path, committing: bool = False) -> dict[str, str]:
             ),
         }
 
-    return {"permission": "allow"}
 
 def newer_kit_note() -> str:
     """One sentence for the release question when GitHub has a newer kit than this copy, else "".
@@ -1156,7 +1177,7 @@ def commit_release(project: Path, payload: dict) -> int:
         return hookkit.deny(
             result["user_message"],
             result["agent_message"] + f" {project.name} has no service on this computer, so this commit is its "
-            "release and needs the same paperwork a restart does.",
+            "release and needs the same paperwork a restart does." + mode_hint(payload),
         )
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
@@ -1203,6 +1224,14 @@ def host_puts_questions_to_a_person(payload: dict) -> bool:
     """
     mode = payload.get("permission_mode")
     return mode is None or mode == "default"
+
+
+def mode_hint(payload: dict) -> str:
+    """The host's mode as one more problem of a refused release, so it is not found on the next attempt; else ""."""
+    if host_puts_questions_to_a_person(payload):
+        return ""
+    return (f" Also: the host sent `permission_mode: {payload.get('permission_mode')}`, so the release would be held "
+            "next — ask the reader to switch to the normal mode (`/approval-mode default`) before the retry.")
 
 
 def refuse_when_host_would_answer(payload: dict, project: Path) -> int | None:
@@ -1289,7 +1318,8 @@ def main() -> int:
         return hookkit.deny(
             result["user_message"],
             result["agent_message"] + " This gate reads words, not intent: a command that only mentions "
-            "restarting this project (a search, a note) is judged the same — use the Grep or Write tool.",
+            "restarting this project (a search, a note) is judged the same — use the Grep or Write tool."
+            + mode_hint(payload),
         )
     unreadable = unreadable_by_unit(project, segments)
     if unreadable:

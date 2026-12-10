@@ -70,6 +70,29 @@ def detail(payload: dict) -> str:
     return ""
 
 
+def lines_read(tool_input: dict) -> str:
+    """`<first>-<last> <path>` for a `Read` of part of a file (1-based, Cursor's numbering), or "" for the whole.
+
+    **Which lines, not only which file.** Measured in organization's Qwen chat 0a005996 on 2026-12-11 03:44:49: after
+    `approve` the agent read the first 30, 20 and 12 lines of the three documents — titles and contents only — and
+    each counted as opened. The gate now asks whether the read reached the heading the plan names.
+    A negative `offset` counts from the end, as Cursor's does.
+    """
+    path = tool_input.get("path") or tool_input.get("file_path")
+    offset, limit = tool_input.get("offset"), tool_input.get("limit")
+    if not isinstance(path, str) or (not isinstance(offset, int) and not isinstance(limit, int)):
+        return ""
+    first = offset if isinstance(offset, int) and offset != 0 else 1
+    if first < 0:
+        try:
+            total = len(Path(path).read_text(errors="replace").splitlines())
+        except OSError:
+            return ""
+        first = max(total + first + 1, 1)
+    last = first + limit - 1 if isinstance(limit, int) and limit > 0 else 0
+    return f"{first}-{last or ''} {path}"
+
+
 def main() -> int:
     payload = hookkit.read_payload()
     tool = hookkit.tool_name(payload)
@@ -95,6 +118,10 @@ def main() -> int:
     pattern = tool_input.get("pattern") if isinstance(tool_input, dict) else None
     if tool == "Grep" and isinstance(pattern, str) and pattern:
         hookkit.journal_line(chat, "Search", pattern.replace("\t", " ").replace("\n", " "))
+    if tool == "Read" and isinstance(tool_input, dict):
+        lines = lines_read(tool_input)
+        if lines:
+            hookkit.journal_line(chat, "ReadLines", lines)
     if tool == "Shell":
         record_code_written_by_shell(chat)
     # Cursor reads no answer to `postToolUseFailure`: a note handed over here would be marked sent and never arrive.

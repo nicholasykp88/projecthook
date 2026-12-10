@@ -43,15 +43,40 @@ SHELL_EVENTS = {"beforeShellExecution", "afterShellExecution"}
 CONFIG = hookkit.ROOT / ".cursor" / "hooks.json"
 
 
+def number(value: object) -> int | None:
+    """A whole number Qwen sent as a number or as text, else None.
+
+    Measured in organization's chat 0a005996 on 2026-12-11: `read_file` arrived with `"offset": "884"`, and a
+    text offset read as none — the read was judged from line 1.
+    """
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
 def read_slice(file_path: str, offset: object, limit: object) -> str | None:
     """The text `read_file` returns for these arguments, which Cursor hands `beforeReadFile` as `content`."""
     try:
         lines = Path(file_path).read_text(errors="replace").splitlines(keepends=True)
     except (OSError, ValueError):
         return None
-    start = offset if isinstance(offset, int) and offset > 0 else 0
-    end = start + limit if isinstance(limit, int) and limit > 0 else len(lines)
+    start = max(number(offset) or 0, 0)
+    count = number(limit)
+    end = start + count if count is not None and count > 0 else len(lines)
     return "".join(lines[start:end])
+
+
+def cursor_read_input(tool_input: dict) -> dict:
+    """`read_file`'s input with Cursor's line numbering: Qwen's `offset` counts from 0, Cursor's from 1."""
+    offset, limit = number(tool_input.get("offset")), number(tool_input.get("limit"))
+    converted = {key: value for key, value in tool_input.items() if key not in ("offset", "limit")}
+    if offset is not None:
+        converted["offset"] = offset + 1
+    if limit is not None:
+        converted["limit"] = limit
+    return converted
 
 
 def reader_words(transcript_path: object) -> str:
@@ -111,7 +136,8 @@ def cursor_calls(payload: dict) -> list[tuple[str, dict]]:
     if event == "PreToolUse":
         return [("preToolUse", {**base, "tool_name": tool, "tool_input": tool_input})]
     if event == "PostToolUse":
-        calls = [("postToolUse", {**base, "tool_name": tool, "tool_input": tool_input})]
+        journaled = cursor_read_input(tool_input) if tool == "Read" else tool_input
+        calls = [("postToolUse", {**base, "tool_name": tool, "tool_input": journaled})]
         if tool == "Shell":
             output = str(payload.get("tool_response", ""))
             calls.append(("afterShellExecution", {**base, "command": command, "output": output}))
@@ -150,16 +176,26 @@ def entries_for(event: str, call: dict) -> list[dict]:
 def run(entry: dict, event: str, call: dict) -> dict:
     """One hook's answer. A crash, a timeout or garbage is a refusal when the entry fails closed, else nothing."""
     command = entry["command"]
+    timeout = int(entry.get("timeout", 10))
+    # **Why it failed is written down.** Measured in organization on 2026-12-11 03:23:38: the log said only
+    # "failed", and the cause — a crash on `**` in the command text — took a replay to find. The last line of the
+    # hook's error output names it; the payload is never logged.
     try:
         done = subprocess.run(command, shell=True, cwd=hookkit.ROOT, input=json.dumps({**call, "hook_event_name": event}),
-                              capture_output=True, text=True, timeout=int(entry.get("timeout", 10)))
+                              capture_output=True, text=True, timeout=timeout)
         lines = [line for line in done.stdout.splitlines() if line.strip()]
         answer = json.loads(lines[-1]) if lines else {}
         if done.returncode == 0 and isinstance(answer, dict):
             return answer
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
-    hookkit.record("failed", f"{command} on {event} under Qwen")
+        errors = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+        reason = f"exit {done.returncode}: {errors[-1] if errors else 'no error output'}"
+    except subprocess.TimeoutExpired:
+        reason = f"no answer within {timeout} s"
+    except ValueError as error:
+        reason = f"unreadable answer: {error}"
+    except OSError as error:
+        reason = f"could not start: {error}"
+    hookkit.record("failed", f"{command} on {event} under Qwen — {reason[:300]}")
     if entry.get("failClosed"):
         return {"permission": "deny", "user_message": f"The guard {command} failed, so the action was refused.",
                 "agent_message": f"Refused: the guard {command} failed under Qwen, and it fails closed."}

@@ -59,10 +59,14 @@ SCHEMES = ("svn+ssh://", "svn://", "http://", "https://", "file://")
 # release gate that refuses uncommitted files would otherwise refuse every restart for its own log. Set as
 # `svn:global-ignores` on the working copy's root, which svn applies to every folder below it.
 KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.json", ".last-reply.json",
-               ".doc-hashes", "__pycache__", ".ruff_cache", "*.pre-upgrade", Path(hookkit.DOCS_RULE).name)
-# The kit's own files that change on every turn, by path from the project root.
+               ".doc-hashes", ".reload-alarm", "__pycache__", ".ruff_cache", "*.pre-upgrade",
+               Path(hookkit.DOCS_RULE).name)
+# The kit's own files that change on every turn, by path from the project root. `.reload-alarm` is written by an
+# install and deleted by the next prompt — measured in organization on 2026-12-11: committed at 03:25:48, deleted,
+# and the restart at 03:27:55 was refused for `! .cursor/hooks/.reload-alarm`.
 RUNTIME_FILES = (".cursor/hooks/decisions.log", ".cursor/hooks/reads.log", ".cursor/hooks/.approval.json",
-                 ".cursor/hooks/.last-reply.json", ".cursor/hooks/.doc-hashes", hookkit.DOCS_RULE)
+                 ".cursor/hooks/.last-reply.json", ".cursor/hooks/.doc-hashes", ".cursor/hooks/.reload-alarm",
+                 hookkit.DOCS_RULE)
 
 # A local command answers at once; the release gate itself is killed by Cursor after 10 seconds, so its own
 # `svn status` must give up first. A command that talks to the server is given longer, and ssh gives up on a host
@@ -360,9 +364,8 @@ def set_ignores(project: Path) -> str:
     # **An ignore does not untrack a file already versioned.** Measured in `organization`: `.last-reply.json` was
     # committed before it joined `KIT_IGNORES`, so every reply left it `M` and the release gate refused four
     # releases for it. `--keep-local` leaves the file on disk; the next commit removes it from the server.
+    # A versioned file already gone from disk (`!`) is untracked too: that is how a deleted `.reload-alarm` looks.
     for relative in RUNTIME_FILES:
-        if not (project / relative).exists():
-            continue
         versioned = run(project, None, ["svn", "info", relative], server=False, timeout=LOCAL_TIMEOUT)
         if versioned.code != 0:
             continue

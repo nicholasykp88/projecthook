@@ -91,8 +91,9 @@ SHELL_WRITE_ANYWHERE = re.compile(
     r"[^|&;\n]*\.(?:cursor|qwen)\b",
     re.I,
 )
-# The last word of a `cp`/`mv`/`install` command, which is its destination.
-LAST_ARG = re.compile(r"\b(?:cp|mv|install|ln)\b([^|&;]*)$", re.I)
+# The last word of a `cp`/`mv`/`install` command, which is its destination — up to the next `|`, `&`, `;` or line
+# break, so `cp x .cursor/hooks/y.py; echo done` is judged by `.cursor/hooks/y.py`.
+LAST_ARG = re.compile(r"\b(?:cp|mv|install|ln)\b([^|&;\n]*)", re.I)
 
 # A shell write that names a file the gates trust. Never put to the reader: an `allow` clicked in passing would
 # forge their approval or this turn's record of reads. Matched by name, without `.cursor`, because
@@ -128,12 +129,10 @@ def writes_into_hooks(command: str) -> bool:
     # `cp a b`, `mv a b`, `install -m 755 a b`: only the destination can be a write.
     for segment in command.split("&&"):
         for line in segment.splitlines():
-            found = LAST_ARG.search(line)
-            if not found:
-                continue
-            words = found.group(1).split()
-            if words and (".cursor" in words[-1] or ".qwen" in words[-1]):
-                return True
+            for found in LAST_ARG.finditer(line):
+                words = found.group(1).split()
+                if words and (".cursor" in words[-1] or ".qwen" in words[-1]):
+                    return True
     return False
 
 
@@ -146,9 +145,10 @@ def writes_state(command: str) -> bool:
         return True
     for segment in command.split("&&"):
         for line in segment.splitlines():
-            found = LAST_ARG.search(line)
-            if found and found.group(1).split() and Path(found.group(1).split()[-1]).name in PROTECTED_STATE:
-                return True
+            for found in LAST_ARG.finditer(line):
+                words = found.group(1).split()
+                if words and Path(words[-1]).name in PROTECTED_STATE:
+                    return True
     return False
 
 

@@ -3,6 +3,37 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.154
+
+**Five gate flaws from organization's Qwen sessions of 2026-12-11, each reproduced on a `/tmp` copy first.**
+
+- **A message typed while Qwen works wiped the turn's reads.** Qwen sends it as a new prompt starting
+  "[User message received during tool execution]"; `remember-prompt.py` reset the journal, and organization's
+  log at 03:22:21 shows 7 refusals after it. Such a prompt now continues the turn (`QWEN_MID_TURN`); an
+  `approve` or `stop` inside it still counts.
+- **A `**` in a shell command crashed the gate.** `Path.glob()` raised `ValueError: Invalid pattern` on
+  `(q.x-p.x)**2`, the gate failed closed, and `qwen-adapter.py` swallowed the reason, so the log at 03:23:38
+  said only "failed". Both glob sites go through `expanded()`, which treats a bad pattern as a plain name. The
+  adapter now logs why: the exit code with the last error line, a timeout, or an answer it could not read.
+- **A copy followed by `&&` or `;` was not seen as a write.** `COPY_TO` and the guard's `LAST_ARG` ended in `$`.
+  For example, `cp a static/x.html && chown …` matched nothing at 03:01. Both now stop at the next `|`, `&`, `;`
+  or line break, and every `cp`/`mv`/`install` in the command is judged.
+- **A refused release showed one problem per try.** organization's 03:26 release took five restart attempts. It
+  was refused for the phase, an untested `Edge:`, SVN, auto mode, then SVN again. `verdict()` now lists every
+  problem in one numbered refusal and names the host's auto mode beside them. `.reload-alarm` was in no
+  `svn.py` list, so a commit added it, `first-run.py` deleted it, and `svn status` showed `!`. It is now in
+  `KIT_IGNORES` and `RUNTIME_FILES`, and `set_ignores()` untracks a versioned runtime file even when it is
+  gone from disk.
+- **A read of the top lines counted as "opened".** After `approve`, Qwen read the first 30, 20 and 12 lines of the
+  three documents and could read code (chat 0a005996, 03:44:49). `read-journal.py` now journals which lines a
+  read returned (`ReadLines`). `qwen-adapter.py` turns Qwen's 0-based, sometimes text, `offset` into Cursor's
+  line number. At a code edit, every heading the plan's `Read:` names (a `#` heading, a bold paragraph lead, or
+  a FLOW trace by `trace N`) must have been reached this turn: by a read covering it, a whole read, or a search
+  matching it. A `Read:` that names only `Contents` is refused. The reader chose this over "count any read" (B,
+  03:52).
+- Suite: thirteen new checks under "Five gate flaws", plus "a deleted reload marker is untracked on commit".
+  The new suite on the `.153` hooks fails; on these hooks it gives 611 passed, 0 failed.
+
 ## 2026-11-25.153
 
 **After a kit update the reader is told to reload the window; the kit's own files stop blocking releases.**

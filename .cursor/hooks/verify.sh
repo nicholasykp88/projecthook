@@ -5743,6 +5743,21 @@ module.record_deploy(Path('.'), '', '2026-01-02 09:00', svn.revision(Path('.')))
     printf '  FAIL  %-46s %s\n' "a tracked runtime file is untracked on commit" "$(tr '\n' ' ' <<< "$untrack_out$(svn status "$SV")" | cut -c1-200)"
     FAIL=$((FAIL + 1))
   fi
+  # **The reload marker, committed and then deleted by the next prompt, is `!` — and is untracked too.** Measured in
+  # organization on 2026-12-11: the restart at 03:27:55 was refused for `! .cursor/hooks/.reload-alarm`.
+  printf 'reload the window\n' > "$SV/.cursor/hooks/.reload-alarm"
+  svn add -q --no-ignore "$SV/.cursor/hooks/.reload-alarm" >/dev/null 2>&1
+  svn commit -q -m "alarm tracked by mistake" "$SV" >/dev/null 2>&1
+  rm -f "$SV/.cursor/hooks/.reload-alarm"
+  alarm_out="$(python3 "$KIT/svn.py" commit "$SV" -m "untrack alarm" 2>&1)"
+  if [ -z "$(svn status "$SV")" ] && [ ! -f "$SV/.cursor/hooks/.reload-alarm" ] \
+     && ! svn list "file://$PROBE/repos/svnproj/.cursor/hooks" 2>/dev/null | grep -qx '.reload-alarm'; then
+    printf '  PASS  %-46s gone from SVN, status empty\n' "a deleted reload marker is untracked on commit"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "a deleted reload marker is untracked on commit" "$(tr '\n' ' ' <<< "$alarm_out$(svn status "$SV")" | cut -c1-200)"
+    FAIL=$((FAIL + 1))
+  fi
   # The reader chose "report only": a project with no url is reported by the installer, never refused here.
   printf 'changed\n' >> "$SV/app/main.py"
   cp "$SV/.cursor/svn.conf" "$PROBE/svn.conf.saved"
@@ -5848,6 +5863,108 @@ else
   printf '  FAIL  %-46s exit %s\n' "the folder table shows install-mustdo errors" "$hold_rc"
   FAIL=$((FAIL + 1))
 fi
+
+# **The five gate flaws found in organization's Qwen sessions of 2026-12-11** — each case as it happened there.
+SEC="$PROBE/sections"
+mkdir -p "$SEC/.cursor/docs" "$SEC/static"
+{ printf '# Drawing\n\n## Contents\n\n- The plan bot\n'; for n in $(seq 6 39); do printf 'line %s\n' "$n"; done
+  printf '**The plan bot (release 267).** It drafts, then waits for Confirm.\n'; } > "$SEC/.cursor/docs/ARCHITECTURE.md"
+{ printf '# Flow\n\n## Traces\n'; for n in $(seq 4 29); do printf 'line %s\n' "$n"; done
+  printf '**14b. Ask the plan bot.**\nInvolved: static/plans.js\n'; } > "$SEC/.cursor/docs/FLOW.md"
+printf '# st\n\n## Where we are\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: -\n\n## What I understood\n\n- Read: ARCHITECTURE.md — "The plan bot"; FLOW.md — trace 14b (Ask the plan bot)\n' \
+  > "$SEC/.cursor/docs/WORKFLOW.md"
+flaws_out="$(cd "$KIT" && SEC="$SEC" python3 - 2>&1 <<'PYEOF'
+import contextlib, importlib.util, io, json, os, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, ".")
+import hookkit
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+def hook(name, payload):
+    done = subprocess.run([sys.executable, f"{name}.py"], input=json.dumps(payload), capture_output=True, text=True)
+    return done.stdout.strip().splitlines()[-1] if done.stdout.strip() else f"exit {done.returncode}"
+
+def say(ok, label, detail):
+    print(f"{'PASS' if ok else 'FAIL'}\t{label}\t{detail}")
+
+sec = Path(os.environ["SEC"])
+arch, flow = sec / ".cursor/docs/ARCHITECTURE.md", sec / ".cursor/docs/FLOW.md"
+
+# 1. A message typed while Qwen runs a tool continues the turn; a plain prompt still starts one.
+hook("remember-prompt", {"prompt": "build it", "conversation_id": "mid"})
+hook("read-journal", {"tool_name": "Read", "conversation_id": "mid", "tool_input": {"path": str(arch)}})
+hook("remember-prompt", {"prompt": "\n[User message received during tool execution]: yes. it works", "conversation_id": "mid"})
+kept = ("Read", str(arch)) in (hookkit.journal_entries("mid") or [])
+hook("remember-prompt", {"prompt": "next thing", "conversation_id": "mid"})
+emptied = ("Read", str(arch)) not in (hookkit.journal_entries("mid") or [])
+say(kept and emptied, "a mid-turn Qwen message keeps the turn's reads", f"kept={kept} new-prompt-empties={emptied}")
+
+# 2. `**` in a shell command is no glob: the gate answers instead of crashing; the adapter logs why a hook failed.
+answer = hook("gate-understanding", {"command": "cd /tmp && node -e 'console.log((3-1)**2)'", "conversation_id": "c2",
+                                     "hook_event_name": "beforeShellExecution", "cwd": "/tmp"})
+say(answer.startswith("{"), "a ** in a shell command does not crash the gate", answer[:60])
+adapter = load("qwen-adapter")
+with contextlib.redirect_stdout(io.StringIO()):
+    refused = adapter.run({"command": "python3 -c \"raise ValueError('boom')\"", "failClosed": True}, "beforeShellExecution", {})
+last = hookkit.DECISIONS.read_text().splitlines()[-1] if hookkit.DECISIONS.is_file() else ""
+say(refused.get("permission") == "deny" and "exit 1: ValueError: boom" in last,
+    "a failed hook under Qwen is logged with its reason", last.split("\t")[-1][-60:])
+converted = adapter.cursor_read_input({"file_path": "x", "offset": "884", "limit": "42"})
+say(converted.get("offset") == 885 and converted.get("limit") == 42, "Qwen's text offset becomes Cursor's line number", str(converted))
+
+# 3. A copy is judged by its destination even with more commands after it; copying out stays free.
+gate, guard = load("gate-understanding"), load("guard-hooks")
+payload = {"cwd": str(sec), "workspace_roots": [str(sec)]}
+into = gate.shell_code_targets(f"cp /tmp/m.html {sec}/static/x.html && chown a:b {sec}/static/x.html", payload)
+semi = gate.shell_code_targets(f"cp /tmp/m.html {sec}/static/y.html; echo done", payload)
+say(into == [sec / "static/x.html"] and semi == [sec / "static/y.html"], "a cp followed by && or ; is judged as a write",
+    f"{into} {semi}")
+say(guard.writes_into_hooks("cp /tmp/x.py .cursor/hooks/y.py; echo done")
+    and not guard.writes_into_hooks("cp .cursor/hooks/x.py /tmp/y.py && echo saved"),
+    "the hook guard sees a copy into .cursor before ;", "into: refused, out: free")
+
+# 4. A refused release names every problem at once, and the host's mode with it.
+release = load("gate-release")
+held = release.verdict(sec)
+say(held["permission"] == "deny" and "problems" in held["agent_message"] and "phase" in held["agent_message"]
+    and "Approved: no" in held["agent_message"], "a refused release lists every problem at once", held["agent_message"][:60])
+say("/approval-mode default" in release.mode_hint({"permission_mode": "auto"}) and release.mode_hint({}) == "",
+    "the host's auto mode is named with the other problems", "auto: named, Cursor: nothing")
+
+# 5. Every section the plan's Read: names must be reached this turn.
+def journal(chat, *calls):
+    for tool, tool_input in calls:
+        hook("read-journal", {"tool_name": tool, "conversation_id": chat, "tool_input": tool_input})
+
+claim = gate.read_claim(sec)
+journal("top", ("Read", {"path": str(arch), "offset": 1, "limit": 30}), ("Read", {"path": str(flow), "offset": 1, "limit": 20}))
+top = gate.unreached_sections(sec, ["architecture.md", "flow.md"], claim, "top")
+say(len(top) == 2 and "The plan bot" in top[0] and "14b" in top[1], "a read of the first lines does not reach the plan's sections",
+    " | ".join(top)[:80])
+journal("top", ("Grep", {"path": str(arch), "pattern": "^\\*\\*The plan bot"}), ("Grep", {"path": str(flow), "pattern": "14b\\."}))
+say(gate.unreached_sections(sec, ["architecture.md", "flow.md"], claim, "top") == [],
+    "a search for the named heading reaches it", "none left")
+journal("lines", ("Read", {"path": str(arch), "offset": 35, "limit": 10}), ("Read", {"path": str(flow)}))
+say(gate.unreached_sections(sec, ["architecture.md", "flow.md"], claim, "lines") == [],
+    "a read covering the heading, or the whole file, reaches it", "none left")
+contents_only = gate.unreached_sections(sec, ["architecture.md"], "read: architecture.md — contents", "lines")
+say(len(contents_only) == 1 and "names no section" in contents_only[0], "a Read: naming only the contents is refused",
+    contents_only[0][:60] if contents_only else "allowed")
+PYEOF
+)"
+while IFS=$'\t' read -r verdict label detail; do
+  case "$verdict" in
+    PASS) printf '  PASS  %-46s %s\n' "$label" "$detail"; PASS=$((PASS + 1)) ;;
+    FAIL) printf '  FAIL  %-46s %s\n' "$label" "$detail"; FAIL=$((FAIL + 1)) ;;
+    *) printf '  FAIL  %-46s %s\n' "the gate flaw checks ran" "$verdict $label $detail"; FAIL=$((FAIL + 1)) ;;
+  esac
+done <<< "$flaws_out"
 
 echo
 echo "-------------------------------------------"
