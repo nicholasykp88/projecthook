@@ -3,6 +3,22 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.160
+
+**The suite's sections are numbered 1 to 33 in the order they run; no check changed.**
+
+- The reader, at 634 checks: "is a think concern", then "tidy". Measured on `.159`: 33 headings ran
+  1, 2, 3, 6, 7, 8, 8b, 8c, 8d, 8c, 8c, 8d, 8f–8n, 9, 8c, 8d, 8e, 9, 9b, 10–14, 9e — each release had appended
+  one with a reused letter. Old → new: 6→4, 7→5, 8→6, 8b→7, the first 8c and 8d→8 and 9, the next two 8c→10 and
+  11, the next 8d→12, 8f–8n→13–21, the first 9→22, the last 8c/8d/8e→23–25, the second 9→26, 9b→27, 10–14→28–32,
+  9e→33.
+- Duplicates looked for, none found: the 634 check names are all different, and the 16 inputs sent more than
+  once (of 267 literal `check` calls) each follow a change to the plan or the project, so each asks a different
+  question. `.142` removed the one real duplicate.
+- A comment said "section 5 needs" the template; no section 5 existed. The comments that name a section now name
+  27, 28 and 32, and `AGENTS.md` names section 33 for the real session.
+- No hook changed; the suite still gives 634 passed, 0 failed.
+
 ## 2026-11-25.159
 
 **`.157`'s Qwen rules let a delete of any folder and a write to any file through with no click; both now ask.**

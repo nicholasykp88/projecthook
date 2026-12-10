@@ -89,8 +89,8 @@ echo
 # in place would prove nothing about an install: `hookkit.py` derives the workspace from its own path,
 # so a probe outside that path is a project nobody governs.
 mkdir -p "$PROBE/.cursor/hooks"
-# Everything the installer would place there — including the template, which section 5 needs in
-# order to prove a skeleton is refused, and the instruction sheet, which section 10 proves arrives.
+# Everything the installer would place there — including the template, which section 27 needs in
+# order to prove a skeleton is refused, and the instruction sheet, which section 28 proves arrives.
 # Measured: `*.txt` was missing here while `install.sh` shipped it, so the sheet test failed against a probe
 # that never had the file — a fixture bug that looked like a product bug.
 cp "$HERE"/*.py "$HERE"/*.sh "$HERE"/*.template "$HERE"/README.md "$HERE"/*.txt "$PROBE/.cursor/hooks/" 2>/dev/null
@@ -1031,7 +1031,7 @@ else
 fi
 
 echo
-echo "6. A workspace that is one project (installed at the project root)"
+echo "4. A workspace that is one project (installed at the project root)"
 # **This was silently broken.** `project_of_path` returned None for a file one level under the
 # root, so an install into a single project was governed by nothing: every gate was dead, with no
 # error anywhere. The probe below is exactly that shape.
@@ -1117,7 +1117,7 @@ KITDIR="$SOLOKIT" check "a neighbour's unit -> asked, not refused" ask gate-rele
 KITDIR=""
 
 echo
-echo "7. A workspace of projects"
+echo "5. A workspace of projects"
 # The other shape: several projects under one root, each found by its own folder name.
 WS="$PROBE/ws"
 mkdir -p "$WS/.cursor/hooks" "$WS/alpha/.cursor/docs" "$WS/my-proj/.cursor/docs"
@@ -1170,7 +1170,7 @@ expect_dir "alpha-worker_x -> alpha-worker" "$WS" alpha-worker_x alpha-worker
 expect_dir "alpha_worker_x -> alpha, not alpha-worker" "$WS" alpha_worker_x alpha
 
 echo
-echo "8. The ambiguous-prompt and non-English checks are gone, and their absence is asserted"
+echo "6. The ambiguous-prompt and non-English checks are gone, and their absence is asserted"
 # **Deleted in 2026-11-25.44, on measurement.** The ambiguous-prompt check fired on 89 of a reader's 169 prompts,
 # was then silenced to the log, and decided nothing; the non-English check fired 4 times in every saved session.
 # Their prompt file, `.last-prompt.json`, had no other reader and is no longer written.
@@ -1183,7 +1183,7 @@ else
 fi
 
 echo
-echo "8b. The journal nudge is gone, and its absence is asserted"
+echo "7. The journal nudge is gone, and its absence is asserted"
 # **Deleted on measurement, not on taste.** It fired whenever a reply held a time phrase near a fault word.
 # Across 417 real replies it fired 24 times; after the word list was tightened to system words, eight of the
 # nine left were the agent describing its own work (`I measured two gaps just now`, `every bug yesterday was
@@ -1211,7 +1211,7 @@ fi
 
 # **The complaints that remain must still be spoken**, or deleting two checks would have silenced the kit.
 echo
-echo "8c. The remaining reply complaints are spoken and logged"
+echo "8. The remaining reply complaints are spoken and logged"
 silence_probe() {
   # silence_probe <label> <want> <reply>
   local label="$1" want="$2" reply="$3" out spoken
@@ -1328,7 +1328,7 @@ else
 fi
 
 echo
-echo "8d. The hook judges the reply, never the agent's reasoning"
+echo "9. The hook judges the reply, never the agent's reasoning"
 # **Measured on a real transcript: the hook read the agent's private thinking.** The final answer is a
 # text-only assistant record; the record before it holds the reasoning *and* a tool call. Taking the first
 # text found returned the reasoning — so it judged a thought, found "just now" and "fails" inside it, and
@@ -1548,7 +1548,7 @@ check_language "English quoting a Chinese log in code -> quiet" quiet \
 # "what has been done" from chat memory while CHANGELOG held the releases; projectHook answered "why sandbox
 # doesnt checkout svn" with no ARCHITECTURE open. WORKFLOW is not history. `hi` must stay quiet.
 echo
-echo "8c. History, wiring and blueprint asks require CHANGELOG / FLOW / ARCHITECTURE opens"
+echo "10. History, wiring and blueprint asks require CHANGELOG / FLOW / ARCHITECTURE opens"
 # The probe's ROOT is `$PROBE`; ledger_gaps looks under `.cursor/docs/` there (same as a real project).
 mkdir -p "$PROBE/.cursor/docs"
 printf '# changelog\n\n## 1\n\nok\n' > "$PROBE/.cursor/docs/CHANGELOG.md"
@@ -1695,7 +1695,7 @@ fi
 # text check; its modification time does not. An unapproved project's changed code is journaled as `ShellWrote`,
 # and the reply must name it. An approved project stays quiet.
 echo
-echo "8c. Shell-written code is measured and must be named"
+echo "11. Shell-written code is measured and must be named"
 mkdir -p "$PROBE/gov2/.cursor/docs" "$PROBE/gov2/lib" "$PROBE/gov3/.cursor/docs" "$PROBE/gov3/lib"
 printf '# Workflow state\n\nPhase: BUILD\nTask: t\nApproved: yes\nNext: n\n' > "$PROBE/gov2/.cursor/docs/WORKFLOW.md"
 printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov3/.cursor/docs/WORKFLOW.md"
@@ -1980,7 +1980,7 @@ fi
 
 # **Example right under TLDR (same fixed place as TLDR).** `.80` let Example labels hide mid-quiz.
 echo
-echo "8d. Example: on the line after TLDR; A/B still need when→what"
+echo "12. Example: on the line after TLDR; A/B still need when→what"
 if ( cd "$KIT" && python3 - <<'PY'
 import importlib.util
 spec = importlib.util.spec_from_file_location("nudge", "nudge-reply.py")
@@ -2206,7 +2206,7 @@ else
 fi
 
 echo
-echo "8f. Chat words: only an approve word agrees a plan"
+echo "13. Chat words: only an approve word agrees a plan"
 # **A plan agreed is not a deploy agreed.** Measured: one `approved` covered the edit *and* the restart, so a
 # plain `proceed` shipped release 185. A `deploy` word fixed that and still let the agent run the restart
 # itself; the release gate now answers `ask`, so shipping is the reader's answer in Cursor, not a chat word.
@@ -2228,7 +2228,7 @@ else
 fi
 
 echo
-echo "8g. The release gate's document checks: stamp, template, baseline, changelog"
+echo "14. The release gate's document checks: stamp, template, baseline, changelog"
 # **A stamp bump must not satisfy the staleness check.** Measured: the gate requires `ARCHITECTURE.md`'s
 # stamp to match the release, so every deploy touches that line — and hashing the whole file meant that one
 # line cleared the check. A drawing saying "verified for 187" while its body still described 186 passed.
@@ -2447,7 +2447,7 @@ rm -f "$LEDGERGATE/config.yaml" "$LEDGERGATE/.cursor/docs/CHANGELOG.md"
 check_ledger "no config.yaml at all -> allowed" allow
 
 echo
-echo "8h. The plan's Read: and Searched: claims are checked against the turn"
+echo "15. The plan's Read: and Searched: claims are checked against the turn"
 # **A claim in the restatement is checked against what the turn actually did.** Measured: both design documents
 # were written and then never opened again — zero `Read` calls — while every check passed. The transcript was
 # meant to answer it, and cannot: measured on a live session it was 5,917,500 bytes and did not grow across
@@ -2567,7 +2567,7 @@ KITDIR="$READGATE/.cursor/hooks" check "no Searched line -> refused" deny gate-u
 command cp "$PROBE/readgate-workflow.md" "$READGATE/.cursor/docs/WORKFLOW.md"
 
 echo
-echo "8i. The plan lines: every missing one named, placeholders and hints"
+echo "16. The plan lines: every missing one named, placeholders and hints"
 # **Every missing plan line is named in one refusal.** Measured on 2026-12-06: each line refused alone, and 66 code
 # edits took 3 to 7 tries to learn what one refusal could have said.
 rg_refusal() {  # prints the reader's sentence of the gate's refusal of a cart.py edit, or nothing when allowed
@@ -2664,7 +2664,7 @@ KITDIR="$READGATE/.cursor/hooks" check "a Search line is not a read of a documen
 : > "$JOURNAL"
 
 echo
-echo "8j. An approval: one plan, written from the documents, in one chat"
+echo "17. An approval: one plan, written from the documents, in one chat"
 # **An approval covers the plan the reader saw.** Measured in `organization`: the work grew to moving boxes in
 # a diagram after a form choice, under an `approve` given for the plan before it. Five cases: the approved plan
 # passes; filling in evidence lines passes; a changed plan is refused; a new `approve` lets it through and
@@ -2912,7 +2912,7 @@ else
 fi
 
 echo
-echo "8k. A document opened mid-file needs a search of it first"
+echo "18. A document opened mid-file needs a search of it first"
 # **A jump into a document needs a search or a read of it this turn.** 314 of 953 `Read` jumps had neither.
 # `beforeReadFile` gets the text a read returned; where it sits in the file is the line the read started at.
 JG_DOC="$GAPGATE/.cursor/docs/JUMPS.md"
@@ -3068,7 +3068,7 @@ fi
 : > "$GG_HOOKS/reads.log"
 
 echo
-echo "8l. Another project's files are changed from its own window"
+echo "19. Another project's files are changed from its own window"
 # **Another project's code is changed from its own window.** Measured in `firewall`: an edit of
 # `organization`'s calendar code was allowed by every hook. Here `chatgate` is the window; `readgate` is a
 # sibling project with its own state file.
@@ -3121,7 +3121,7 @@ printf 'Read\t%s/.cursor/docs/ARCHITECTURE.md\nRead\t%s/.cursor/docs/FLOW.md\nSe
 KITDIR="$READGATE/.cursor/hooks" check "the real documents still allow" allow gate-understanding.py \
   "{\"tool_name\":\"StrReplace\",\"tool_input\":{\"path\":\"$READGATE/cart.py\"}}"
 echo
-echo "8m. No documents, no code; a filled document is gated"
+echo "20. No documents, no code; a filled document is gated"
 # **No documents, no code.** The reader: "if user not set up prompt … cannot proceed", then "you cant say mostly
 # yes. you need to make sure". Measured: a missing design document was refused by no rule. Each is taken away
 # from the edit just allowed above, so only this rule can refuse it; SVN is a warning and never blocks.
@@ -3249,7 +3249,7 @@ fi
 KITDIR=""
 
 echo
-echo "8n. A release resets the plan and checks the traces"
+echo "21. A release resets the plan and checks the traces"
 # **The restatement must be wiped, and the test evidence must survive it.** Measured on a real released
 # project: the old wipe needed a `## ` heading after the section, and `WORKFLOW.md` ends with
 # `## What I understood` — so nothing was wiped and the next task read the previous answer as its own. The
@@ -3676,7 +3676,7 @@ else
 fi
 
 echo
-echo "9. Every hook survives a missing or broken payload"
+echo "22. Every hook survives a missing or broken payload"
 # **A crash is not the only way to be switched off.** Measured: all four guards answered `allow` to an
 # empty payload, so `failClosed: true` protected a crash and nothing protected a missing event — one changed
 # payload shape would disable the kit and say nothing. A guard must refuse a payload it cannot judge.
@@ -3759,7 +3759,7 @@ else
 fi
 
 echo
-echo "8c. The kit works wherever a project lives"
+echo "23. The kit works wherever a project lives"
 # **Nothing here depends on the path.** Measured: a project installed under a made-up folder — not
 # a made-up path, no known project name — is governed exactly the same. `hookkit.ROOT` is
 # `parents[2]` of the hook file and a project is governed by carrying `WORKFLOW.md`, so the folder's
@@ -3784,7 +3784,7 @@ KITDIR="$AWAY/.cursor/hooks" check "the same project, once filled in -> allowed"
 KITDIR=""
 
 echo
-echo "8d. The installer registers what it ships, and only that"
+echo "24. The installer registers what it ships, and only that"
 # **The installer must register every hook it ships.** Measured: `check-duplicates.py` was copied into
 # every workspace and never registered, because `install.sh` keeps its own list — so the file sat there
 # doing nothing, and `hooks.json: 0 added` was the only clue.
@@ -3941,7 +3941,7 @@ else
 fi
 
 echo
-echo "8e. Qwen Code meets the same gates, through the adapter"
+echo "25. Qwen Code meets the same gates, through the adapter"
 # **Qwen runs one hook, and it must reach every gate Cursor reaches.** Measured on 2026-12-09: with a top-level
 # `QWEN.md` Qwen read the documents and edited code with no plan. The payloads below are the shapes Qwen 0.29.7
 # sent a recording hook: its event names, its tool names, `session_id` for the chat, a 0-based read `offset`.
@@ -4205,7 +4205,7 @@ printf '{"hook_event_name":"Stop","session_id":"qe","prompt_id":"qe#1","cwd":"%s
 qtruth "a Qwen reply with no TLDR -> a note" "noted" $?
 
 echo
-echo "9. An install that governs nothing says so"
+echo "26. An install that governs nothing says so"
 # **The failure nobody notices.** Measured: the kit was installed at `/` while the projects live under
 # a holding folder. Every file copied, the installer reported success, and every gate answered
 # `allow`, because `hookkit.ROOT` became the holding folder and an edit beneath it resolved to that
@@ -4237,7 +4237,7 @@ else
 fi
 
 echo
-echo "9b. A new project is armed and given a drawing on the first session"
+echo "27. A new project is armed and given a drawing on the first session"
 # **Measured defect this exists for:** a fresh install answered `allow` to a code edit and to a restart,
 # because nothing created `WORKFLOW.md` — so a person could install the kit and be protected from nothing.
 # The installer warned, above the footer, and said the wrong file was missing.
@@ -4414,7 +4414,7 @@ KITDIR="$FIRST/.cursor/hooks" check "Docs unchanged because -> allowed" allow ga
 KITDIR=""
 
 echo
-echo "10. An upgrade: what it replaces, what it removes, what it keeps"
+echo "28. An upgrade: what it replaces, what it removes, what it keeps"
 # **The upgrade path is the one nobody tests, and it was broken twice.** Measured: a hook the kit had
 # dropped stayed installed and stayed registered, so dead code kept running after an upgrade; and
 # `--force` silently discarded a person's edit. Both are checked here, on a real install in a throwaway
@@ -4573,7 +4573,7 @@ else
   FAIL=$((FAIL + 1))
 fi
 
-# "Current" is the copy's verdict; the exit code also carries the install-mustdo steps, asked in section 14.
+# "Current" is the copy's verdict; the exit code also carries the install-mustdo steps, asked in section 32.
 upg_after="$("$KIT/install.sh" --check "$UPG" 2>&1)"
 if grep -q 'This copy is current' <<< "$upg_after"; then
   printf '  PASS  %-46s current\n' "--check after the upgrade"
@@ -4979,7 +4979,7 @@ else
 fi
 
 echo
-echo "11. A design document's claims are checked against the code"
+echo "29. A design document's claims are checked against the code"
 # **Rule 6 is prose with no guard.** Measured: `organization`'s `ARCHITECTURE.md` cited `base.html:24` while
 # the file is `templates/base.html`, and 28 file-map rows stated line counts that drift on every edit — with
 # a checker written for exactly this, that no `Docs:` line ever ran. `check-drift.py` is that check, and
@@ -5219,7 +5219,7 @@ else
 fi
 
 echo
-echo "12. The kit's own documents match the kit's own code"
+echo "30. The kit's own documents match the kit's own code"
 # **The kit must be held to the rule it enforces.** Measured: this file's own `ARCHITECTURE.md` and `FLOW.md`
 # were written at 15:44 with every count verified, five hooks changed at 15:49, and by 15:55 both documents
 # named five wrong line counts — while every check reported success, because `projectHook` carries no
@@ -5348,7 +5348,7 @@ PY
 fi
 
 echo
-echo "13. The kit's own Python is lint-clean"
+echo "31. The kit's own Python is lint-clean"
 # **Dead code accumulates silently.** Measured: `re` was imported unused in `smoke-after-restart.py` after
 # `restarting_unit` moved into `hookkit.py`, and nothing noticed — the suite reads behaviour, not imports.
 # `ruff` was already installed and unused. Only `F` and `E9` are checked: real errors and syntax, not
@@ -5367,7 +5367,7 @@ else
 fi
 
 echo
-echo "14. SVN per project, and the install-mustdo errors after an install"
+echo "32. SVN per project, and the install-mustdo errors after an install"
 # The reader: "different project from programmer will have different svn repos and password and pem", and "if
 # user dont follow install-mustdo, the error message will be out after install". Every check runs against a
 # `file://` repository inside the probe — never a real server.
@@ -6060,7 +6060,7 @@ while IFS=$'\t' read -r verdict label detail; do
 done <<< "$flaws_out"
 
 echo
-echo "9e. A real session adds and edits code, under Qwen and under Cursor"
+echo "33. A real session adds and edits code, under Qwen and under Cursor"
 # **A gate is proved by a session, not by a function.** The reader, 2026-12-11 04:58: "hard rules. your test has to
 # simulate real scenario of adding code, editing code". Each run is a fresh project with the kit installed: the reader
 # asks, the agent reads, searches, writes the plan, the reader types `approve`, the agent sets the line, edits existing
