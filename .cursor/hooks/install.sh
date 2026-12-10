@@ -728,13 +728,17 @@ context_files = [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
 # **A `Bash(...)` rule is a prefix, not a command.** Qwen matches `Bash(x)` against `x` and `x <anything>`, and a
 # `>` write rides along. Measured with Qwen's own `PermissionManager` (`.159`): `Bash(rm -rf .playwright-mcp)`
 # allowed `rm -rf .playwright-mcp /etc`, and `Bash(grep *)` allowed `grep a b > /etc/x`. So no `rm` rule, and the
-# `ask` rule makes any command holding `>` ask — Qwen's explicit ask beats an allow.
+# `ask` rule makes any command holding `>` ask — Qwen's explicit ask beats an allow. A substitution rides along
+# the same way: `.161` measured `grep x $(rm -rf data)` allowed, so `$`, a backtick and `<(` ask too (`$HOME`
+# measured still allowed). With a `cd` in the command, Qwen judges a part with no rule on the whole command, so
+# `cd <project> && node --check a.js && echo ok` asked: hence the `cd` to this folder only, `echo` and `tail`.
 # Not here: `date` (`date -s` sets the clock), a restart, inline scripts, any `rm`.
 allowed = ["Edit", "mcp__playwright", "Bash(node --check *)", "Bash(wc *)", "Bash(grep *)", "Bash(svn status*)",
            "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(python3 .cursor/hooks/svn.py update*)",
            "Bash(python3 .cursor/hooks/check-drift.py --check .)",
-           "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"]
-asked = ["Bash(*>*)"]
+           "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)",
+           f"Bash(cd {target})", "Bash(echo *)", "Bash(tail *)"]
+asked = ["Bash(*>*)", "Bash(*$*)", "Bash(*`*)", "Bash(*<(*)"]
 retired = ["Bash(rm -rf .playwright-mcp)"]
 
 existing: dict = {}

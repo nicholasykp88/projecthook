@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.161
+
+**A command hidden in `$(…)` or backticks inside an allowed Qwen command now asks; `cd <project> && …` stops
+asking when every part is allowed.**
+
+- The hole, in every project since `.157`: Qwen's own `PermissionManager` on organization's live settings at 06:41
+  allowed `grep x $(rm -rf data)`, `wc -l $(…)`, `node --check $(…)`, `svn status $(…)`, `py_compile $(…)` and
+  ``grep x `rm -rf data` ``. A `Bash(x *)` rule matches the whole segment, a substitution included, and `.159`'s
+  only ask rule was `>`. Now `Bash(*$*)`, ``Bash(*`*)`` and `Bash(*<(*)` ask too. `Bash(*(*)` was measured and
+  not used: it asked for a commit message holding "(298)". `$HOME` is still allowed (measured).
+- `cd`: Qwen's `evaluateCompoundCommand` judges a part with no rule on the whole command once any part is `cd`,
+  so `cd /scripts/organization && node --check a.js && echo ok` asked. Added `Bash(cd <the project's folder>)`
+  (written per project; `cd <project>/../other` and `cd /srv/other` still ask), `Bash(echo *)`, `Bash(tail *)`.
+- What this does not change: the reader's 8 clicks in organization's Qwen since `.159` each held something
+  asked on purpose — `2>&1`, `date`, `python3.11 -c`, a heredoc, `chown`, a restart, `curl` in `$(…)`, `rm`.
+  A Qwen glob cannot let `2>&1` through and still ask for `> file`, so a commit written with `2>&1` still asks.
+- `verify.sh`: the settings check asserts the four ask rules and the `cd` rule; Qwen's own checker now judges 10
+  commands, the hidden delete, the backtick and a commit after `cd` to another folder among them.
+
 ## 2026-11-25.160
 
 **The suite's sections are numbered 1 to 33 in the order they run; no check changed.**

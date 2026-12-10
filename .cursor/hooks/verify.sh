@@ -4001,25 +4001,26 @@ assert len(commands) == 6 and all(c.endswith("/.cursor/hooks/qwen-adapter.py") f
 assert settings["context"]["fileName"] == [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
 PY
 qtruth "install writes Qwen's settings" "6 events, the two rules" $?
-python3 - "$QW/.qwen/settings.json" <<'PY'
+python3 - "$QW/.qwen/settings.json" "$(cd "$QW" && pwd -P)" <<'PY'
 import json, sys
 permissions = json.load(open(sys.argv[1]))["permissions"]
 allow = permissions["allow"]
 assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)",
         "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"} <= set(allow)
 assert not any(rule.startswith(("Bash(date", "Bash(rm", "Bash(systemctl", "Bash(python3 -c")) for rule in allow)
-assert "Bash(*>*)" in permissions["ask"]
+assert {"Bash(*>*)", "Bash(*$*)", "Bash(*`*)", "Bash(*<(*)"} <= set(permissions["ask"])
+assert f"Bash(cd {sys.argv[2]})" in allow
 PY
-qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules; no rm; '>' asks" $?
+qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules; no rm; '>', '\$', '\`' ask" $?
 
 # **Qwen judges these rules, so Qwen's own checker proves them.** A `Bash(...)` rule is a prefix: measured in
 # `.159`, `Bash(rm -rf .playwright-mcp)` let `rm -rf .playwright-mcp /etc` run, and `Bash(grep *)` let
-# `grep a b > /etc/x` run, with no click. This runs the installed Qwen's `PermissionManager` on the settings the
+# `grep a b > /etc/x` run, with no click; in `.161`, `grep x $(rm -rf data)` too. This runs the installed Qwen's `PermissionManager` on the settings the
 # install just wrote; where Qwen is not installed it is skipped, not passed.
 QWEN_BIN="$(command -v qwen 2>/dev/null)"
 QWEN_PM="$( [ -n "$QWEN_BIN" ] && grep -l 'var PermissionManager=class' "$(dirname "$(readlink -f "$QWEN_BIN")")"/chunks/*.js 2>/dev/null | head -1)"
 if [ -n "$QWEN_PM" ] && command -v node >/dev/null; then
-  qwen_judged="$(QWEN_PM="$QWEN_PM" SETTINGS="$QW/.qwen/settings.json" ROOT="$QW" node --input-type=module 2>&1 <<'JS'
+  qwen_judged="$(QWEN_PM="$QWEN_PM" SETTINGS="$QW/.qwen/settings.json" ROOT="$(cd "$QW" && pwd -P)" node --input-type=module 2>&1 <<'JS'
 const { PermissionManager } = await import(process.env.QWEN_PM);
 const fs = await import('node:fs');
 const permissions = JSON.parse(fs.readFileSync(process.env.SETTINGS, 'utf8')).permissions;
@@ -4031,16 +4032,19 @@ const pm = new PermissionManager({
 });
 pm.initialize();
 const cases = [['rm -rf .playwright-mcp /etc', 'ask'], ['grep a b > /etc/x', 'ask'], ['svn status 2>&1', 'ask'],
-  ['svn status', 'allow'], ['node --check a.js', 'allow'], ['python3 .cursor/hooks/svn.py commit -m x', 'allow']];
+  ['svn status', 'allow'], ['node --check a.js', 'allow'], ['python3 .cursor/hooks/svn.py commit -m x', 'allow'],
+  ['grep x $(rm -rf data)', 'ask'], ['grep x `rm -rf data`', 'ask'],
+  ['cd /srv/other && python3 .cursor/hooks/svn.py commit -m x', 'ask'],
+  [`cd ${root} && node --check a.js && echo ok`, 'allow']];
 for (const [command, want] of cases) {
   const got = await pm.isCommandAllowed(command, root);
   console.log(got === want ? 'ok' : 'WRONG', `${command} -> ${got}`);
 }
 JS
 )"
-  ! printf '%s\n' "$qwen_judged" | grep -qv '^ok' && [ "$(printf '%s\n' "$qwen_judged" | grep -c '^ok')" -eq 6 ]
+  ! printf '%s\n' "$qwen_judged" | grep -qv '^ok' && [ "$(printf '%s\n' "$qwen_judged" | grep -c '^ok')" -eq 10 ]
   judged=$?
-  qtruth "Qwen's own checker: no delete, no '>' write unasked" "6 commands judged as planned" "$judged"
+  qtruth "Qwen's own checker: nothing hidden runs unasked" "10 commands judged as planned" "$judged"
   [ "$judged" = 0 ] || printf '%s\n' "$qwen_judged" | grep -v '^ok' | head -3 | sed 's/^/        /'
 else
   printf '  skip  %-46s %s\n' "Qwen's own checker judges the rules" "qwen or node not installed"
