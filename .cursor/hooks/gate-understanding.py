@@ -1174,7 +1174,7 @@ def main() -> int:
     if not (payload.get("tool_name") or payload.get("command")):
         return hookkit.deny(
             "The understanding gate received no payload, so it could not check what was about to happen. "
-            "The action was refused rather than allowed unchecked. Restart the agent; if it repeats, the "
+            "The action was refused rather than allowed unchecked. Reload the window; if it repeats, the "
             "hook's payload shape has changed.",
             "Action refused: empty payload, with neither a `tool_name` nor a `command`. This gate is "
             "registered on `preToolUse` and `beforeShellExecution`, both of which always carry one of "

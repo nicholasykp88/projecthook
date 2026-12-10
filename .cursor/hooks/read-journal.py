@@ -132,9 +132,9 @@ def kit_note_for_agent(chat: str | None) -> str:
     hookkit.journal_line(chat, "KitNoteSent", "")
     note = notes[-1]
     found = note.split(" — ")[0]
-    if "restart the agent" in note.lower() or "new chat" in note.lower():
+    if any(words in note.lower() for words in hookkit.RELOAD_WORDS):
         return (f"{found}. End your reply's `What you do next:` with the line "
-                "`- restart the agent or open a new chat` — the open chat still holds the old rules.")
+                f"`- {hookkit.RELOAD_STEP}` — the open chat still holds the old rules.")
     return (f"{found}. End your reply's `What you do next:` with the line `- type update projecthook` — "
             "the reader updates the kit; do not run the update yourself.")
 

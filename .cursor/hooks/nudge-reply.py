@@ -651,13 +651,13 @@ def kit_note_gaps(text: str, chat: str | None) -> list[str]:
     note = notes[-1]
     found = note.split(" — ")[0]
     lower = text.lower()
-    # Install version bump (choice B): reader must restart / new chat so sticky rules reload.
-    if "restart the agent" in note.lower() or "new chat" in note.lower():
-        if "restart the agent" in lower or "new chat" in lower:
+    # Install version bump (choice B): the reader reloads the window so the sticky rules load.
+    if any(words in note.lower() for words in hookkit.RELOAD_WORDS):
+        if any(words in lower for words in hookkit.RELOAD_WORDS):
             return []
         return [
             f"the install needs a reload ({found}) and the reply does not tell the reader — add under "
-            "`What you do next:` the line `- restart the agent or open a new chat`"
+            f"`What you do next:` the line `- {hookkit.RELOAD_STEP}`"
         ]
     if "update projecthook" in lower:
         return []

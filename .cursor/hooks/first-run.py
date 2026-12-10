@@ -461,7 +461,7 @@ def main() -> int:
     #
     # **Reload alarm is claimed only on a real message.** `sessionStart` has no reader turn yet; claiming there
     # left a `KitNote` in the journal that every later reply check in the same hooks folder saw (verify fixtures).
-    # The next typed message is when the agent must tell the reader to restart / open a new chat.
+    # The next typed message is when the agent must tell the reader to reload the window.
     if payload.get("hook_event_name") == "beforeSubmitPrompt":
         claim_reload_alarm(hookkit.conversation(payload))
         print(json.dumps({"continue": True}))

@@ -147,7 +147,8 @@ your next tool call once, with the rule it broke — follow it, and do not menti
   `rm -rf /tmp/projecthook-main && curl -sL https://github.com/nicholasykp88/projecthook/archive/refs/heads/main.tar.gz | tar xz -C /tmp && bash /tmp/projecthook-main/.cursor/hooks/install.sh --force <root>; bash /tmp/projecthook-main/.cursor/hooks/install.sh --check <root>`
   Report old → new version and any file kept as a copy. In projectHook itself it means: release, then
   `install.sh --force /scripts` from the local folder. After a version bump, end with
-  `- restart the agent or open a new chat` so the new rules load (an open chat keeps the old ones).
+  `- reload the window (Ctrl+Shift+P → Developer: Reload Window; in Qwen, quit and start qwen again)` so the
+  new rules load (an open chat keeps the old ones).
 - **`Update Architecture` — enforced.** Run `python3 .cursor/hooks/check-drift.py .` and follow PROMPT D in
   `.cursor/docs/install-mustdo.txt`. Documents need the plan lines; only code needs `approve`.
 - **Report, do not patch,** a kit bug (the next install overwrites it) — at
@@ -166,5 +167,6 @@ your next tool call once, with the rule it broke — follow it, and do not menti
   - nothing — it is finished
   ```
   (Or one action the reader must take.) Only when the kit version went up — projectHook's own release, or a
-  kit note this turn — the next step is `- restart the agent or open a new chat`: an open chat keeps the old
+  kit note this turn — the next step is `- reload the window (Ctrl+Shift+P → Developer: Reload Window; in
+  Qwen, quit and start qwen again)`: an open chat keeps the old
   rules until then. Any other release does not ask for it.

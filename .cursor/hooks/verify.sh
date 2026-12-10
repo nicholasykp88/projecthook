@@ -4548,7 +4548,7 @@ rm -f "$BARE/.cursor/hooks/.reload-alarm"
 bare_out="$("$KIT/install.sh" --force "$BARE" 2>&1)"
 if printf '%s' "$bare_out" | grep -q 'RELOAD NEEDED' \
    && [ -f "$BARE/.cursor/hooks/.reload-alarm" ] \
-   && grep -q 'restart the agent' "$BARE/.cursor/hooks/.reload-alarm"; then
+   && grep -q 'reload the window' "$BARE/.cursor/hooks/.reload-alarm"; then
   printf '  PASS  %-46s printed and marked\n' "a version bump alarms for reload"
   PASS=$((PASS + 1))
 else
@@ -4586,9 +4586,10 @@ specn = importlib.util.spec_from_file_location("nudge", hooks / "nudge-reply.py"
 nudge = importlib.util.module_from_spec(specn); specn.loader.exec_module(nudge)
 nudge.hookkit.JOURNAL = journal
 gaps = nudge.kit_note_gaps("TLDR: done.\nWhat you do next:\n- nothing — it is finished", "reload-chat")
-assert gaps and "reload" in gaps[0], gaps
+assert gaps and "Reload Window" in gaps[0], gaps
 assert nudge.kit_note_gaps(
-    "TLDR: done.\nWhat you do next:\n- restart the agent or open a new chat", "reload-chat"
+    "TLDR: done.\nWhat you do next:\n- reload the window (Ctrl+Shift+P → Developer: Reload Window; "
+    "in Qwen, quit and start qwen again)", "reload-chat"
 ) == []
 print("ok")
 PY
@@ -4603,7 +4604,7 @@ fi
 # replies ended with the restart line, and only one had a kit note before it — the rest copied the template.
 release_block="$(awk '/After a release, end with this block/ {on=1} on && /^  ```/ {fences++; next} fences == 1 {print}' "$RULES_FILE")"
 if printf '%s' "$release_block" | grep -q 'nothing — it is finished' \
-   && ! printf '%s' "$release_block" | grep -q 'restart the agent'; then
+   && ! printf '%s' "$release_block" | grep -qE 'restart the agent|reload the window'; then
   printf '  PASS  %-46s nothing — it is finished\n' "a normal release asks for no restart"
   PASS=$((PASS + 1))
 else
@@ -5725,6 +5726,21 @@ module.record_deploy(Path('.'), '', '2026-01-02 09:00', svn.revision(Path('.')))
     PASS=$((PASS + 1))
   else
     printf '  FAIL  %-46s %s\n' "a committed revert keeps the history" "$(svn status "$SV" | head -3 | tr '\n' ' ')"
+    FAIL=$((FAIL + 1))
+  fi
+  # **An ignore does not untrack a file already versioned.** organization committed `.last-reply.json` before it
+  # was ignored; every reply then left it `M` and four releases were refused for it.
+  printf '{"text": "old"}\n' > "$SV/.cursor/hooks/.last-reply.json"
+  svn add -q --no-ignore "$SV/.cursor/hooks/.last-reply.json" >/dev/null 2>&1
+  svn commit -q -m "tracked by mistake" "$SV" >/dev/null 2>&1
+  printf '{"text": "new"}\n' > "$SV/.cursor/hooks/.last-reply.json"
+  untrack_out="$(python3 "$KIT/svn.py" commit "$SV" -m "untrack runtime" 2>&1)"
+  if [ -f "$SV/.cursor/hooks/.last-reply.json" ] && [ -z "$(svn status "$SV")" ] \
+     && ! svn list "file://$PROBE/repos/svnproj/.cursor/hooks" 2>/dev/null | grep -qx '.last-reply.json'; then
+    printf '  PASS  %-46s kept on disk, gone from SVN\n' "a tracked runtime file is untracked on commit"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "a tracked runtime file is untracked on commit" "$(tr '\n' ' ' <<< "$untrack_out$(svn status "$SV")" | cut -c1-200)"
     FAIL=$((FAIL + 1))
   fi
   # The reader chose "report only": a project with no url is reported by the installer, never refused here.

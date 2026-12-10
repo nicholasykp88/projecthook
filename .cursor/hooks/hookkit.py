@@ -65,6 +65,12 @@ REINSTALL = ("rm -rf /tmp/projecthook-main && curl -sL "
              "bash /tmp/projecthook-main/.cursor/hooks/install.sh --force {project}; "
              "bash /tmp/projecthook-main/.cursor/hooks/install.sh --check {project}")
 
+# **The step that loads new rules is a window reload.** Measured in sandbox (`.113`): a new chat did not have a new
+# rule until `Developer: Reload Window`, and did after. `RELOAD_WORDS` also matches the older "restart the agent or
+# open a new chat", so a marker written by an older kit is still recognised.
+RELOAD_STEP = "reload the window (Ctrl+Shift+P → Developer: Reload Window; in Qwen, quit and start qwen again)"
+RELOAD_WORDS = ("reload the window", "restart the agent", "new chat")
+
 # Where a kit bug is reported. An installed copy is overwritten by the next `install.sh --force`, so a local fix
 # is lost; the bug has to reach the source.
 REPORT_BUG = "https://github.com/nicholasykp88/projecthook/issues"
@@ -779,7 +785,7 @@ def missing_payload(payload: dict, needs: str) -> int | None:
         return None
     return deny(
         "This guard received no payload, so it could not check what was about to happen. The action was "
-        "refused rather than allowed unchecked. Restart the agent; if it repeats, the hook's payload shape "
+        "refused rather than allowed unchecked. Reload the window; if it repeats, the hook's payload shape "
         "has changed.",
         f"Action refused: empty payload, no {needs!r}. This hook is registered for an event that always "
         "carries it, so the invocation is broken. Refusing is deliberate — a guard that cannot judge must "

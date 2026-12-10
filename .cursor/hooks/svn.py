@@ -60,6 +60,9 @@ SCHEMES = ("svn+ssh://", "svn://", "http://", "https://", "file://")
 # `svn:global-ignores` on the working copy's root, which svn applies to every folder below it.
 KIT_IGNORES = ("svn.conf", "*.pem", "decisions.log", "reads.log", ".approval.json", ".last-reply.json",
                ".doc-hashes", "__pycache__", ".ruff_cache", "*.pre-upgrade", Path(hookkit.DOCS_RULE).name)
+# The kit's own files that change on every turn, by path from the project root.
+RUNTIME_FILES = (".cursor/hooks/decisions.log", ".cursor/hooks/reads.log", ".cursor/hooks/.approval.json",
+                 ".cursor/hooks/.last-reply.json", ".cursor/hooks/.doc-hashes", hookkit.DOCS_RULE)
 
 # A local command answers at once; the release gate itself is killed by Cursor after 10 seconds, so its own
 # `svn status` must give up first. A command that talks to the server is given longer, and ssh gives up on a host
@@ -342,16 +345,33 @@ def revision(project: Path) -> str:
 
 
 def set_ignores(project: Path) -> str:
-    """Add the kit's names to `svn:global-ignores` on the root, keeping any the project set itself."""
+    """Add the kit's names to `svn:global-ignores` on the root, keeping any the project set itself, and stop
+    versioning a kit runtime file that was added before its name was ignored."""
     current = run(project, None, ["svn", "propget", "svn:global-ignores", "."], server=False,
                   timeout=LOCAL_TIMEOUT)
     existing = current.output.split() if current.code == 0 else []
     missing = [name for name in KIT_IGNORES if name not in existing]
-    if not missing:
-        return ""
-    outcome = run(project, None, ["svn", "propset", "svn:global-ignores", "\n".join([*existing, *missing]), "."],
-                  server=False, timeout=LOCAL_TIMEOUT)
-    return "" if outcome.code == 0 else f"could not set svn:global-ignores: {summary(outcome.output)}"
+    if missing:
+        outcome = run(project, None,
+                      ["svn", "propset", "svn:global-ignores", "\n".join([*existing, *missing]), "."],
+                      server=False, timeout=LOCAL_TIMEOUT)
+        if outcome.code != 0:
+            return f"could not set svn:global-ignores: {summary(outcome.output)}"
+    # **An ignore does not untrack a file already versioned.** Measured in `organization`: `.last-reply.json` was
+    # committed before it joined `KIT_IGNORES`, so every reply left it `M` and the release gate refused four
+    # releases for it. `--keep-local` leaves the file on disk; the next commit removes it from the server.
+    for relative in RUNTIME_FILES:
+        if not (project / relative).exists():
+            continue
+        versioned = run(project, None, ["svn", "info", relative], server=False, timeout=LOCAL_TIMEOUT)
+        if versioned.code != 0:
+            continue
+        outcome = run(project, None, ["svn", "rm", "--keep-local", "--force", relative], server=False,
+                      timeout=LOCAL_TIMEOUT)
+        if outcome.code != 0:
+            return f"could not stop versioning {relative}: {summary(outcome.output)}"
+        print(f"no longer versioned (kept on disk): {relative}")
+    return ""
 
 
 def check(project: Path) -> int:

@@ -162,7 +162,7 @@ def main() -> int:
     if not (payload.get("tool_name") or payload.get("command")):
         return hookkit.deny(
             "The hook guard received no payload, so it could not check what was about to happen. The "
-            "action was refused rather than allowed unchecked. Restart the agent.",
+            "action was refused rather than allowed unchecked. Reload the window.",
             "Action refused: empty payload, with neither a `tool_name` nor a `command`. This guard is "
             "registered on `preToolUse` and `beforeShellExecution`, both of which always carry one of "
             "them, so the invocation is broken. Refusing is deliberate — a guard that cannot judge must "

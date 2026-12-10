@@ -885,7 +885,7 @@ else
 fi
 echo
 echo "Hook code is re-read on each call, so a changed .py takes effect at once. A new or changed"
-echo "entry in hooks.json is untested — restart the agent after one."
+echo "entry in hooks.json is untested — reload the window after one."
 
 # **After a kit version bump, the open chat still holds the old rules.** Measured 2026-12-06: the docs rule
 # was rewritten four times while a chat kept an older release. Hook scripts reload each call; the rules
@@ -895,8 +895,8 @@ echo "entry in hooks.json is untested — restart the agent after one."
 if [ "$INSTALLED_VERSION" != "$KIT_VERSION" ]; then
   echo
   echo "⚠ RELOAD NEEDED: kit $INSTALLED_VERSION → $KIT_VERSION"
-  echo "  Restart the agent or open a new chat in this window so the new rules load."
-  printf '%s\n' "Kit was $INSTALLED_VERSION; now $KIT_VERSION — restart the agent or open a new chat so the new rules load." \
+  echo "  Reload the window (Ctrl+Shift+P → Developer: Reload Window; in Qwen, quit and start qwen again) so the new rules load."
+  printf '%s\n' "Kit was $INSTALLED_VERSION; now $KIT_VERSION — reload the window so the new rules load." \
     > "$HOOKS_DIR/.reload-alarm"
 fi
 

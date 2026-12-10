@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.153
+
+**After a kit update the reader is told to reload the window; the kit's own files stop blocking releases.**
+
+- The reader asked whether a window reload refreshes the hooks. Hook scripts reload on every call; the rules text
+  is what an open chat keeps. `.113` had measured that `Developer: Reload Window` loads a new rule and a new chat
+  alone did not, yet `.123` told the reader "restart the agent or open a new chat". Now every reader-facing line
+  (`install.sh`'s ⚠ RELOAD NEEDED block and `.reload-alarm`, the KitNote pass-on in `read-journal.py` and
+  `nudge-reply.py`, `rules.mdc`'s update and release blocks, the fail-closed messages) says
+  `hookkit.RELOAD_STEP`: reload the window, and in Qwen quit and start qwen again. `hookkit.RELOAD_WORDS` still
+  accepts the old words, so a marker written by an older kit is still passed on.
+- organization's release was refused on 2026-12-10 02:51, 02:55 (twice) and 2026-12-11 00:19 for
+  `M .cursor/hooks/.last-reply.json`: the file was versioned before it joined `KIT_IGNORES`, and an ignore never
+  untracks a versioned file. `svn.py` `set_ignores()` (run by `checkout` and every `commit`) now
+  `svn rm --keep-local` each kit runtime file still versioned (`RUNTIME_FILES`), so the file stays on disk and
+  leaves the repository with the next commit.
+- Suite: "a version bump alarms for reload", "reload alarm becomes a kit note" and "a tracked runtime file is
+  untracked on commit" — FAIL on `.152` (595 passed, 3 failed), PASS here (598 passed, 0 failed).
+
 ## 2026-11-25.152
 
 **Qwen's file listing reaches the gate.**

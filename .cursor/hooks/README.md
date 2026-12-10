@@ -99,7 +99,7 @@ guessed rule is loaded as fact on every turn.
   The others are `false`: their failure costs a reminder, not an unchecked write.
 - **Changing a hook is the reader's decision.** The agent drafts it in `draft/` and applies it with `patch`;
   Cursor asks the reader first.
-- **A hook's Python takes effect on its next call.** A change to `hooks.json` needs a new chat.
+- **A hook's Python takes effect on its next call.** A change to `hooks.json` needs a window reload.
 
 
 ## Limits, stated plainly
