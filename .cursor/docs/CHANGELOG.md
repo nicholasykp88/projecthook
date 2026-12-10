@@ -3,6 +3,28 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.146
+
+**An AI that opens code before the design documents is told, at once, to read them first — in Cursor and in Qwen.**
+
+- The reader: Qwen "dont read md file before working when he does know", then "not only qwen, cursor too!!!!".
+  Measured in organization's Qwen chat 632f073a (2026-12-10, link bug on request #471): 24 calls on code, CSS and
+  the live database, the cause and fix options chosen by 13:52:52, the first document at 13:55:08 — while its own
+  reasoning at 13:51:49 quoted "read the logs for that time period, then read the trace". Over every saved chat:
+  390 Cursor turns read code, 213 before any document (99 never opened one); Qwen 11 of 19.
+- Cause: the gates fire at the plan write and the code edit, so documents opened after the decision still passed.
+- `read-journal.py` `code_first_note_for_agent()`: the first `Read` of product code in a governed project, with no
+  `Read`/`Grep` of the drawing or `FLOW.md` (or a `Grep` over `.cursor/docs`) in this chat's journal, gets a private
+  note as `additional_context` — open the section, the trace and the log before deciding. Once per turn, logged
+  `code-first` so it can be counted after a week. Never refuses: a block would cost every quick question a turn.
+- `WORKFLOW.md`, `CHANGELOG.md` or `AGENTS.md` alone do not count — the reader: "architechure no need to search?";
+  6 of 179 Cursor turns that opened a document first opened only those.
+- Documents: FLOW.md's events table said the after-restart check has 10 s (it is 20 since `.144`); ARCHITECTURE.md's
+  Data table had no row for `reads.log` or `.reload-alarm`.
+- The design must be the same project's: a chat in one window may read two projects, and the kit's own drawing
+  read in projectHook would otherwise have silenced the note for organization's code.
+- Suite: "code read before the documents is told" — FAIL on `.145`, PASS here.
+
 ## 2026-11-25.145
 
 **A restart waits while the app's account cannot read a file changed since the last release.**

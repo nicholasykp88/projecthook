@@ -1772,6 +1772,56 @@ else
 fi
 rm -rf "$PROBE/gov4" "$PROBE/gov5"
 
+# **Code read before any document is told, while the agent works, to read the documents first.** Measured on
+# 2026-12-10: 213 of 390 Cursor turns and 11 of 19 Qwen turns that read code read it before any document.
+mkdir -p "$PROBE/gov6/.cursor/docs" "$PROBE/gov6/.cursor/hooks" "$PROBE/gov6/lib" "$PROBE/gov7/.cursor/docs" "$PROBE/loose/lib"
+printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov6/.cursor/docs/WORKFLOW.md"
+printf '# Workflow state\n\nPhase: PLAN\nTask: t\nApproved: no\nNext: n\n' > "$PROBE/gov7/.cursor/docs/WORKFLOW.md"
+if ( cd "$KIT" && python3 - "$PROBE" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+probe = Path(sys.argv[1])
+journal = Path("reads.log")
+def call(tool, path):
+    payload = {"tool_name": tool, "tool_input": {"path": str(path)}, "conversation_id": "c1"}
+    run = subprocess.run([sys.executable, "read-journal.py"], input=json.dumps(payload), text=True, capture_output=True)
+    return json.loads(run.stdout).get("additional_context", "") if run.stdout.strip() else ""
+journal.write_text("")
+NOTE = "before the design documents"
+told = call("Read", probe / "gov6/lib/a.py")
+assert NOTE + " of gov6" in told and "a.py" in told, told
+assert NOTE not in call("Read", probe / "gov6/lib/b.js")
+journal.write_text("")
+call("Read", probe / "gov6/.cursor/docs/WORKFLOW.md")
+assert NOTE in call("Read", probe / "gov6/lib/a.py"), "the plan file alone is not the design"
+journal.write_text("")
+call("Read", probe / "gov6/.cursor/docs/ARCHITECTURE.md")
+assert NOTE not in call("Read", probe / "gov6/lib/a.py")
+journal.write_text("")
+call("Grep", probe / "gov6/.cursor/docs/FLOW.md")
+assert NOTE not in call("Read", probe / "gov6/lib/a.py")
+journal.write_text("")
+call("Grep", probe / "gov6/.cursor/docs")
+assert NOTE not in call("Read", probe / "gov6/lib/a.py")
+journal.write_text("")
+call("Read", probe / "gov7/.cursor/docs/ARCHITECTURE.md")
+assert NOTE + " of gov6" in call("Read", probe / "gov6/lib/a.py"), "another project's design does not count"
+journal.write_text("")
+assert NOTE not in call("Read", probe / "gov6/.cursor/hooks/x.py")
+assert NOTE not in call("Read", probe / "loose/lib/a.py")
+assert NOTE not in call("Read", probe / "gov6/notes.md")
+journal.write_text("")
+print("ok")
+PY
+); then
+  printf '  PASS  %-46s once; plan file alone: told; design first, kit or loose: none\n' "code read before the documents is told"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s unit\n' "code read before the documents is told"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$PROBE/gov6" "$PROBE/gov7" "$PROBE/loose"
+
 # **The journal keeps the whole command.** Measured in organization: `install.sh --force` sat past character
 # 400 of a version-checking command, the journal kept the cut line, and the reply checker said it never ran.
 if ( cd "$KIT" && python3 - <<'PY'
