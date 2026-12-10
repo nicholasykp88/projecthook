@@ -3,17 +3,18 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
-## 2026-11-25.151
+## 2026-11-25.152
 
-**A shell write is judged with its written `\n` as line breaks.**
+**Qwen's file listing reaches the gate.**
 
-- Found by the airouter simulation on 2026-12-11 00:27 (21 rules on a `/tmp` copy, `.150`): under an approved plan,
-  `p.write_text(p.read_text() + '\ntry:\n    x = 1\nexcept ValueError:\n    pass\n')` was allowed — rule 7's pattern
-  needs `except` at the start of a real line, and in the command text the breaks are two characters.
-- `gate-understanding.py` `judge_edit()`: a shell write's text has each `\n` read as a line break before
-  `code_rule_breaks()` judges it. Editor edits are unchanged.
-- Suite: "shell write, escaped except: pass -> refused" FAIL on `.150`, PASS here; an escaped clean write and a
-  heredoc stay as they were.
+- Found by the whole-flow scenarios on a copy of airouter on 2026-12-11 01:05: Qwen's `glob` of the project before
+  its documents was allowed. `qwen-adapter.py` maps it to `Glob`, but the gate's `preToolUse` matcher listed only
+  `Grep`, so the adapter ran no gate. `.150`'s suite test called the gate directly, past the matcher — it measured
+  the gate, not the path a real call takes.
+- `install.sh`: the matcher is `…|Grep|Glob`; `install.sh --force` merges it into every project's `hooks.json`.
+- Suite: "Qwen glob of the project, documents unopened -> refused" through the adapter — FAIL on `.151`, PASS here;
+  "Qwen glob of .cursor/docs -> allowed".
+- `CHANGELOG.md` held `.151`'s entry twice; the copy is gone.
 
 ## 2026-11-25.151
 

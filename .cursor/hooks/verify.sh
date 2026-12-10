@@ -3972,6 +3972,13 @@ qprompt() {  # qprompt <session> <words> — the reader's message
   printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s","prompt_id":"%s#1","cwd":"%s","prompt":"%s"}' "$1" "$1" "$QW" "$2" \
     | python3 "$QWA" >/dev/null 2>&1
 }
+# **Qwen's glob reaches the gate.** Measured on 2026-12-11 on a copy of airouter: the adapter maps `glob` to `Glob`,
+# the matcher listed only `Grep`, and a listing of the project before its documents was allowed.
+qprompt qg "list the files"
+qcheck "Qwen glob of the project, documents unopened -> refused" deny \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qg\",\"prompt_id\":\"qg#1\",\"cwd\":\"$QW\",\"tool_name\":\"glob\",\"tool_input\":{\"pattern\":\"*.py\",\"path\":\"$QW\"}}"
+qcheck "Qwen glob of .cursor/docs -> allowed" none \
+  "{\"hook_event_name\":\"PreToolUse\",\"session_id\":\"qg\",\"prompt_id\":\"qg#1\",\"cwd\":\"$QW\",\"tool_name\":\"glob\",\"tool_input\":{\"pattern\":\"*.md\",\"path\":\"$QW/.cursor/docs\"}}"
 
 python3 - "$QW/.qwen/settings.json" <<'PY'
 import json, sys
