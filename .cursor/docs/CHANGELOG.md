@@ -3,6 +3,30 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.156
+
+**Every suite run now acts out a real session that edits and adds code, under Qwen and under Cursor; Cursor's
+short reads count by their lines.**
+
+- The reader, 04:58: "hard rules. your test has to simulate real scenario of adding code, editing code". `verify.sh`
+  section 9e builds a fresh project with the kit installed and runs the session three ways under each agent:
+  - Honest: the reader asks; the agent reads the top lines of each document and is refused at a code search, a
+    code edit and a new file. It searches each document for the feature, reads the code and writes the plan. An
+    edit before `approve` is refused. After `approve` it sets the line, edits `static/plans.js` and adds
+    `static/colours.js`; both are checked on disk. A file holding `except Exception: pass` is refused.
+  - Box-tick: it searches only `## Contents`, and every code write is refused, naming the sections.
+  - Whole: whole reads open the documents.
+  Qwen's events go through `qwen-adapter.py`; Cursor's go to the hooks `hooks.json` names, matcher by matcher.
+- Measured by hand first, at 05:05 on two `/tmp` copies of organization through the real adapter: 14 of 14 steps
+  as expected both ways.
+- Cursor's `postToolUse` `Read` names only the file. In this window at 04:56, 30/20/12-line reads of
+  organization's documents were journaled as whole and a code search was allowed. `judge_read()` now journals
+  `ReadLines` from the text `beforeReadFile` returns (placed by `start_line()`). `opened_this_turn()` and
+  `heading_reached()` count each `ReadLines` as the lines it shows, and count a `Read` as whole only when no
+  `ReadLines` of the file sits beside it.
+- `AGENTS.md` "Testing": a gate change is proved by that session, not by a function check alone.
+- Suite: the new suite on the `.155` gate fails the Cursor sessions; on these hooks it gives 624 passed, 0 failed.
+
 ## 2026-11-25.155
 
 **A read of a document's top lines no longer opens the gate to code; `trace 4/21` names both traces.**

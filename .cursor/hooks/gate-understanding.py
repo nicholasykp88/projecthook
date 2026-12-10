@@ -547,10 +547,12 @@ def heading_reached(document: Path, number: int, line: str, entries: list[tuple[
 
     for at, (tool, detail) in enumerate(entries):
         following = entries[at + 1] if at + 1 < len(entries) else ("", "")
-        if tool == "Read" and same(detail):
-            if following[0] != "ReadLines":
-                return True
-            span, _, path_text = following[1].partition(" ")
+        beside = entries[max(at - 1, 0):at + 2]
+        if tool == "Read" and same(detail) and not any(kind == "ReadLines" and same(text.partition(" ")[2])
+                                                       for kind, text in beside):
+            return True
+        if tool == "ReadLines":
+            span, _, path_text = detail.partition(" ")
             first, _, last = span.partition("-")
             if same(path_text) and first.isdigit() and int(first) <= number and (not last or number <= int(last)):
                 return True
@@ -720,7 +722,8 @@ def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     **A read of the top lines is not a read of the document.** Measured in organization on 2026-12-11: after
     `approve` Qwen read the first 30, 20 and 12 lines of the three documents (chat 0a005996, 03:44:49), and again
     30, 20, 12 and 14 lines at 04:30 — titles and contents only — and each opened the gate to code. A `Read` now
-    counts only when no `ReadLines` follows it, or its lines run from 1 to the file's last line.
+    counts only when no `ReadLines` of the file sits beside it (Cursor's is journaled just before, by `judge_read()`;
+    Qwen's just after), or a `ReadLines` runs from line 1 to the file's last line.
     """
     entries = hookkit.journal_entries(hookkit.conversation(payload))
     if entries is None:
@@ -732,21 +735,21 @@ def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     # was the file name. Any of them satisfied "this document was opened", so the `Read:` claim cost nothing.
     # A path that cannot be resolved never matches, so an odd entry can never crash the gate.
     wanted = resolved(str(document)) or document
+    try:
+        total = len(document.read_text(errors="replace").splitlines())
+    except OSError:
+        total = 0
     for at, (tool, detail) in enumerate(entries):
-        if tool not in ("Read", "Grep", "Glob") or not detail or resolved(detail) != wanted:
-            continue
-        following = entries[at + 1] if at + 1 < len(entries) else ("", "")
-        if tool != "Read" or following[0] != "ReadLines":
+        if tool in ("Grep", "Glob") and detail and resolved(detail) == wanted:
             return True
-        first, _, last = following[1].partition(" ")[0].partition("-")
-        if first != "1":
-            continue
-        try:
-            total = len(document.read_text(errors="replace").splitlines())
-        except OSError:
-            total = 0
-        if not last or (last.isdigit() and int(last) >= total):
-            return True
+        if tool == "Read" and detail and resolved(detail) == wanted:
+            beside = entries[max(at - 1, 0):at + 2]
+            if not any(kind == "ReadLines" and resolved(text.partition(" ")[2]) == wanted for kind, text in beside):
+                return True
+        if tool == "ReadLines" and resolved(detail.partition(" ")[2]) == wanted:
+            first, _, last = detail.partition(" ")[0].partition("-")
+            if first == "1" and (not last or (last.isdigit() and int(last) >= total)):
+                return True
     return False
 
 
@@ -1151,7 +1154,13 @@ def judge_read(payload: dict, chat: str | None) -> int:
         hookkit.record("read", f"cannot place: {document} ({len(content)} characters returned)")
         return hookkit.allow()
     refused = refuse_jump(document, line, chat)
-    return refused if refused is not None else hookkit.allow()
+    if refused is not None:
+        return refused
+    # Cursor's `postToolUse` names only the file, so the lines a read returned are known here alone.
+    shown = len(content.splitlines())
+    if line > 1 or shown < len(document.read_text(errors="replace").splitlines()):
+        hookkit.journal_line(chat, "ReadLines", f"{line}-{line + max(shown, 1) - 1} {document}")
+    return hookkit.allow()
 
 
 def named_documents(text: str, base: Path) -> list[Path]:

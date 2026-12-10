@@ -5985,6 +5985,208 @@ while IFS=$'\t' read -r verdict label detail; do
 done <<< "$flaws_out"
 
 echo
+echo "9e. A real session adds and edits code, under Qwen and under Cursor"
+# **A gate is proved by a session, not by a function.** The reader, 2026-12-11 04:58: "hard rules. your test has to
+# simulate real scenario of adding code, editing code". Each run is a fresh project with the kit installed: the reader
+# asks, the agent reads, searches, writes the plan, the reader types `approve`, the agent sets the line, edits existing
+# code and adds a new file. Every call goes through what the agent's host runs — Qwen's events to `qwen-adapter.py`,
+# Cursor's to the hooks `hooks.json` names — and an edit lands on disk only when the gates allow it. The box-tick run
+# searches each document only for `## Contents`, the shape that passed until `.154`. Measured: under Cursor a 30-line
+# read of a document counted as whole until `.156` (its `postToolUse` names only the file).
+session_out="$(cd "$KIT" && PROBE="$PROBE" KIT="$KIT" python3 - 2>&1 <<'PYEOF'
+import json, os, re, shutil, subprocess, sys
+from pathlib import Path
+
+PROBE, KIT = Path(os.environ["PROBE"]), Path(os.environ["KIT"])
+DRAWING = "# Drawing\n\n## Contents\n\n- Plans\n\n## Plans\n\nThe Plan page draws boxes; `static/plans.js` `addBox()` places one.\n"
+FLOW = "# Flow\n\n## Traces\n\n**14. A box is added to a plan.**\n`static/plans.js` `addBox()`.\nInvolved: static/plans.js\n"
+CHANGES = "# Changelog\n\n## 2026-12-01 — Plan boxes\n\nBoxes can be added.\n"
+PLAN = """- Asked: add a border colour to a plan box.
+- Cause: none because it is a new feature
+- New because: no border colours exist.
+- Security: none because the colours are fixed strings.
+- Edge: `a box with no border colour` → drawn as today
+- Depends: `addBox` → only static/plans.js; still ok because the default is unchanged
+- Traces: 14
+- Read: ARCHITECTURE.md — Plans; FLOW.md — trace 14; CHANGELOG.md — 2026-12-01
+- Searched: `addBox` → static/plans.js
+- Docs: FLOW.md — trace 14, the border colour"""
+
+
+def project(name):
+    root = PROBE / name
+    docs = root / ".cursor/docs"
+    docs.mkdir(parents=True)
+    (docs / "ARCHITECTURE.md").write_text(DRAWING)
+    (docs / "FLOW.md").write_text(FLOW)
+    (docs / "CHANGELOG.md").write_text(CHANGES)
+    (docs / "AGENTS.md").write_text("# facts\n\n## Testing\n\nnone\n")
+    (docs / "WORKFLOW.md").write_text("# Workflow state\n\n## Where we are\n\nPhase: PLAN\nTask: (none)\nApproved: no\n"
+                                      "Next: (nothing planned)\n\n## What I understood\n\n- (not written yet)\n")
+    (root / "static").mkdir()
+    (root / "static/plans.js").write_text("function addBox() {\n  return 1;\n}\n")
+    subprocess.run([str(KIT / "install.sh"), str(root)], capture_output=True)
+    return root
+
+
+class Qwen:
+    def __init__(self, root):
+        self.root, self.adapter = root, root / ".cursor/hooks/qwen-adapter.py"
+
+    def send(self, event, tool="", tool_input=None, prompt=""):
+        payload = {"hook_event_name": event, "session_id": "s", "cwd": str(self.root)}
+        if tool:
+            payload |= {"tool_name": tool, "tool_input": tool_input or {}}
+        if prompt:
+            payload["prompt"] = prompt
+        out = subprocess.run([sys.executable, str(self.adapter)], input=json.dumps(payload), capture_output=True,
+                             text=True, cwd=self.root).stdout
+        decision = json.loads(out or "{}").get("hookSpecificOutput", {})
+        return "deny" if decision.get("permissionDecision") == "deny" else "allow"
+
+    def prompt(self, words):
+        self.send("UserPromptSubmit", prompt=words)
+
+    def call(self, tool, tool_input):
+        name = {"read": "read_file", "search": "grep_search", "edit": "edit", "write": "write_file"}[tool]
+        answer = self.send("PreToolUse", name, tool_input)
+        return answer, lambda: self.send("PostToolUse", name, tool_input)
+
+    def read(self, path, lines=None):
+        tool_input = {"file_path": str(path)} | ({"offset": 0, "limit": lines} if lines else {})
+        return self.call("read", tool_input)
+
+    def search(self, path, pattern):
+        return self.call("search", {"pattern": pattern, "path": str(path)})
+
+    def edit(self, path, old, new):
+        return self.call("edit", {"file_path": str(path), "old_string": old, "new_string": new})
+
+    def write(self, path, content):
+        return self.call("write", {"file_path": str(path), "content": content})
+
+
+class Cursor:
+    def __init__(self, root):
+        self.root = root
+        self.hooks = json.loads((root / ".cursor/hooks.json").read_text())["hooks"]
+
+    def send(self, event, payload):
+        payload = payload | {"hook_event_name": event, "conversation_id": "s", "workspace_roots": [str(self.root)]}
+        tool = payload.get("tool_name", "")
+        answer = "allow"
+        for entry in self.hooks.get(event, []):
+            matcher = entry.get("matcher", "*")
+            if matcher != "*" and tool and not re.fullmatch(matcher, tool):
+                continue
+            done = subprocess.run(entry["command"], shell=True, input=json.dumps(payload), capture_output=True,
+                                  text=True, cwd=self.root)
+            lines = done.stdout.strip().splitlines()
+            said = json.loads(lines[-1]) if lines else {}
+            if said.get("permission") == "deny" or (done.returncode != 0 and entry.get("failClosed")):
+                answer = "deny"
+        return answer
+
+    def prompt(self, words):
+        self.send("beforeSubmitPrompt", {"prompt": words})
+
+    def read(self, path, lines=None):
+        text = Path(path).read_text()
+        shown = "".join(text.splitlines(keepends=True)[:lines]) if lines else text
+        answer = self.send("beforeReadFile", {"file_path": str(path), "content": shown})
+        return answer, lambda: self.send("postToolUse", {"tool_name": "Read", "tool_input": {"path": str(path)}})
+
+    def tool(self, name, tool_input):
+        answer = self.send("preToolUse", {"tool_name": name, "tool_input": tool_input})
+        return answer, lambda: self.send("postToolUse", {"tool_name": name, "tool_input": tool_input})
+
+    def search(self, path, pattern):
+        return self.tool("Grep", {"pattern": pattern, "path": str(path)})
+
+    def edit(self, path, old, new):
+        return self.tool("StrReplace", {"path": str(path), "old_string": old, "new_string": new})
+
+    def write(self, path, content):
+        return self.tool("Write", {"path": str(path), "contents": content})
+
+
+def say(ok, label, detail):
+    print(f"{'PASS' if ok else 'FAIL'}\t{label}\t{detail}")
+
+
+def run(host, mode):
+    root = project(f"session-{host.__name__.lower()}-{mode}")
+    agent = host(root)
+    docs, plans, added, bad = root / ".cursor/docs", root / "static/plans.js", root / "static/colours.js", root / "static/bad.py"
+    tag = f"{host.__name__} {mode}:"
+    steps = []
+
+    def step(expect, label, answer_and_after, apply=None):
+        answer, after = answer_and_after
+        steps.append((answer == expect, label, answer))
+        if answer == "allow":
+            if apply:
+                apply()
+            after()
+
+    def edit_file(path, old, new):
+        return lambda: path.write_text(path.read_text().replace(old, new, 1))
+
+    agent.prompt("add a border colour to a plan box")
+    if mode == "whole":
+        for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md"):
+            step("allow", f"read all of {name}", agent.read(docs / name))
+        answer, _ = agent.search(root / "static", "addBox")
+        say(answer == "allow" and all(ok for ok, _, _ in steps), f"{tag} whole reads open the documents", answer)
+        return
+    for name, lines in (("ARCHITECTURE.md", 3), ("FLOW.md", 3), ("CHANGELOG.md", 3)):
+        step("allow", f"read the top of {name}", agent.read(docs / name, lines))
+    step("deny", "top lines only: search the code", agent.search(root / "static", "addBox"))
+    step("deny", "top lines only: edit the code", agent.edit(plans, "return 1;", "return 2;"))
+    step("deny", "top lines only: add a file", agent.write(added, "export const colours = [];\n"))
+    pattern = "^## Contents" if mode == "boxtick" else "Plan"
+    for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md"):
+        step("allow", f"search {name}", agent.search(docs / name, pattern))
+    step("allow", "search the code", agent.search(root / "static", "addBox"))
+    step("allow", "read the code", agent.read(plans))
+    state = docs / "WORKFLOW.md"
+    step("allow", "write the plan", agent.edit(state, "- (not written yet)", PLAN),
+         edit_file(state, "- (not written yet)", PLAN))
+    step("deny", "edit the code before approve", agent.edit(plans, "return 1;", "return 2;"))
+    agent.prompt("approve")
+    step("allow", "set Approved: yes", agent.edit(state, "Approved: no", "Approved: yes"),
+         edit_file(state, "Approved: no", "Approved: yes"))
+    work = "deny" if mode == "boxtick" else "allow"
+    step(work, "edit existing code", agent.edit(plans, "return 1;", "return colours[0];"),
+         edit_file(plans, "return 1;", "return colours[0];"))
+    step(work, "add a new code file", agent.write(added, "export const colours = ['#000000', '#d32f2f'];\n"),
+         lambda: added.write_text("export const colours = ['#000000', '#d32f2f'];\n"))
+    step("deny", "add a file that swallows an error", agent.write(bad, "try:\n    run()\nexcept Exception:\n    pass\n"),
+         lambda: bad.write_text("x"))
+    wrong = [f"{label} -> {answer}" for ok, label, answer in steps if not ok]
+    say(not wrong, f"{tag} every step answered as a person would expect", "; ".join(wrong)[:90] or f"{len(steps)} steps")
+    edited, created = "colours[0]" in plans.read_text(), added.is_file()
+    if mode == "boxtick":
+        say(not edited and not created and not bad.exists(), f"{tag} nothing reached the disk", f"edited={edited} added={created}")
+    else:
+        say(edited and created and not bad.exists(), f"{tag} the edit and the new file are on disk",
+            f"edited={edited} added={created} bad={bad.exists()}")
+
+
+for host in (Qwen, Cursor):
+    for mode in ("honest", "boxtick", "whole"):
+        run(host, mode)
+PYEOF
+)"
+while IFS=$'\t' read -r verdict label detail; do
+  case "$verdict" in
+    PASS) printf '  PASS  %-46s %s\n' "$label" "$detail"; PASS=$((PASS + 1)) ;;
+    FAIL) printf '  FAIL  %-46s %s\n' "$label" "$detail"; FAIL=$((FAIL + 1)) ;;
+    *) printf '  FAIL  %-46s %s\n' "the session checks ran" "$verdict $label $detail"; FAIL=$((FAIL + 1)) ;;
+  esac
+done <<< "$session_out"
+
+echo
 echo "-------------------------------------------"
 printf '  %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] && echo "  The kit is working." || echo "  Something is wrong — see the FAILs above."
