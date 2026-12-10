@@ -868,7 +868,8 @@ def start_line(document: Path, content: str) -> int | None:
 # on 2026-12-10 over every saved chat: 213 of 390 Cursor turns and 11 of 19 Qwen turns that read code read it before
 # any document; `.146`'s note to the agent moved Qwen to the drawing and FLOW.md within 5 s and never to CHANGELOG.md.
 # The reader: "hard rules!!!!!" — so reading, searching or printing a project's code waits for the same documents the
-# code edit needs (`unopened_documents()`). File names (`Glob`) stay free; so do the documents themselves.
+# code edit needs (`unopened_documents()`). Listing a project's file names (`Glob`) waits too, like `ls`; the
+# documents themselves stay free.
 
 
 def kit_source(project: Path) -> bool:
@@ -1203,7 +1204,7 @@ def main() -> int:
     if hookkit.tool_name(payload) in EDITING:
         refused = judge_edit(payload, hookkit.edited_path(payload), chat)
         return refused if refused is not None else hookkit.allow()
-    if hookkit.tool_name(payload) == "Grep":
+    if hookkit.tool_name(payload) in ("Grep", "Glob"):
         tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         # Cursor's `preToolUse` names the place as `file_path` (probe, 2026-12-10 23:05); Qwen's adapter as `path`.
         raw = tool_input.get("path") or tool_input.get("file_path")

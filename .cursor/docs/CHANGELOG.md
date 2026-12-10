@@ -3,6 +3,19 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.150
+
+**A file-name listing is no longer a search.**
+
+- Found by simulating every hard rule live in airouter on 2026-12-11 00:19: a `Glob` of its `.cursor/docs` was
+  journaled as `Grep …/.cursor/docs` with no `Search` line — Cursor hands its file-name tool to hooks named `Grep`,
+  without a `pattern`. `located_this_turn()` counts a `Grep` over a folder as locating every document in it, so a
+  read from line 40 of airouter's drawing and `sed -n 40,45p` of its FLOW.md went through unsearched.
+- `hookkit.tool_name()`: a `Grep` with no `pattern` is a `Glob`, for every hook. The gate judges a `Glob` of a
+  project's code or folder as it judges a `Grep` — Qwen's `glob` was free until now; `.cursor/docs` stays free.
+- Suite: "a file-name listing of the documents, then jump" and "Qwen's glob of the project, documents unopened" —
+  FAIL on `.149`, PASS here; the suite's journaled `Grep` now carries a `pattern`, as Cursor's does.
+
 ## 2026-11-25.149
 
 **Every step of the work waits for the drawing, `FLOW.md` and `CHANGELOG.md` — and every reply rule is a refusal.**

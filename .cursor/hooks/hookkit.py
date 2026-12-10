@@ -519,10 +519,17 @@ def tool_name(payload: dict) -> str:
 
     The exact field name is not settled across versions, so every plausible one is tried rather than
     assuming. An empty answer means "could not tell".
+
+    **A `Grep` with no `pattern` is a `Glob`.** Measured on 2026-12-11: Cursor hands its file-name listing to hooks
+    named `Grep`, so a listing of `.cursor/docs` was journaled as a search of every document in it, and a read from
+    line 40 of one went through unsearched.
     """
+    tool_input = payload.get("tool_input")
     for key in ("tool_name", "toolName", "tool", "name"):
         value = payload.get(key)
         if isinstance(value, str) and value:
+            if value == "Grep" and isinstance(tool_input, dict) and not tool_input.get("pattern"):
+                return "Glob"
             return value
     tool = payload.get("tool")
     if isinstance(tool, dict):

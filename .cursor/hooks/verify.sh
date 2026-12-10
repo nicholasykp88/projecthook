@@ -2905,7 +2905,8 @@ print(json.dumps({"hook_event_name": "beforeReadFile", "conversation_id": sys.ar
 jg_tool() {  # <tool> <path or command> [chat]: journaled the way Cursor's postToolUse would
   python3 -c 'import json, sys
 key = "command" if sys.argv[1] == "Shell" else "path"
-print(json.dumps({"tool_name": sys.argv[1], "conversation_id": sys.argv[3], "tool_input": {key: sys.argv[2]}}))' \
+tool_input = {key: sys.argv[2], **({"pattern": "line"} if sys.argv[1] == "Grep" else {})}
+print(json.dumps({"tool_name": sys.argv[1], "conversation_id": sys.argv[3], "tool_input": tool_input}))' \
     "$1" "$2" "${3:-j1}" | python3 "$GG_HOOKS/read-journal.py" >/dev/null 2>&1
 }
 jg_shell() {  # <label> <want> <command>: run in the fixture project, chat j1
@@ -2922,6 +2923,18 @@ jg_tool StrReplace "$JG_DOC"
 jg_read "edit after the search, then jump -> refused" deny 20
 jg_tool Read "$JG_DOC"
 jg_read "read again after the edit, then jump -> allowed" allow 20
+# **A file-name listing is not a search.** Measured on 2026-12-11 in airouter: Cursor hands its `Glob` to hooks as a
+# `Grep` with no `pattern`; a listing of `.cursor/docs` let a read from line 40 through, unsearched.
+: > "$GG_HOOKS/reads.log"
+printf '{"tool_name":"Grep","conversation_id":"j1","tool_input":{"glob_pattern":"*.md","path":"%s"}}' "$(dirname "$JG_DOC")" \
+  | python3 "$GG_HOOKS/read-journal.py" >/dev/null 2>&1
+jg_read "a file-name listing of the documents, then jump -> refused" deny 20
+KITDIR="$GG_HOOKS" check "a file-name listing of the documents -> allowed" allow gate-understanding.py \
+  "{\"tool_name\":\"Grep\",\"conversation_id\":\"j1\",\"tool_input\":{\"glob_pattern\":\"*.md\",\"path\":\"$(dirname "$JG_DOC")\"}}"
+KITDIR="$GG_HOOKS" check "a file-name listing of the project, documents unopened -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Grep\",\"conversation_id\":\"j1\",\"tool_input\":{\"glob_pattern\":\"*.py\",\"path\":\"$GAPGATE\"}}"
+KITDIR="$GG_HOOKS" check "Qwen's glob of the project, documents unopened -> refused" deny gate-understanding.py \
+  "{\"tool_name\":\"Glob\",\"conversation_id\":\"j1\",\"tool_input\":{\"pattern\":\"*.py\",\"path\":\"$GAPGATE\"}}"
 : > "$GG_HOOKS/reads.log"
 jg_read "jump into a file outside .cursor/docs -> allowed" allow 20 j1 "$GAPGATE/NOTES.md"
 KITDIR="$GG_HOOKS" check "text not in the document -> allowed" allow gate-understanding.py \
