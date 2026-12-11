@@ -1147,6 +1147,55 @@ def named_project(segments: list[str]) -> Path | None:
     return None
 
 
+# The options of `svn commit` that take a value, so the value is not read as a path.
+SVN_VALUE_OPTIONS = {"-m", "--message", "-F", "--file", "--depth", "--changelist", "--cl", "--username",
+                     "--password", "--config-dir", "--config-option", "--with-revprop", "--encoding"}
+
+
+def plain_commit_project(command: str, payload: dict) -> Path | None:
+    """The governed project, with a repository, that a plain `svn commit` (or `svn ci`) in `command` commits, or
+    None.
+
+    **The SVN program run directly skips every check `svn.py commit` meets.** Measured in organization on
+    2026-12-11 16:56: Qwen ran `svn commit` with 144 files scheduled, and no gate wrote a line. Each part of the
+    command (split at `;`, `&&`, `||`, `&`, `|`, line breaks) is read as words, so a quoted message stays one word:
+    `svn.py commit -m "after svn commit"` is not one. A `cd` moves the folder the next part starts in; the project is
+    the one owning the first path argument, else that folder.
+    """
+    cwd = payload.get("cwd")
+    folder = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
+    for part in COMMAND_SEPARATOR.split(command):
+        for piece in part.split("|"):
+            try:
+                words = shlex.split(piece)
+            except ValueError:
+                words = piece.split()
+            if not words:
+                continue
+            if words[0] == "cd" and len(words) > 1:
+                folder = folder / Path(words[1]).expanduser()
+                continue
+            if Path(words[0]).name != "svn" or len(words) < 2 or words[1] not in ("commit", "ci"):
+                continue
+            paths: list[str] = []
+            skip_next = False
+            for word in words[2:]:
+                if skip_next:
+                    skip_next = False
+                elif word in SVN_VALUE_OPTIONS:
+                    skip_next = True
+                elif not word.startswith("-"):
+                    paths.append(word)
+            try:
+                target = (folder / paths[0] if paths else folder).resolve()
+            except (OSError, ValueError):
+                continue
+            project = hookkit.owning_project(target if target.is_dir() else target.parent)
+            if project is not None and hookkit.governed(project) and svn.configured(project):
+                return project
+    return None
+
+
 def committed_project(command: str, payload: dict) -> Path | None:
     """The governed project an `svn.py commit` in `command` commits, or None.
 
@@ -1359,8 +1408,16 @@ def main() -> int:
 
     command = str(payload.get("command"))
     if not SVN_MISSING:
-        committed = committed_project(command, payload)
         after = payload.get("hook_event_name") == "afterShellExecution"
+        plain = None if after else plain_commit_project(command, payload)
+        if plain is not None:
+            return hookkit.deny(
+                f"{plain.name}'s code is committed through the kit, so its checks run first.",
+                f"Command refused: a plain `svn commit` in {plain.name} skips the release checks, the check of the "
+                "code it removes (`Gone:`) and the secret check. Commit with "
+                "`python3 .cursor/hooks/svn.py commit -m \"<the release>\"` from the project's folder instead.",
+            )
+        committed = committed_project(command, payload)
         pending = bool(committed is not None and not after and svn.pending_code(committed))
         # **Every commit of code, service or not, accounts for what it removes.**
         if pending:

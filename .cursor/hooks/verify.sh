@@ -741,7 +741,8 @@ check "grep for service -> allowed" allow gate-release.py \
   '{"command":"grep service notes.md"}'
 check "cat a service file -> allowed" allow gate-release.py \
   '{"command":"cat /etc/systemd/system/opt.service"}'
-# Where nothing is restarted, the commit is the release, so the gate must also be handed `svn.py` commands.
+# Where nothing is restarted, the commit is the release, so the gate must also be handed `svn.py` commands — and a
+# plain `svn commit`, which it refuses (since `.164`).
 mkdir -p "$PROBE/matchers"
 "$KIT/install.sh" "$PROBE/matchers" >/dev/null 2>&1
 release_matchers="$(python3 -c "
@@ -750,11 +751,11 @@ hooks = json.load(open(sys.argv[1]))['hooks']
 print(sorted({row['matcher'] for event in ('beforeShellExecution', 'afterShellExecution')
               for row in hooks.get(event, []) if 'gate-release' in row['command']}))
 " "$PROBE/matchers/.cursor/hooks.json" 2>&1)"
-if [ "$release_matchers" = "['systemctl|service|svn.py']" ]; then
-  printf '  PASS  %-46s before and after\n' "the release gate is handed svn.py commands"
+if [ "$release_matchers" = "['systemctl|service|svn']" ]; then
+  printf '  PASS  %-46s before and after\n' "the release gate is handed svn commands"
   PASS=$((PASS + 1))
 else
-  printf '  FAIL  %-46s %s\n' "the release gate is handed svn.py commands" "$release_matchers"
+  printf '  FAIL  %-46s %s\n' "the release gate is handed svn commands" "$release_matchers"
   FAIL=$((FAIL + 1))
 fi
 
@@ -6162,9 +6163,13 @@ class Cursor:
         tool = payload.get("tool_name", "")
         answer = "allow"
         self.reason = ""
+        command = payload.get("command")
         for entry in self.hooks.get(event, []):
             matcher = entry.get("matcher", "*")
             if matcher != "*" and tool and not re.fullmatch(matcher, tool):
+                continue
+            # A shell event's matcher is matched against the command, as Cursor does — a hook it filters out never runs.
+            if matcher != "*" and isinstance(command, str) and not re.search(matcher, command):
                 continue
             done = subprocess.run(entry["command"], shell=True, input=json.dumps(payload), capture_output=True,
                                   text=True, cwd=self.root)
@@ -6348,6 +6353,14 @@ def rows_run(host):
         step("allow", f"read all of {name}", agent.read(docs / name))
     step("allow", "search the code", agent.search(root / "static", "addBox"))
     step("allow", "read the code", agent.read(plans))
+    step("deny", "a plain svn commit is refused", agent.shell("svn commit -m x"), said="svn.py commit")
+    step("deny", "a plain svn ci after a cd is refused", agent.shell("cd static && svn ci -m x"), said="svn.py commit")
+    step("deny", "a plain svn commit of the project's file from /tmp is refused",
+         agent.shell(f"cd /tmp && svn commit {plans} -m x"), said="svn.py commit")
+    step("allow", "a plain svn commit in /tmp is not the project's", agent.shell("cd /tmp && svn commit -m x"))
+    step("allow", "svn status runs", agent.shell("svn status"))
+    step("allow", "svn.py commit whose message says svn commit",
+         agent.shell('python3 .cursor/hooks/svn.py commit -m "after svn commit"'))
     step("allow", "write the plan, no Behaviour line", agent.edit(state, "- (not written yet)", ROWS_PLAN),
          swap(state, "- (not written yet)", ROWS_PLAN))
     agent.prompt("approve")

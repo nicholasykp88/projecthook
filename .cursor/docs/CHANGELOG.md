@@ -3,6 +3,27 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.164
+
+**A plain `svn commit` in a project is refused and pointed to `svn.py commit`, which runs every check.**
+
+- The reader: "fix plain svn commit". Measured in organization on 2026-12-11 16:56: Qwen ran a plain `svn commit`
+  with 144 files scheduled; no gate wrote a line, so the release checks, `.163`'s removed-code check and
+  `svn.py`'s secret check were all skipped.
+- Two causes. `gate-release.py` matched only `svn.py commit`; and `install.sh` registered it with the matcher
+  `systemctl|service|svn.py`, so the plain command was never handed to it. Found while building: with only the
+  first fixed, the Qwen session still let the commit through.
+- `gate-release.py` `plain_commit_project()`: each part of the command read as words (a quoted message stays one
+  word), its `cd`s followed, the project owning the first path argument, else the folder. A governed project with
+  a repository → refused. `install.sh`: the matcher is `systemctl|service|svn` on both shell events; any other `svn`
+  command is allowed at once.
+- Suite: the Cursor stand-in in section 33 now applies a shell event's matcher to the command, as the Qwen adapter
+  does — it ignored matchers, which hid the second cause. Six new session steps under each host: `svn commit`,
+  `cd static && svn ci`, a project file committed from `/tmp` refused; a commit in `/tmp`, `svn status`, and
+  `svn.py commit -m "after svn commit"` allowed. On `.163`'s hooks 2 sessions fail; here 650 passed, 0 failed.
+- Not seen: a program that runs `svn` itself (`bash -c`, a script).
+- Rollback point: `.163` = projectHook SVN r184, GitHub `v2026-11-25.163`.
+
 ## 2026-11-25.163
 
 **The reader's words stay in the trace of the feature they shaped; every plan answers them; and every commit of

@@ -608,8 +608,10 @@ echo "$KIT_VERSION" > "$HOOKS_DIR/VERSION"
 # **`gate-understanding.py` reads shell commands too** — its check for a command that writes `Approved: yes`
 # needs the command. Measured: it was registered for edits only, in every folder, so
 # `cd <project>/.cursor/docs && sed -i 's/Approved: no/Approved: yes/' WORKFLOW.md` passed every hook.
-HOOKS="beforeShellExecution gate-release.py true systemctl|service|svn.py 10 -
-afterShellExecution gate-release.py false systemctl|service|svn.py 20 -
+# **`gate-release.py` sees every `svn` command before it runs**, not only `svn.py`: a plain `svn commit` must reach
+# it to be refused. Measured in organization on 2026-12-11 16:56: a plain commit of 144 files, and no gate line.
+HOOKS="beforeShellExecution gate-release.py true systemctl|service|svn 10 -
+afterShellExecution gate-release.py false systemctl|service|svn 20 -
 afterShellExecution gate-understanding.py false .* 10 -
 beforeShellExecution guard-hooks.py true .* 10 -
 beforeShellExecution gate-understanding.py true .* 10 -
