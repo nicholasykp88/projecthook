@@ -51,10 +51,16 @@ the one that actually happens; it cannot stop a determined one, and saying so is
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from pathlib import Path
 
 import hookkit
+
+try:
+    import svn
+except ImportError:
+    svn = None
 
 HOOKS = Path(__file__).resolve().parent
 QWEN_SETTINGS = HOOKS.parent.parent / ".qwen" / "settings.json"
@@ -112,6 +118,89 @@ APPLIES_PATCH = re.compile(r"(?:^|[\s;&|(])(?:patch|git\s+apply)\s")
 # `sudo` or `svnadmin` as a word of the command, also inside quotes — `ssh host 'sudo …'` and a Python list
 # `["ssh", host, "sudo", "-S", …]` both run it, and inside `python3 -c "…"` that list's quotes are `\"`.
 ADMIN_COMMAND = re.compile(r"(?:^|[\s;&|(`'\"])(?:sudo|svnadmin)(?=[\s'\",)\\]|$)")
+
+
+# **What SVN cannot undo is asked; what it can is not.** The reader, 2026-12-11: "we have svn, why we so affraid to
+# not let ai to do things?" — so Qwen runs in `yolo` and this guard asks only before a command or an edit that
+# reaches what SVN does not keep: a name the project ignores (organization: `data`, `config.yaml`, `certs`) or a
+# path outside the project. Measured in Qwen 0.29.7: a hook's `ask` is shown to the reader in `yolo` too.
+# Programs that only read what they are named: a part run by one of these writes nothing but its `>` target.
+READS_ONLY = {"grep", "egrep", "rg", "wc", "cat", "head", "tail", "ls", "stat", "diff", "file", "du", "echo",
+              "printf", "cd", "test", "md5sum", "sha256sum", "svn", "svnversion", "true"}
+# Outside a project, these hold nothing a project needs back: scratch copies, devices, the hosts' own notes.
+SCRATCH = (Path("/tmp"), Path("/dev"), Path.home() / ".qwen", Path.home() / ".cursor",
+           Path.home() / ".local" / "state" / "cursor")
+SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
+REDIRECTS = {">", ">>", "&>", ">|"}
+
+
+def names_ignored(word: str, names: set[str]) -> bool:
+    """Whether `word` names one of `names`: the whole word, or inside it after a quote, `/`, `=` or `(` and before
+    `/`, a quote or `)` — `connect('data/app.db')`. A name followed by a space is prose: `-m "fix data export"`."""
+    for name in names:
+        if word.strip("'\"") == name or word.startswith(f"{name}/") or word.startswith(f"./{name}"):
+            return True
+        if re.search(rf"(?<![^\s'\"/=(]){re.escape(name)}(?![^/'\")])", word):
+            return True
+    return False
+
+
+def outside(word: str, project: Path) -> bool:
+    """Whether `word` is an absolute path outside `project` and outside `SCRATCH`."""
+    word = word.strip("'\"")
+    if not word.startswith(("/", "~")):
+        return False
+    try:
+        path = Path(word).expanduser().resolve()
+    except (OSError, ValueError):
+        return True
+    return not any(path.is_relative_to(root) for root in (project, *SCRATCH))
+
+
+def not_undoable(command: str, cwd: Path) -> str:
+    """What in a shell command SVN could not undo, or "" — an ignored name or an outside path that a writing part
+    names, a `>` target of either, or any writing part after a `cd` into one."""
+    project = hookkit.owning_project(cwd) or hookkit.ROOT
+    names = svn.ignored_names(project) if svn is not None else set()
+    try:
+        # A line break ends a command as `;` does; inside quotes the `;` stays part of the word.
+        lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        words = list(lexer)
+    except ValueError:
+        # A heredoc or an open quote: judged as one writing part, word by word.
+        words = ["sh", *command.split()]
+
+    def reached(word: str) -> bool:
+        return names_ignored(word, names) or outside(word, project)
+
+    parts: list[list[str]] = [[]]
+    for word in words:
+        if word in SEPARATORS:
+            parts.append([])
+        else:
+            parts[-1].append(word)
+    inside_untracked = False
+    for part in parts:
+        if not part:
+            continue
+        for index, word in enumerate(part[:-1]):
+            if word in REDIRECTS and reached(part[index + 1]):
+                return part[index + 1]
+        program = Path(part[0]).name
+        if program == "cd":
+            inside_untracked = inside_untracked or any(reached(word) for word in part[1:])
+            continue
+        if program in READS_ONLY:
+            continue
+        if inside_untracked:
+            return " ".join(part)[:80]
+        # A copy is judged by its destination: `cp data/app.db /tmp/t.db` takes a scratch copy.
+        arguments = part[-1:] if program == "cp" else part[1:]
+        for word in arguments:
+            if reached(word):
+                return word[:80]
+    return ""
 
 
 def writes_into_hooks(command: str) -> bool:
@@ -199,6 +288,16 @@ def main() -> int:
             "Command put to the reader: it writes into `.cursor/` or `.qwen/`. Say beforehand what it changes and why; it "
             "runs only if they allow it.",
         )
+    if isinstance(command, str):
+        cwd = Path(str(payload.get("cwd") or hookkit.ROOT))
+        reached = not_undoable(command, cwd)
+        if reached:
+            return hookkit.ask(
+                f"This command reaches `{reached}`, which SVN does not keep — it cannot be undone from SVN:\n"
+                f"    {command.strip()[:300]}\nAllow it?",
+                f"Command put to the reader: it names `{reached}` — a name the project's SVN ignores, or a path "
+                "outside the project. Say beforehand what it changes there; it runs only if they allow it.",
+            )
     if isinstance(command, str) and ADMIN_COMMAND.search(command):
         return hookkit.ask(
             f"This command runs `sudo` or `svnadmin` — it acts as root, or on the SVN repositories every project "
@@ -230,6 +329,18 @@ def main() -> int:
     # Qwen Code's hooks live in `.qwen/settings.json`: an agent that could rewrite it would switch the kit off.
     is_config = (path.name == "hooks.json" and path.parent == HOOKS.parent) or path == QWEN_SETTINGS
     if not (in_hooks or in_rules or is_config):
+        project = hookkit.owning_project(path.parent) or hookkit.ROOT
+        names = svn.ignored_names(project) if svn is not None else set()
+        try:
+            parts = path.relative_to(project).parts
+        except ValueError:
+            parts = ()
+        if any(part in names for part in parts) or outside(str(path), project):
+            return hookkit.ask(
+                f"This edit changes `{path}`, which SVN does not keep — it cannot be undone from SVN. Allow it?",
+                "Edit put to the reader: the file is one the project's SVN ignores, or outside the project. Say "
+                "beforehand what changes in it; it is written only if they allow it.",
+            )
         return hookkit.allow()
 
     # Documentation and logs are not guardrails: a note cannot enforce anything, and refusing it

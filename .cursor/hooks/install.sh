@@ -722,24 +722,18 @@ settings = target / ".qwen" / "settings.json"
 command = f"python3 {target}/.cursor/hooks/qwen-adapter.py"
 events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
 context_files = [".cursor/rules/rules.mdc", ".cursor/rules/project-docs.mdc"]
-# What Qwen may do without a click — measured in organization's Qwen on 2026-12-11: the reader clicked 34 edits,
-# 33 browser steps and 30 shell commands in one session, most of them checks, clean-ups and kit commits. Cursor
-# asks for none of them; the gates still judge each one. A `deny` rule wins in Qwen, so a reader blocks one there.
-# **A `Bash(...)` rule is a prefix, not a command.** Qwen matches `Bash(x)` against `x` and `x <anything>`, and a
-# `>` write rides along. Measured with Qwen's own `PermissionManager` (`.159`): `Bash(rm -rf .playwright-mcp)`
-# allowed `rm -rf .playwright-mcp /etc`, and `Bash(grep *)` allowed `grep a b > /etc/x`. So no `rm` rule, and the
-# `ask` rule makes any command holding `>` ask — Qwen's explicit ask beats an allow. A substitution rides along
-# the same way: `.161` measured `grep x $(rm -rf data)` allowed, so `$`, a backtick and `<(` ask too (`$HOME`
-# measured still allowed). With a `cd` in the command, Qwen judges a part with no rule on the whole command, so
-# `cd <project> && node --check a.js && echo ok` asked: hence the `cd` to this folder only, `echo` and `tail`.
-# Not here: `date` (`date -s` sets the clock), a restart, inline scripts, any `rm`.
-allowed = ["Edit", "mcp__playwright", "Bash(node --check *)", "Bash(wc *)", "Bash(grep *)", "Bash(svn status*)",
+# **Qwen runs without a click; the kit's hooks ask where SVN cannot undo** (`.162`). The reader: "we have svn, why
+# we so affraid to not let ai to do things?" Measured in Qwen 0.29.7: in `yolo` a hook's `ask` and a settings `ask`
+# rule are still put to the reader, and a hook's `deny` still blocks — so `guard-hooks.py` asks before a command or
+# edit reaching what SVN does not keep, `gate-release.py` asks before a restart, and every drift gate refuses as
+# before. `.157`–`.161` listed safe commands instead (a `Bash(...)` rule is a prefix, so each list had holes);
+# those rules are removed, the `ask` ones too, since under `yolo` they would stop every `>`, `$` and backtick.
+retired = ["Edit", "mcp__playwright", "Bash(node --check *)", "Bash(wc *)", "Bash(grep *)", "Bash(svn status*)",
            "Bash(python3 .cursor/hooks/svn.py commit *)", "Bash(python3 .cursor/hooks/svn.py update*)",
            "Bash(python3 .cursor/hooks/check-drift.py --check .)",
            "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)",
-           f"Bash(cd {target})", "Bash(echo *)", "Bash(tail *)"]
-asked = ["Bash(*>*)", "Bash(*$*)", "Bash(*`*)", "Bash(*<(*)"]
-retired = ["Bash(rm -rf .playwright-mcp)"]
+           f"Bash(cd {target})", "Bash(echo *)", "Bash(tail *)", "Bash(rm -rf .playwright-mcp)",
+           "Bash(*>*)", "Bash(*$*)", "Bash(*`*)", "Bash(*<(*)"]
 
 existing: dict = {}
 if settings.is_file():
@@ -764,14 +758,15 @@ for event in events:
         groups.append({"matcher": "*", "hooks": [{"type": "command", "command": command}]})
     hooks[event] = groups
 existing.setdefault("context", {})["fileName"] = context_files
+tools = existing.get("tools")
+if not isinstance(tools, dict):
+    tools = existing["tools"] = {}
+tools["approvalMode"] = "yolo"
 permissions = existing.get("permissions")
-if not isinstance(permissions, dict):
-    permissions = existing["permissions"] = {}
-for kind, rules in (("allow", allowed), ("ask", asked)):
-    if not isinstance(permissions.get(kind), list):
-        permissions[kind] = []
-    permissions[kind] += [rule for rule in rules if rule not in permissions[kind]]
-permissions["allow"] = [rule for rule in permissions["allow"] if rule not in retired]
+if isinstance(permissions, dict):
+    for kind in ("allow", "ask"):
+        if isinstance(permissions.get(kind), list):
+            permissions[kind] = [rule for rule in permissions[kind] if rule not in retired]
 
 if json.dumps(existing, sort_keys=True) == before:
     print("  .qwen/settings.json: unchanged")

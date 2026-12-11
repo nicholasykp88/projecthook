@@ -600,7 +600,9 @@ check "copy into a relative .cursor -> asked" ask guard-hooks.py \
   '{"command":"cp /tmp/x.py .cursor/hooks/x.py"}'
 check "copy a state file into a /tmp kit -> refused" deny guard-hooks.py \
   '{"command":"cp /tmp/x /tmp/kitdraft-scratch/.cursor/hooks/reads.log"}'
-check "the distribution command -> allowed" allow guard-hooks.py \
+check "the install command here -> allowed" allow guard-hooks.py \
+  '{"command":"./.cursor/hooks/install.sh --force ."}'
+check "the distribution to other folders -> asked" ask guard-hooks.py \
   '{"command":"./.cursor/hooks/install.sh --force /elsewhere"}'
 
 # **A verb on one line must not pair with a path three lines later.** Measured: a Python heredoc that
@@ -839,19 +841,17 @@ check "a declared check that cannot run -> refused" deny gate-release.py \
 D=$(docs_project docs-tested-ok 'Tested: browser_test.py -> PASS')
 check "a recorded test -> restart asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
-# **A question the host may answer itself is not a question.** Measured in organization on 2026-12-09: two
-# restarts were recorded 9 and 16 seconds after the question, with no message from the reader, under Qwen's
-# `auto` mode. Cursor sends no `permission_mode`, so its question stays a question.
+# **Every Qwen mode shows the question to a person** (`.162`). `.140` refused outside `default`, reading two
+# restarts recorded 9 and 16 s after the question as Qwen answering itself; Qwen's record says `accept` for both —
+# the reader's click — and Qwen 0.29.7 runs no call unasked while a hook says `ask`, in `yolo` and `auto` too.
 check "a restart with no mode (Cursor) -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
 check "a restart in default mode -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"default\"}"
-check "a restart in auto mode -> refused" deny gate-release.py \
+check "a restart in auto mode -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"auto\"}"
-check "a restart in yolo mode -> refused" deny gate-release.py \
+check "a restart in yolo mode -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"yolo\"}"
-check "a restart in a mode the kit does not know -> refused" deny gate-release.py \
-  "{\"command\":\"systemctl restart $(basename "$D")\",\"permission_mode\":\"auto_edit\"}"
 
 # **Each risky case the plan names must be tested.** Measured in organization release 211: its AI noted that a
 # failing save might drop the Outsider choice, tested 20 saves that work and none that fail, and shipped it.
@@ -4003,51 +4003,24 @@ PY
 qtruth "install writes Qwen's settings" "6 events, the two rules" $?
 python3 - "$QW/.qwen/settings.json" "$(cd "$QW" && pwd -P)" <<'PY'
 import json, sys
-permissions = json.load(open(sys.argv[1]))["permissions"]
-allow = permissions["allow"]
-assert {"Edit", "mcp__playwright", "Bash(python3 .cursor/hooks/svn.py commit *)",
-        "Bash(python3 -m py_compile *)", "Bash(/usr/bin/python3.11 -m py_compile *)"} <= set(allow)
-assert not any(rule.startswith(("Bash(date", "Bash(rm", "Bash(systemctl", "Bash(python3 -c")) for rule in allow)
-assert {"Bash(*>*)", "Bash(*$*)", "Bash(*`*)", "Bash(*<(*)"} <= set(permissions["ask"])
-assert f"Bash(cd {sys.argv[2]})" in allow
+settings = json.load(open(sys.argv[1]))
+assert settings["tools"]["approvalMode"] == "yolo"
+permissions = settings.get("permissions", {})
+rules = [*permissions.get("allow", []), *permissions.get("ask", [])]
+assert not any(rule in ("Edit", "Bash(grep *)", "Bash(*>*)", "Bash(rm -rf .playwright-mcp)") for rule in rules)
 PY
-qtruth "install lets Qwen edit and run the kit's checks unasked" "kit rules; no rm; '>', '\$', '\`' ask" $?
+qtruth "install runs Qwen in yolo, with no rule lists" "yolo; .157-.161 rules gone" $?
 
-# **Qwen judges these rules, so Qwen's own checker proves them.** A `Bash(...)` rule is a prefix: measured in
-# `.159`, `Bash(rm -rf .playwright-mcp)` let `rm -rf .playwright-mcp /etc` run, and `Bash(grep *)` let
-# `grep a b > /etc/x` run, with no click; in `.161`, `grep x $(rm -rf data)` too. This runs the installed Qwen's `PermissionManager` on the settings the
-# install just wrote; where Qwen is not installed it is skipped, not passed.
+# **`yolo` is safe only while Qwen still shows a hook's `ask`.** Measured in Qwen 0.29.7 (`.162`): the scheduler runs
+# a call unasked only when `!preToolUseAsk` — so the kit's questions reach the reader. A Qwen that drops that
+# condition would run everything the kit asks about; this fails then. Skipped where Qwen is not installed.
 QWEN_BIN="$(command -v qwen 2>/dev/null)"
-QWEN_PM="$( [ -n "$QWEN_BIN" ] && grep -l 'var PermissionManager=class' "$(dirname "$(readlink -f "$QWEN_BIN")")"/chunks/*.js 2>/dev/null | head -1)"
-if [ -n "$QWEN_PM" ] && command -v node >/dev/null; then
-  qwen_judged="$(QWEN_PM="$QWEN_PM" SETTINGS="$QW/.qwen/settings.json" ROOT="$(cd "$QW" && pwd -P)" node --input-type=module 2>&1 <<'JS'
-const { PermissionManager } = await import(process.env.QWEN_PM);
-const fs = await import('node:fs');
-const permissions = JSON.parse(fs.readFileSync(process.env.SETTINGS, 'utf8')).permissions;
-const root = process.env.ROOT;
-const pm = new PermissionManager({
-  getPermissionsAllow: () => permissions.allow, getPermissionsAsk: () => permissions.ask ?? [], getPermissionsDeny: () => [],
-  getProjectRoot: () => root, getCwd: () => root, getApprovalMode: () => 'default',
-  getWorkspaceContext: () => ({ isPathWithinWorkspace: p => p.startsWith(root), getDirectories: () => [root] }),
-});
-pm.initialize();
-const cases = [['rm -rf .playwright-mcp /etc', 'ask'], ['grep a b > /etc/x', 'ask'], ['svn status 2>&1', 'ask'],
-  ['svn status', 'allow'], ['node --check a.js', 'allow'], ['python3 .cursor/hooks/svn.py commit -m x', 'allow'],
-  ['grep x $(rm -rf data)', 'ask'], ['grep x `rm -rf data`', 'ask'],
-  ['cd /srv/other && python3 .cursor/hooks/svn.py commit -m x', 'ask'],
-  [`cd ${root} && node --check a.js && echo ok`, 'allow']];
-for (const [command, want] of cases) {
-  const got = await pm.isCommandAllowed(command, root);
-  console.log(got === want ? 'ok' : 'WRONG', `${command} -> ${got}`);
-}
-JS
-)"
-  ! printf '%s\n' "$qwen_judged" | grep -qv '^ok' && [ "$(printf '%s\n' "$qwen_judged" | grep -c '^ok')" -eq 10 ]
-  judged=$?
-  qtruth "Qwen's own checker: nothing hidden runs unasked" "10 commands judged as planned" "$judged"
-  [ "$judged" = 0 ] || printf '%s\n' "$qwen_judged" | grep -v '^ok' | head -3 | sed 's/^/        /'
+QWEN_CHUNKS="$( [ -n "$QWEN_BIN" ] && dirname "$(readlink -f "$QWEN_BIN")")/chunks"
+if [ -n "$QWEN_BIN" ] && [ -d "$QWEN_CHUNKS" ]; then
+  grep -q 'if(!preToolUseAsk&&!needsConfirmation(' "$QWEN_CHUNKS"/*.js
+  qtruth "the installed Qwen shows a hook's ask in yolo" "the condition is in its scheduler" $?
 else
-  printf '  skip  %-46s %s\n' "Qwen's own checker judges the rules" "qwen or node not installed"
+  printf '  skip  %-46s %s\n' "the installed Qwen shows a hook's ask in yolo" "qwen not installed"
 fi
 printf '%s' "$qwinstall" | grep -q 'open `qwen` in this project once and approve its hooks'
 qtruth "install says Qwen asks once" "said" $?
@@ -4119,8 +4092,9 @@ sed_i 's/^Approved: .*/Approved: no/' "$QW/.cursor/docs/WORKFLOW.md"
 
 # **Qwen's approval mode reaches the gate.** Measured in organization on 2026-12-09: two restarts were recorded 9
 # and 16 seconds after the question, with no message from the reader, under Qwen's `auto` mode. The adapter used to
-# drop `permission_mode`, so the gate could not tell which host was asking. The gate's own mode rules are proved
-# above; here the proof is that Qwen's mode arrives, and that a Cursor call carries none.
+# drop `permission_mode`, so the gate could not tell which host was asking. (`.162`: Qwen's record shows the reader
+# clicked both; the gate no longer refuses by mode.) Here the proof is that Qwen's mode arrives, and that a Cursor
+# call carries none.
 python3 - "$QW" <<'PY'
 import json, os, subprocess, sys
 QW = sys.argv[1]
@@ -4182,7 +4156,7 @@ qcheck "a fail-closed hook crashes under Qwen -> refused" deny \
 python3 - "$QW/.qwen/settings.json" <<'PY'
 import json, sys
 settings = json.load(open(sys.argv[1]))
-settings["permissions"]["allow"].append("Bash(make *)")
+settings.setdefault("permissions", {}).setdefault("allow", []).append("Bash(make *)")
 json.dump(settings, open(sys.argv[1], "w"), indent=2)
 PY
 before_settings="$(file_hash < "$QW/.qwen/settings.json")"
@@ -4195,13 +4169,14 @@ assert "Bash(make *)" in allow and len(allow) == len(set(allow))' "$QW/.qwen/set
 qtruth "a second install keeps the reader's own Qwen rule" "kept, no duplicate" $?
 python3 -c 'import json, sys
 settings = json.load(open(sys.argv[1]))
-settings["permissions"]["allow"].append("Bash(rm -rf .playwright-mcp)")
+settings["permissions"]["allow"] += ["Bash(rm -rf .playwright-mcp)", "Edit", "Bash(grep *)"]
+settings["permissions"]["ask"] = ["Bash(*>*)", "Bash(*$*)"]
 json.dump(settings, open(sys.argv[1], "w"), indent=2)' "$QW/.qwen/settings.json"
 "$KIT/install.sh" "$QW" >/dev/null 2>&1
 python3 -c 'import json, sys
-allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
-assert "Bash(rm -rf .playwright-mcp)" not in allow and "Bash(make *)" in allow' "$QW/.qwen/settings.json"
-qtruth "an install over .157's settings removes its delete rule" "removed, reader's rule kept" $?
+permissions = json.load(open(sys.argv[1]))["permissions"]
+assert permissions["allow"] == ["Bash(make *)"] and permissions["ask"] == []' "$QW/.qwen/settings.json"
+qtruth "an install over .161's settings removes its rules" "removed, reader's rule kept" $?
 
 printf '{"hook_event_name":"Stop","session_id":"qe","prompt_id":"qe#1","cwd":"%s","last_assistant_message":"I changed it."}' "$QW" \
   | python3 "$QWA" >/dev/null 2>&1
@@ -5642,6 +5617,35 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
     printf '  FAIL  %-46s %s\n' "checkout keeps secrets and kit state out of SVN" "$(head -1 <<< "$checkout_out")"
     FAIL=$((FAIL + 1))
   fi
+
+  # **What SVN cannot undo is asked; what it can is not** (`.162`). The project ignores `data` and `config.yaml`,
+  # as organization does; Qwen runs in `yolo`, so this guard's `ask` is the only question left.
+  svn propset svn:ignore "$(printf 'data\nconfig.yaml\n')" "$SV" >/dev/null 2>&1
+  sv_guard() {  # <label> <want> <command>, run in the project
+    KITDIR="$SV/.cursor/hooks" check "$1" "$2" guard-hooks.py "$(python3 -c \
+      'import json, sys; print(json.dumps({"command": sys.argv[1], "cwd": sys.argv[2]}))' "$3" "$SV")"
+  }
+  sv_edit() {  # <label> <want> <path>
+    KITDIR="$SV/.cursor/hooks" check "$1" "$2" guard-hooks.py \
+      "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$3\"}}"
+  }
+  sv_guard "deleting an ignored folder -> asked" ask "rm -rf data"
+  sv_guard "reading the ignored settings -> allowed" allow 'grep -n "^release:" config.yaml'
+  sv_guard "a script opening the database -> asked" ask "python3 -c \"import sqlite3; sqlite3.connect('data/app.db')\""
+  sv_guard "a copy of the database to /tmp -> allowed" allow "cp data/app.db /tmp/t.db"
+  sv_guard "a write outside the project -> asked" ask "echo x > /etc/hosts"
+  sv_guard "a cd into the ignored folder, then rm -> asked" ask "cd data && rm app.db"
+  sv_guard "a delete on its own line after a read -> asked" ask "$(printf 'echo ok\nrm -rf data')"
+  sv_guard "a commit message saying data -> allowed" allow 'python3 .cursor/hooks/svn.py commit -m "fix data export"'
+  sv_guard "a check of tracked code -> allowed" allow "node --check a.js && echo ok | tail -4"
+  sv_edit "editing the ignored settings -> asked" ask "$SV/config.yaml"
+  sv_edit "editing inside the ignored folder -> asked" ask "$SV/data/notes.txt"
+  sv_edit "editing tracked code -> allowed" allow "$SV/app.py"
+  sv_edit "editing outside the project -> asked" ask "/etc/x.conf"
+  sv_edit "editing a scratch file in /tmp -> allowed" allow "/tmp/scratch.py"
+  check "no SVN: a delete inside the project -> allowed" allow guard-hooks.py \
+    "{\"command\":\"rm -rf data\",\"cwd\":\"$PROBE\"}"
+  svn propdel svn:ignore "$SV" >/dev/null 2>&1
   sv_out="$("$KIT/install.sh" "$SV" 2>&1)"; sv_rc=$?
   if [ "$sv_rc" -eq 0 ] && grep -q 'every step a file can prove is done' <<< "$sv_out"; then
     printf '  PASS  %-46s exit 0\n' "a project that did every step installs clean"
@@ -6008,13 +6012,11 @@ say(guard.writes_into_hooks("cp /tmp/x.py .cursor/hooks/y.py; echo done")
     and not guard.writes_into_hooks("cp .cursor/hooks/x.py /tmp/y.py && echo saved"),
     "the hook guard sees a copy into .cursor before ;", "into: refused, out: free")
 
-# 4. A refused release names every problem at once, and the host's mode with it.
+# 4. A refused release names every problem at once.
 release = load("gate-release")
 held = release.verdict(sec)
 say(held["permission"] == "deny" and "problems" in held["agent_message"] and "phase" in held["agent_message"]
     and "Approved: no" in held["agent_message"], "a refused release lists every problem at once", held["agent_message"][:60])
-say("/approval-mode default" in release.mode_hint({"permission_mode": "auto"}) and release.mode_hint({}) == "",
-    "the host's auto mode is named with the other problems", "auto: named, Cursor: nothing")
 
 # 5. Every section the plan's Read: names must be reached this turn.
 def journal(chat, *calls):

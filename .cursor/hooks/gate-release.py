@@ -1177,13 +1177,10 @@ def commit_release(project: Path, payload: dict) -> int:
         return hookkit.deny(
             result["user_message"],
             result["agent_message"] + f" {project.name} has no service on this computer, so this commit is its "
-            "release and needs the same paperwork a restart does." + mode_hint(payload),
+            "release and needs the same paperwork a restart does.",
         )
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
-    refused = refuse_when_host_would_answer(payload, project)
-    if refused is not None:
-        return refused
     return hookkit.ask(
         f"{newer_kit_note()}Commit {project.name}{release}? It has no service here, so this commit is the release. "
         "Its paperwork is complete: approval, restatement, test and log line were checked, and the stamps, "
@@ -1213,40 +1210,10 @@ def record_release(project: Path, chat: str | None) -> None:
         hookkit.journal_line(chat, "KitNote", note)
 
 
-def host_puts_questions_to_a_person(payload: dict) -> bool:
-    """Whether this host will show a release question to the reader rather than answer it itself.
-
-    **Qwen's `auto` mode answers its own permission questions.** Measured in organization on 2026-12-09: the
-    restart was asked at 21:47:41 and recorded at 21:47:50, and asked at 01:34:16 and recorded at 01:34:32, with no
-    message from the reader in between (their last was 01:33:59). Cursor sends no `permission_mode` and always
-    shows the question, so an absent field is a person. Any other mode a kit does not know is refused, not asked:
-    a question the host may answer is not a question.
-    """
-    mode = payload.get("permission_mode")
-    return mode is None or mode == "default"
-
-
-def mode_hint(payload: dict) -> str:
-    """The host's mode as one more problem of a refused release, so it is not found on the next attempt; else ""."""
-    if host_puts_questions_to_a_person(payload):
-        return ""
-    return (f" Also: the host sent `permission_mode: {payload.get('permission_mode')}`, so the release would be held "
-            "next — ask the reader to switch to the normal mode (`/approval-mode default`) before the retry.")
-
-
-def refuse_when_host_would_answer(payload: dict, project: Path) -> int | None:
-    """The refusal when the host would answer the release question itself, or None when a person will see it."""
-    if host_puts_questions_to_a_person(payload):
-        return None
-    mode = payload.get("permission_mode")
-    return hookkit.deny(
-        f"{project.name}'s release waits: this tool answers its own questions, so the reader would never see "
-        "the restart. Switch it to its normal mode (`/approval-mode default` in Qwen Code), then restart.",
-        f"Release held: the host sent `permission_mode: {mode}`, in which an automatic reviewer answers a tool "
-        "permission itself — measured in organization on 2026-12-09, two restarts were allowed 9 and 16 seconds "
-        "after the question with no message from the reader. Ask the reader to switch to the normal mode "
-        "(`/approval-mode default`), then run the restart again. Do not try another route to restart it.",
-    )
+# **Every Qwen mode shows the release question to a person.** `.140` refused a restart outside `default` mode,
+# reading two restarts recorded 9 and 16 s after the question as answered by Qwen itself. Qwen's own record says
+# `accept` for both (2026-12-09 13:47:50 and 17:34:32 UTC) — a person's choice in the dialog; Qwen's own approval
+# is `auto_accept` — and Qwen 0.29.7 runs no call unasked while a hook says `ask`, in `yolo` and `auto` too.
 
 
 def main() -> int:
@@ -1318,8 +1285,7 @@ def main() -> int:
         return hookkit.deny(
             result["user_message"],
             result["agent_message"] + " This gate reads words, not intent: a command that only mentions "
-            "restarting this project (a search, a note) is judged the same — use the Grep or Write tool."
-            + mode_hint(payload),
+            "restarting this project (a search, a note) is judged the same — use the Grep or Write tool.",
         )
     unreadable = unreadable_by_unit(project, segments)
     if unreadable:
@@ -1334,9 +1300,6 @@ def main() -> int:
     committed = " Everything on disk is committed to SVN." if svn.configured(project) else ""
     # **The kit note goes first.** Measured in organization: as the last sentence of this question it was
     # allowed in 8 seconds and never read.
-    refused = refuse_when_host_would_answer(payload, project)
-    if refused is not None:
-        return refused
     return hookkit.ask(
         f"{newer_kit_note()}Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test "
         f"and log line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",

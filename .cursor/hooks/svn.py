@@ -348,6 +348,20 @@ def revision(project: Path) -> str:
     return found.group(1) if found else ""
 
 
+def ignored_names(project: Path) -> set[str]:
+    """The names SVN does not keep in `project` — its `svn:ignore` and `svn:global-ignores` on the root — so a
+    change to them cannot be undone from SVN. Literal names only; a pattern such as `*.pem` is left out.
+    Empty when the folder is not a working copy. Local: `svn propget`."""
+    if not is_working_copy(project):
+        return set()
+    names: set[str] = set()
+    for prop in ("svn:ignore", "svn:global-ignores"):
+        outcome = run(project, None, ["svn", "propget", prop, "."], server=False, timeout=LOCAL_TIMEOUT)
+        if outcome.code == 0:
+            names.update(name for name in outcome.output.split() if not any(c in name for c in "*?["))
+    return names
+
+
 def set_ignores(project: Path) -> str:
     """Add the kit's names to `svn:global-ignores` on the root, keeping any the project set itself, and stop
     versioning a kit runtime file that was added before its name was ignored."""

@@ -3,6 +3,32 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.162
+
+**Qwen runs without a click; the kit asks only before what SVN cannot undo — the database, the settings file,
+certificates, anything outside the project — and before a restart.**
+
+- The reader: "actually we have svn, why we so affraid to not let ai to do things? we only dont want ai to drift
+  and hallucinate." Since `.159` organization's reader clicked 8 shell commands, each on something inside the
+  project. `.157`–`.161` tried to list safe commands for Qwen; a `Bash(...)` rule is a prefix, so every list had a
+  hole (`rm -rf .playwright-mcp /etc`, `grep x $(rm -rf data)` ran unasked).
+- Measured in Qwen 0.29.7's scheduler: a call runs unasked only when `!preToolUseAsk && !pmForcedAsk` — in `yolo`
+  and `auto` too, a hook's `ask` reaches the reader, and a hook's `deny` always blocks.
+- `install.sh`: `tools.approvalMode` = `yolo` in every project's `.qwen/settings.json`; the `.157`–`.161` rules are
+  removed from `permissions.allow` and `permissions.ask` (the reader's own are kept). To go back, delete that key.
+- `guard-hooks.py` `not_undoable()` and the tool path: **ask** when a writing command, or an edit, names a name the
+  project's SVN ignores (`svn.py` `ignored_names()`: `svn:ignore` + `svn:global-ignores`, literal names) or a path
+  outside the project and `/tmp`. Reading programs and a `cp` into `/tmp` run; a commit message mentioning "data"
+  runs. A project without SVN: only outside paths ask. Not seen: a program that writes the database without naming
+  it in the command. The kit's own distribution (`install.sh --force /scripts`) now asks here, once per release.
+- `gate-release.py`: `refuse_when_host_would_answer()`, `mode_hint()` and `host_puts_questions_to_a_person()` are
+  deleted. `.140`'s cause was wrong: the two restarts it cited (2026-12-09 13:47:50, 17:34:32 UTC) are `accept` in
+  Qwen's record — the reader's click; Qwen's own approval is `auto_accept`. A restart now asks in every mode.
+- Unchanged: documents before code, the plan lines, `approve`, the release checks, the reply rules, another
+  project's files, the hooks and state files.
+- Rollback point: `.161` = projectHook SVN r180, GitHub `v2026-11-25.161`.
+- Suite: 13 new checks and 2 changed; on `.161`'s hooks 637 passed, 11 failed; here 648 passed, 0 failed.
+
 ## 2026-11-25.161
 
 **A command hidden in `$(…)` or backticks inside an allowed Qwen command now asks; `cd <project> && …` stops
