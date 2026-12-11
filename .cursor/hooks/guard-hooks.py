@@ -203,6 +203,31 @@ def not_undoable(command: str, cwd: Path) -> str:
     return ""
 
 
+# **The reader's words in FLOW.md are removed only with the reader's click.** A `Reader said (N): "…"` line is what
+# the next change to that feature is held to; an AI that disagreed with it could otherwise delete it.
+SHELL_WRITE_FLOW = re.compile(
+    r"(?:>>?(?!=)|\btee\b|\brm\b|\bsed\s+-i|\bperl\s+-pi|\btruncate\b|\bdd\b|\bcp\b|\bmv\b)[^|&;\n]*\bFLOW\.md\b")
+
+
+def reader_words(text: str) -> list[str]:
+    """The `Reader said (N): …` lines of a FLOW.md text, stripped."""
+    return [line.strip() for line in text.splitlines()
+            if (found := hookkit.BEHAVIOUR_LINE.match(line)) and found.group("kind") == "Reader said"]
+
+
+def lost_reader_words(path: Path, payload: dict) -> list[str]:
+    """The `Reader said` lines of FLOW.md at `path` that this edit removes or rewords."""
+    try:
+        before = path.read_text(errors="replace")
+    except OSError:
+        return []
+    after = "" if hookkit.tool_name(payload) == "Delete" else hookkit.text_after_edit(path, payload)
+    if after is None:
+        return []
+    kept = set(reader_words(after))
+    return [line for line in reader_words(before) if line not in kept]
+
+
 def writes_into_hooks(command: str) -> bool:
     """Whether a shell command appears to write into `.cursor/`.
 
@@ -288,6 +313,19 @@ def main() -> int:
             "Command put to the reader: it writes into `.cursor/` or `.qwen/`. Say beforehand what it changes and why; it "
             "runs only if they allow it.",
         )
+    if isinstance(command, str) and SHELL_WRITE_FLOW.search(command):
+        project = hookkit.owning_project(Path(str(payload.get("cwd") or hookkit.ROOT))) or hookkit.ROOT
+        try:
+            held = reader_words(hookkit.doc(project, "FLOW.md").read_text(errors="replace"))
+        except OSError:
+            held = []
+        if held:
+            return hookkit.ask(
+                f"This command writes FLOW.md, which keeps your own words for each feature (`Reader said`):\n"
+                f"    {command.strip()[:300]}\nAllow it?",
+                "Command put to the reader: it writes FLOW.md, whose `Reader said` lines only the reader removes. "
+                "Edit FLOW.md with the editor tools instead, or say beforehand which lines change and why.",
+            )
     if isinstance(command, str):
         cwd = Path(str(payload.get("cwd") or hookkit.ROOT))
         reached = not_undoable(command, cwd)
@@ -329,6 +367,16 @@ def main() -> int:
     # Qwen Code's hooks live in `.qwen/settings.json`: an agent that could rewrite it would switch the kit off.
     is_config = (path.name == "hooks.json" and path.parent == HOOKS.parent) or path == QWEN_SETTINGS
     if not (in_hooks or in_rules or is_config):
+        if path.name == "FLOW.md":
+            lost = lost_reader_words(path, payload)
+            if lost:
+                quoted = "\n".join(f"    {line[:300]}" for line in lost[:10])
+                return hookkit.ask(
+                    f"This edit removes or rewords your own words in FLOW.md:\n{quoted}\nAllow it?",
+                    "Edit put to the reader: it removes or rewords a `Reader said` line. Those are the reader's "
+                    "words, kept until they change them — when a behaviour changes, add a new `Reader said` line "
+                    "and keep the old one.",
+                )
         project = hookkit.owning_project(path.parent) or hookkit.ROOT
         names = svn.ignored_names(project) if svn is not None else set()
         try:

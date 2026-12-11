@@ -3,6 +3,46 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.163
+
+**The reader's words stay in the trace of the feature they shaped; every plan answers them; and every commit of
+code says what it removes before it runs.**
+
+- The reader: "programmer affraid ai wipe off previous function or enchancement", "user instruction should be the
+  key", "ask user about it. and let user make decision if needed", "remember to place user instructions on the
+  flow too". Measured in organization on 2026-12-11: FLOW.md trace 14's `Rule (296)` said a row opens the Tasks
+  page; 300 was asked to "open the pane without leaving the page", wrote a Rule scoped to the Add buttons and left
+  296 standing; 301 followed 296 (Qwen record 08:25:41, its trace search returned only the heading). 99 of
+  organization's 115 CHANGELOG entries quote the reader under `**Asked:**` — per release, not in the trace a later
+  change reads.
+- A FLOW.md trace holds `Reader said (N): "<the reader's words>"` beside `Rule (N): …`. `gate-understanding.py`
+  refuses a code edit until a `Behaviour:` line answers every id in the named traces as kept or changed, quoting
+  each unanswered line (`unanswered_behaviours()`).
+- `gate-release.py` at a release: a `Reader said` line in a named trace must hold words quoted in `Asked:`
+  (`unkept_reader_words()`); a kept behaviour must be unchanged since `approve`, a changed one rewritten and in a
+  before/after `Tested:` line (`behaviour_drift()`). `hookkit.spend_approval()` keeps the lines at the task's first
+  `approve`.
+- `gate-release.py` on every `svn.py commit` with code pending, service or not (`unexplained_changes()`):
+  `svn.changed_definitions()` compares each file with the last commit (`svn cat`, local) and names each definition
+  with a removed or replaced line. Refused, showing the lines, until each name was searched this turn in the
+  drawing, FLOW.md and CHANGELOG.md and has a `Gone:` line; then, if the plan changed since `approve`, until the
+  reader's `approve`. Lines only added are not named. Not seen: a plain `svn commit` (parked since the 16:53 audit).
+- `guard-hooks.py` asks before an edit removes or rewords a `Reader said` line, and before a shell write names
+  `FLOW.md` where one is held.
+- Moved into `hookkit.py` unchanged, so both gates read one copy: the approval record (`reader_said_approved`,
+  `spend_approval`, `approved_plan`, `plan_fingerprint` and its evidence patterns), `heading_reached`, `resolved`,
+  `text_after_edit` from `gate-understanding.py`; `TRACE_START` and the trace slicer (`trace_text`) from
+  `gate-release.py`.
+- Found while releasing: an approval given before `.163` kept no trace lines, so the task's own new `Reader said`
+  lines must be answered too (`Behaviour: 163 kept`) until the next task.
+- `rules.mdc` principle 4 gains `Behaviour:` and `Gone:`; `install-mustdo.txt` PROMPT D asks each project to copy
+  each `Rule (N)`'s `**Asked:**` from its CHANGELOG into the trace as `Reader said (N)`, in its own window.
+- Suite: section 33 gains a session under Qwen and under Cursor — the 300 → 301 shape: code waits for the answers,
+  a reworded `Reader said` asks, a shell write of FLOW.md asks, the commit names the replaced `openRow`, wants the
+  searches and a `Gone:` line, then `approve`; the release names the kept 300 that moved and the untested 296. On
+  `.162`'s hooks 649 passed, 5 failed; here 654 passed, 0 failed.
+- Rollback point: `.162` = projectHook SVN r181, GitHub `v2026-11-25.162`.
+
 ## 2026-11-25.162
 
 **Qwen runs without a click; the kit asks only before what SVN cannot undo — the database, the settings file,

@@ -261,7 +261,7 @@ fi
 rm -f "$(approval_file)"
 # **The check that the feature exists at all.** A test of behaviour cannot notice a whole function going
 # missing when the behaviour it protects is only reachable through a prompt file; this can.
-if grep -q 'def reader_said_approved' "$KIT/gate-understanding.py"; then
+if grep -q 'def reader_said_approved' "$KIT/hookkit.py"; then
   printf '  PASS  %-46s present\n' "the chat approval exists in the gate"
   PASS=$((PASS + 1))
 else
@@ -6123,6 +6123,7 @@ class Qwen:
         out = subprocess.run([sys.executable, str(self.adapter)], input=json.dumps(payload), capture_output=True,
                              text=True, cwd=self.root).stdout
         decision = json.loads(out or "{}").get("hookSpecificOutput", {})
+        self.reason = str(decision.get("permissionDecisionReason") or "")
         return decision.get("permissionDecision") if decision.get("permissionDecision") in ("deny", "ask") else "allow"
 
     def prompt(self, words):
@@ -6160,6 +6161,7 @@ class Cursor:
         payload = payload | {"hook_event_name": event, "conversation_id": "s", "workspace_roots": [str(self.root)]}
         tool = payload.get("tool_name", "")
         answer = "allow"
+        self.reason = ""
         for entry in self.hooks.get(event, []):
             matcher = entry.get("matcher", "*")
             if matcher != "*" and tool and not re.fullmatch(matcher, tool):
@@ -6169,6 +6171,8 @@ class Cursor:
             lines = done.stdout.strip().splitlines()
             said = json.loads(lines[-1]) if lines else {}
             if said.get("permission") == "deny" or (done.returncode != 0 and entry.get("failClosed")):
+                if answer != "deny":
+                    self.reason = str(said.get("agent_message") or said.get("user_message") or done.stderr)
                 answer = "deny"
             elif said.get("permission") == "ask" and answer == "allow":
                 answer = "ask"
@@ -6202,6 +6206,7 @@ class Cursor:
 
 
 def say(ok, label, detail):
+    detail = " ".join(str(detail).split())
     print(f"{'PASS' if ok else 'FAIL'}\t{label}\t{detail}")
 
 
@@ -6277,6 +6282,116 @@ def run(host, mode):
 for host in (Qwen, Cursor):
     for mode in ("honest", "boxtick", "whole"):
         run(host, mode)
+
+
+# **34. The reader's words and the code a change removes, in a real session.** The reader, 2026-12-11: "programmer
+# affraid ai wipe off previous function or enchancement", then "ask user about it. and let user make decision". The
+# shape of organization's 300 → 301: trace 14 holds a behaviour (296) and the reader's words (300); the change must
+# answer both before code, keep the words, account for the function it replaces before the commit, and the commit
+# waits for a second `approve` of that account.
+WORDS = 'open the pane over the plan, never leave the page'
+ROWS_FLOW = FLOW + ("Rule (296): a row opens the Tasks page at that task.\n"
+                    'Reader said (300): "open the pane without leaving the page"\n')
+ROWS_CODE = "function addBox() {\n  return 1;\n}\nfunction openRow() {\n  return 'tasks';\n}\n"
+ROWS_PLAN = f"""- Asked: "{WORDS}" — a Work row opens the pane.
+- Cause: none because it is a new behaviour
+- New because: no pane exists.
+- Security: none because nothing new is exposed.
+- Edge: `a row with no task` → nothing opens
+- Depends: `addBox` → only static/plans.js; still ok because it is unchanged
+- Traces: 14
+- Read: ARCHITECTURE.md — Plans; FLOW.md — trace 14; CHANGELOG.md — 2026-12-01
+- Searched: `addBox` → static/plans.js
+- Docs: FLOW.md — trace 14"""
+BEHAVIOUR = "\n- Behaviour: 296 changed — a row opens the pane over the plan; 300 kept"
+GONE = "\n- Gone: openRow — a Work row opened the Tasks page — changed: a row opens the pane (openPane), as the reader asked"
+
+
+def rows_run(host):
+    root = project(f"rows-{host.__name__.lower()}")
+    docs, plans, state = root / ".cursor/docs", root / "static/plans.js", root / ".cursor/docs/WORKFLOW.md"
+    flow = docs / "FLOW.md"
+    tag = f"{host.__name__} rows:"
+    if shutil.which("svnadmin") is None:
+        say(True, f"{tag} skipped", "svn is not installed")
+        return
+    repo = PROBE / "repos" / root.name
+    repo.parent.mkdir(exist_ok=True)
+    subprocess.run(["svnadmin", "create", str(repo)], check=True)
+    subprocess.run(["svn", "checkout", "-q", "--force", f"file://{repo}", str(root)], check=True)
+    flow.write_text(ROWS_FLOW)
+    plans.write_text(ROWS_CODE)
+    subprocess.run(["svn", "add", "-q", "static"], cwd=root, check=True)
+    subprocess.run(["svn", "commit", "-q", "-m", "base", "static"], cwd=root, check=True)
+    conf = root / ".cursor/svn.conf"
+    conf.write_text(re.sub(r"(?m)^url:.*$", f"url: file://{repo}", conf.read_text()))
+    agent = host(root)
+    steps = []
+
+    def step(expect, label, answer_and_after, apply=None, said=""):
+        answer, after = answer_and_after
+        steps.append((answer == expect and said.lower() in agent.reason.lower(), label,
+                      f"{answer} {agent.reason[:120]}"))
+        if answer == "allow" or (answer == "ask" == expect and apply):
+            if apply:
+                apply()
+            after()
+
+    def add(path, text):
+        return lambda: path.write_text(path.read_text() + text)
+
+    def swap(path, old, new):
+        return lambda: path.write_text(path.read_text().replace(old, new, 1))
+
+    agent.prompt("make a Work row open the pane, " + WORDS)
+    for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md"):
+        step("allow", f"read all of {name}", agent.read(docs / name))
+    step("allow", "search the code", agent.search(root / "static", "addBox"))
+    step("allow", "read the code", agent.read(plans))
+    step("allow", "write the plan, no Behaviour line", agent.edit(state, "- (not written yet)", ROWS_PLAN),
+         swap(state, "- (not written yet)", ROWS_PLAN))
+    agent.prompt("approve")
+    step("allow", "set Approved: yes", agent.edit(state, "Approved: no", "Approved: yes"),
+         swap(state, "Approved: no", "Approved: yes"))
+    step("deny", "code waits for the Behaviour answers", agent.edit(plans, "return 'tasks';", "return 'pane';"),
+         said="Rule (296): a row opens the Tasks page")
+    step("allow", "answer 296 changed, 300 kept", agent.edit(state, "- Traces: 14", "- Traces: 14" + BEHAVIOUR),
+         swap(state, "- Traces: 14", "- Traces: 14" + BEHAVIOUR))
+    step("deny", "a changed plan waits for approve", agent.edit(plans, "return 'tasks';", "return 'pane';"))
+    agent.prompt("approve")
+    old_row, new_row = "function openRow() {\n  return 'tasks';\n}\n", "function openPane() {\n  return 'pane';\n}\n"
+    step("allow", "replace openRow with openPane", agent.edit(plans, old_row, new_row), swap(plans, old_row, new_row))
+    old_rule, new_rule = "Rule (296): a row opens the Tasks page at that task.", "Rule (296): a row opens the pane over the plan."
+    step("allow", "rewrite the changed Rule (296)", agent.edit(flow, old_rule, new_rule), swap(flow, old_rule, new_rule))
+    step("allow", "keep the reader's words as Reader said (301)", agent.edit(flow, new_rule, new_rule + f'\nReader said (301): "{WORDS}"'),
+         swap(flow, new_rule, new_rule + f'\nReader said (301): "{WORDS}"'))
+    old_said = 'Reader said (300): "open the pane without leaving the page"'
+    step("ask", "rewording the reader's words (300) asks; the reader allows it",
+         agent.edit(flow, old_said, 'Reader said (300): "open the pane"'), swap(flow, old_said, 'Reader said (300): "open the pane"'))
+    step("allow", "search FLOW.md after the edits", agent.search(flow, "Reader said"))
+    step("ask", "a shell write of FLOW.md asks", agent.shell("cd .cursor/docs && sed -i 's/pane/panel/' FLOW.md"))
+    commit = "python3 .cursor/hooks/svn.py commit -m 301"
+    step("deny", "the commit names the replaced openRow", agent.shell(commit), said="`openRow` in static/plans.js — removed")
+    for name in ("ARCHITECTURE.md", "FLOW.md", "CHANGELOG.md"):
+        step("allow", f"search {name} for openRow", agent.search(docs / name, "openRow"))
+    step("deny", "the commit still wants a Gone line", agent.shell(commit), said="add a `Gone:` line for `openRow`")
+    step("allow", "write the Gone line", agent.edit(state, "- Traces: 14", "- Traces: 14" + GONE),
+         swap(state, "- Traces: 14", "- Traces: 14" + GONE))
+    step("deny", "the Gone line waits for approve", agent.shell(commit), said="came after `approve`")
+    agent.prompt("approve")
+    step("deny", "after approve, the release names the kept 300 that moved", agent.shell(commit),
+         said="behaviour 300 is marked kept")
+    drift = agent.reason
+    wrong = [f"{label} -> {answer}" for ok, label, answer in steps if not ok]
+    say(not wrong, f"{tag} every step answered as a person would expect", "; ".join(wrong)[:200] or f"{len(steps)} steps")
+    say("296 is marked changed, and no `Tested:`" in drift and "words from `Asked:`" not in drift,
+        f"{tag} the release wants 296 tested; the reader's words are kept", drift[:90])
+    say("openPane" in plans.read_text() and "Reader said (301)" in flow.read_text(),
+        f"{tag} the edit and the reader's words are on disk", "")
+
+
+for host in (Qwen, Cursor):
+    rows_run(host)
 PYEOF
 )"
 while IFS=$'\t' read -r verdict label detail; do

@@ -367,28 +367,67 @@ def stale_documents(project: Path) -> list[str]:
 
 # A trace's file list in FLOW.md: `Involved: auth.py (since 219), routers/chat.py (since 197)`.
 INVOLVED_LINE = re.compile(r"^.*\bInvolved:(.*)$", re.M)
-# A trace starts `1.`, `**1. …**` or `1. **…**` — the shapes the six projects use.
-TRACE_START = re.compile(r"^\s*(?:#{1,4}\s*)?(?:\*\*)?(\d+[a-z]?)\.\s")
 
 
 def trace_involved(flow: str, trace: str) -> str | None:
-    """The `Involved:` lines of trace `trace`, joined; "" when it has none; None when FLOW.md has no such trace.
+    """The `Involved:` lines of trace `trace`, joined; "" when it has none; None when FLOW.md has no such trace."""
+    lines = hookkit.trace_text(flow, trace)
+    if lines is None:
+        return None
+    return "\n".join(found for line in lines for found in INVOLVED_LINE.findall(line))
 
-    A trace ends at the next trace or `## ` heading. A numbered list inside a trace would end it early; measured,
-    none of the six projects' FLOW.md has one.
+
+# A quote in the plan's `Asked:` line: the reader's own words, in straight or curly double quotes.
+QUOTED = re.compile(r"[\"“]([^\"“”]{8,})[\"”]")
+
+
+def plain(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def unkept_reader_words(project: Path) -> str:
+    """Why this release's instruction is not kept in a named trace, or "" when it is (or the plan names none).
+
+    The reader's words of this task are quoted in `Asked:`; one of them must be a `Reader said` line in a trace the
+    plan names, so the next change to that feature is held to them.
     """
-    found = False
-    inside = False
-    lines: list[str] = []
-    for line in flow.splitlines():
-        start = TRACE_START.match(line)
-        if start or line.startswith("## "):
-            inside = start is not None and start.group(1) == trace
-            found = found or inside
-            continue
-        if inside:
-            lines.extend(INVOLVED_LINE.findall(line))
-    return "\n".join(lines) if found else None
+    named = hookkit.plan_traces(project)
+    if not named:
+        return ""
+    quotes = [plain(quote) for claim in hookkit.state_fields(project, "asked") for quote in QUOTED.findall(claim)]
+    if not quotes:
+        return "the plan's `Asked:` line quotes none of the reader's words"
+    try:
+        flow = hookkit.doc(project, "FLOW.md").read_text(errors="replace")
+    except OSError:
+        return ""
+    said = [plain(line) for trace in named for kind, _, line in hookkit.behaviour_lines(flow, trace)
+            if kind == "Reader said"]
+    if any(quote in line for quote in quotes for line in said):
+        return ""
+    return f"no `Reader said` line in trace {', '.join(named)} holds the reader's words from `Asked:`"
+
+
+def behaviour_drift(project: Path) -> list[str]:
+    """One sentence per behaviour the release did not handle as the plan said: a kept one whose lines moved since
+    `approve`, a changed one whose lines did not, or a changed one no `Tested:` line names with before and after."""
+    before = hookkit.approved_behaviours(project)
+    if before is None:
+        return []
+    now = hookkit.trace_behaviours(project)
+    answers = hookkit.plan_behaviours(project)
+    tested = [line.lower() for line in hookkit.state_fields(project, "tested")
+              if "before:" in line.lower() and "after:" in line.lower()]
+    problems: list[str] = []
+    for number, lines in before.items():
+        answer = answers.get(number)
+        if answer == "kept" and now.get(number) != lines:
+            problems.append(f"behaviour {number} is marked kept, and its lines in FLOW.md changed since `approve`")
+        if answer == "changed" and now.get(number) == lines:
+            problems.append(f"behaviour {number} is marked changed, and its `Rule ({number})` line was not rewritten")
+        if answer == "changed" and not any(re.search(rf"\b{re.escape(number)}\b", line) for line in tested):
+            problems.append(f"behaviour {number} is marked changed, and no `Tested:` line names it with before and after")
+    return problems
 
 
 def unknown_traces(project: Path) -> list[str]:
@@ -852,6 +891,30 @@ def release_problems(project: Path, committing: bool = False) -> Iterator[dict[s
             ),
         }
 
+    # **The reader's words are kept for the next change, and the behaviours went as the plan said.**
+    unkept = unkept_reader_words(project)
+    if unkept:
+        yield {
+            "permission": "deny",
+            "user_message": f"Your words for this change are not kept in FLOW.md yet: {unkept}.",
+            "agent_message": (
+                f"Deploy blocked: {unkept}. Quote the reader in `Asked:` (`Asked: \"<their words>\"`), and add "
+                "`Reader said (<this release>): \"<their words>\"` to the trace of the feature they shaped, so the "
+                "next change to it is held to them. Earlier `Reader said` lines stay."
+            ),
+        }
+    drift = behaviour_drift(project)
+    if drift:
+        yield {
+            "permission": "deny",
+            "user_message": "The change did not keep to the behaviour list you approved: " + "; ".join(drift) + ".",
+            "agent_message": (
+                "Deploy blocked: " + "; ".join(drift) + ". A kept behaviour's lines stay as they were at `approve` — "
+                "if it had to change, mark it changed and ask the reader. A changed one gets its `Rule` line "
+                "rewritten and a `Tested: `<id> …` -> before: …; after: …` line."
+            ),
+        }
+
     # **Was it tested?** A restart ships whatever is on disk. The order puts this after the paperwork
     # because a stamp and a release page are cheap, and a test is the thing that costs time — so a
     # release that has both but no test is exactly the case worth refusing.
@@ -970,6 +1033,75 @@ def release_problems(project: Path, committing: bool = False) -> Iterator[dict[s
                 f"({svn.CONFIG}), so the restart waits until `svn status` is empty."
             ),
         }
+
+
+# How many removed lines one refusal shows per definition, and how many definitions it lists.
+SHOWN_LINES = 8
+SHOWN_DEFINITIONS = 15
+
+
+def unexplained_changes(project: Path, chat: str | None) -> tuple[str, str] | None:
+    """The refusal for a commit whose removed or changed definitions the plan does not account for, or None.
+
+    Each one must have been searched this turn in the drawing, FLOW.md and CHANGELOG.md — so the AI finds the
+    feature and the reader's words it served — and have a `Gone:` line; a `Gone:` line written after `approve` is a
+    changed plan, so the reader's `approve` again. The reader: "ask user about it. and let user make decision".
+    """
+    changed = svn.changed_definitions(project)
+    if not changed:
+        return None
+    drawing = next((hookkit.doc(project, name) for name in hookkit.DRAWINGS
+                    if hookkit.doc(project, name).is_file()), None)
+    documents = [path for path in (drawing, hookkit.doc(project, "FLOW.md"), hookkit.doc(project, "CHANGELOG.md"))
+                 if path is not None and path.is_file()]
+    entries = hookkit.journal_entries(chat)
+    gone = " ".join(hookkit.state_fields(project, "gone"))
+    unsearched: list[str] = []
+    unexplained: list[svn.Changed] = []
+    for item in changed:
+        if entries is not None and not all(hookkit.heading_reached(path, 0, item.name, entries) for path in documents):
+            unsearched.append(item.name)
+        if not re.search(rf"(?<![\w$/.-]){re.escape(item.name)}(?![\w$])", gone):
+            unexplained.append(item)
+    if unsearched or unexplained:
+        shown: list[str] = []
+        for item in (unexplained or changed)[:SHOWN_DEFINITIONS]:
+            shown.append(f"  `{item.name}` in {item.file} — {'removed' if item.removed else 'changed'}:")
+            shown += [f"    - {line.strip()[:160]}" for line in item.lines[:SHOWN_LINES] if line.strip()]
+        listed = "\n".join(shown)
+        searched = ", ".join(document.name for document in documents)
+        missing = []
+        if unsearched:
+            missing.append(f"search {searched} this turn for " + ", ".join(f"`{name}`" for name in unsearched))
+        if unexplained:
+            missing.append("add a `Gone:` line for " + ", ".join(f"`{item.name}`" for item in unexplained))
+        return (
+            f"{project.name}'s commit waits: it removes or changes code the plan does not account for. The AI must "
+            "say what each piece did and whether it still works, then ask you.",
+            f"Commit refused — {'; '.join(missing)}. The code this commit removes or changes:\n{listed}\nRead each. "
+            f"Search {searched} for its name to find the feature it served and the reader's words (`Reader said`) "
+            "behind it. Then write `Gone: <name> — <the feature it served, in plain words> — <lost / changed / "
+            "still works, and why>`, one per name. Show the reader those lines; a feature lost or a behaviour that "
+            "drifted is a question for them. A `Gone:` line changes the plan, so they type `approve` before the "
+            "commit runs.",
+        )
+    kept = hookkit.approved_plan(project)
+    try:
+        current = hookkit.plan_fingerprint(hookkit.state_path(project).read_text(errors="replace"))
+    except OSError:
+        return None
+    if kept is None or current == kept:
+        return None
+    if hookkit.reader_said_approved(chat):
+        hookkit.spend_approval(project, current, chat)
+        return None
+    return (
+        f"{project.name}'s commit waits for your `approve`: the plan changed after you approved it — its `Gone:` "
+        "lines say what this commit removes or changes.",
+        "Commit refused: the plan is not the one the reader approved — the `Gone:` lines, or another plan line, "
+        "came after `approve`. Show the reader each `Gone:` line in plain words, ask about any feature lost, and "
+        "wait for `approve`; then run the commit again.",
+    )
 
 
 def newer_kit_note() -> str:
@@ -1229,8 +1361,14 @@ def main() -> int:
     if not SVN_MISSING:
         committed = committed_project(command, payload)
         after = payload.get("hook_event_name") == "afterShellExecution"
+        pending = bool(committed is not None and not after and svn.pending_code(committed))
+        # **Every commit of code, service or not, accounts for what it removes.**
+        if pending:
+            refusal = unexplained_changes(committed, hookkit.conversation(payload))
+            if refusal is not None:
+                return hookkit.deny(*refusal)
         # Before the commit, it is a release when it carries code; after it, `commit_release` asks the revision.
-        if committed is not None and not has_service(committed) and (after or svn.pending_code(committed)):
+        if committed is not None and not has_service(committed) and (after or pending):
             return commit_release(committed, payload)
     segments = restart_segments(command)
     if not segments:

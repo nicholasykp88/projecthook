@@ -274,6 +274,10 @@ The documents in .cursor/docs/ have fallen behind the code. Bring them up to dat
    - data, backups, output, or a library someone else wrote: name that exact place once, in the section it
      belongs to (Data for uploads and backups, Stack for a bundled library), and say why it is not described.
 4. Replace any `unknown —` entry you can now answer. Update `## Contents` and the "Last verified" stamp.
+   For each `Rule (N)` line in a FLOW.md trace, find release N's entry in CHANGELOG.md; if it quotes me under
+   `**Asked:**`, add `Reader said (N): "<my words, exactly as written there>"` to that trace. My words are what
+   the next change to that feature is held to; a plan then answers each `Rule (N)` and `Reader said (N)` in a
+   `Behaviour:` line. Never reword or remove a `Reader said` line — that asks me.
 5. Run the command again. Done when "Not in the documents" is gone, or each line left is one you were told to
    leave.
 

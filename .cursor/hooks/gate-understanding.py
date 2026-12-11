@@ -47,10 +47,7 @@ stays with the reader.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -185,7 +182,7 @@ def approved_by_this_edit(project: Path, payload: dict, path: Path) -> bool:
     if approved_value(project) == "yes":
         # Already approved. Re-writing the line changes nothing, so it is not an act of approval.
         return False
-    after = text_after_edit(path, payload)
+    after = hookkit.text_after_edit(path, payload)
     if after is not None:
         return approved_word(after) == "yes"
 
@@ -211,103 +208,11 @@ def approved_by_this_edit(project: Path, payload: dict, path: Path) -> bool:
 # survives unrelated messages and is cleared by the gate that spends it, or by the reader revoking it.
 # Deliberately not `yes`/`ok`/`go`: those appear in ordinary sentences, and an approval that fires by
 # accident is not an approval.
-def reader_said_approved(chat: str | None) -> bool:
-    """Whether the reader has given the word `approved` in this chat and not yet spent or revoked it.
-
-    A chat of None (an older Cursor sends no `conversation_id`) cannot be compared, so only the word counts.
-    """
-    state = hookkit.approval_state()
-    if state.get("approved") is not True:
-        return False
-    return chat is None or state.get("conversation") == chat
-
-
-def spend_approval(project: Path, plan: str | None, chat: str | None) -> None:
-    """Use the word up, so it cannot approve a second task, and keep the plan it covered and the chat it came
-    from."""
-    state = hookkit.approval_state()
-    plans = state.get("plans") if isinstance(state.get("plans"), dict) else {}
-    chats = state.get("chats") if isinstance(state.get("chats"), dict) else {}
-    if plan:
-        plans[str(project)] = plan
-    else:
-        plans.pop(str(project), None)
-    if chat:
-        chats[str(project)] = chat
-    else:
-        chats.pop(str(project), None)
-    try:
-        hookkit.APPROVAL.write_text(json.dumps({"approved": False, "plans": plans, "chats": chats}))
-    except OSError:
-        pass
-    hookkit.record("approval", f"spent on {project.name}'s plan {plan or '(unreadable)'} "
-                               f"in chat {chat or '(unknown)'}")
-
-
-def approved_plan(project: Path) -> str | None:
-    """The fingerprint of the plan the reader last approved for this project, or None when none was kept."""
-    plans = hookkit.approval_state().get("plans")
-    plan = plans.get(str(project)) if isinstance(plans, dict) else None
-    return plan if isinstance(plan, str) else None
-
-
 def approved_chat(project: Path) -> str | None:
     """The chat the reader last approved this project's plan in, or None when none was kept."""
     chats = hookkit.approval_state().get("chats")
     chat = chats.get(str(project)) if isinstance(chats, dict) else None
     return chat if isinstance(chat, str) else None
-
-
-# **An approval covers the plan the reader saw, not the task's name.** Measured in `organization`: the reader
-# approved a plan, picked an option in a form, and the work grew to include moving boxes in a diagram — with no
-# new `approve`, because the gate only asked whether the line said `yes`. These fields are evidence written
-# while the work runs, not the plan, so filling them in does not need a second word.
-EVIDENCE_FIELDS = ("read", "searched", "docs", "docs unchanged because", "tested", "log")
-EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")" + hookkit.FIELD_LABEL, re.I)
-# **A heading of test results is evidence too.** Measured in `organization` on 2026-12-09: the agent wrote its
-# results under `### Tested (2026-12-09-275)` — a heading, so it has no colon and `EVIDENCE_LINE` did not match it,
-# and writing them changed the plan: 04:45:43 "The plan … changed after you approved it". The reader had to type
-# `approve` again for the agent's own test notes.
-EVIDENCE_HEADING = re.compile(r"^\s*#{1,6}\s*(" + "|".join(EVIDENCE_FIELDS) + r")"
-                             r"(?:\s*\([^()\n]*\))?\s*$", re.I)
-
-
-def plan_fingerprint(text: str) -> str:
-    """A short hash of the restatement without its evidence lines (and their indented continuations) and without
-    its `### Last release` notes — measured: deleting an old release note was refused as a changed plan."""
-    kept: list[str] = []
-    in_evidence = False
-    restatement = hookkit.RELEASE_BLOCK.sub("", hookkit.section(text, "## What I understood"))
-    for line in restatement.splitlines():
-        if EVIDENCE_LINE.match(line) or EVIDENCE_HEADING.match(line):
-            in_evidence = True
-            continue
-        if in_evidence and line.startswith((" ", "\t")):
-            continue
-        in_evidence = False
-        if line.strip():
-            kept.append(" ".join(line.split()))
-    return hashlib.sha256("\n".join(kept).encode()).hexdigest()[:16]
-
-
-def text_after_edit(path: Path, payload: dict) -> str | None:
-    """The state file as this write would leave it, or None when that cannot be worked out."""
-    tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return None
-    content = tool_input.get("content")
-    if isinstance(content, str):
-        return content
-    old, new = tool_input.get("old_string"), tool_input.get("new_string")
-    if not isinstance(old, str) or not isinstance(new, str):
-        return None
-    try:
-        current = path.read_text(errors="replace")
-    except OSError:
-        return None
-    if old not in current:
-        return None
-    return current.replace(old, new) if tool_input.get("replace_all") else current.replace(old, new, 1)
 
 
 # **A shell command that grants approval.** Two facts are required, not one, because text alone cannot
@@ -421,6 +326,49 @@ def plan_line_stated(project: Path, label: str) -> bool:
     return f"{label}:" in hookkit.section(text, "## What I understood").lower()
 
 
+# How many of a trace's behaviour lines one refusal quotes; the rest are counted.
+QUOTED_BEHAVIOURS = 30
+
+
+def unanswered_behaviours(project: Path, where: str) -> tuple[str, str] | None:
+    """The refusal for a plan whose `Behaviour:` line leaves a named trace's `Rule (N)` or `Reader said (N)` line
+    unanswered, or answers an id no named trace holds — None when every id is answered."""
+    try:
+        flow = hookkit.doc(project, "FLOW.md").read_text(errors="replace")
+    except OSError:
+        return None
+    lines = [found for trace in hookkit.plan_traces(project) or [] for found in hookkit.behaviour_lines(flow, trace)]
+    # A line this task added (its own `Reader said`) is not one it must answer: what `approve` saw is.
+    before = hookkit.approved_behaviours(project)
+    if before is not None:
+        lines = [found for found in lines if found[1] in before]
+    if not lines:
+        return None
+    held = sorted({number for _, number, _ in lines}, key=lambda number: (len(number), number))
+    answered = hookkit.plan_behaviours(project)
+    unknown = [number for number in answered if number not in held and number not in (before or {})]
+    if unknown:
+        return (
+            f"`{where}` answers behaviour {', '.join(unknown)}, which the traces it names do not hold.",
+            f"Edit blocked: `Behaviour:` names {', '.join(unknown)}, and the named traces hold only "
+            f"{', '.join(held)}. Correct the ids; a changed plan needs the reader's `approve` again.",
+        )
+    missing = [line for _, number, line in lines if number not in answered]
+    if not missing:
+        return None
+    quoted = "\n".join(f"    {line[:300]}" for line in missing[:QUOTED_BEHAVIOURS])
+    more = f"\n    … and {len(missing) - QUOTED_BEHAVIOURS} more" if len(missing) > QUOTED_BEHAVIOURS else ""
+    return (
+        f"`{where}` does not say which of the feature's behaviours and your earlier instructions this change keeps. "
+        "The AI must answer each one in a `Behaviour:` line and show you the list before you approve.",
+        f"Edit blocked: the traces the plan names hold behaviours and the reader's words that no `Behaviour:` line "
+        f"answers:\n{quoted}{more}\nRead each. Add `Behaviour: <id> changed — <what is different now, in plain "
+        "words>; <ids> kept`, answering every id. A behaviour marked changed gets its `Rule` line rewritten in the "
+        "trace and a new `Reader said` line with the reader's words; the old `Reader said` lines stay. Show the "
+        "reader the list; a changed plan needs their `approve` again.",
+    )
+
+
 def design_file(project: Path) -> Path | None:
     """The project's design document: the first name in `hookkit.DRAWINGS` that it keeps.
 
@@ -530,46 +478,6 @@ def named_headings(document: Path, claim: str) -> list[tuple[int, str]]:
     return named
 
 
-def heading_reached(document: Path, number: int, line: str, entries: list[tuple[str, str]]) -> bool:
-    """Whether this turn's journal shows the heading at `number` reached: a whole read of `document`, a read whose
-    lines cover it, a `Grep` in the file or its folder whose pattern matches it, or an `rg`/`grep` naming the file
-    with a pattern that matches it."""
-    wanted = resolved(str(document))
-
-    def same(path_text: str) -> bool:
-        return resolved(path_text) == wanted
-
-    def matches(pattern: str) -> bool:
-        try:
-            return re.search(pattern, line, re.I) is not None
-        except re.error:
-            return pattern.lower() in line.lower()
-
-    for at, (tool, detail) in enumerate(entries):
-        following = entries[at + 1] if at + 1 < len(entries) else ("", "")
-        beside = entries[max(at - 1, 0):at + 2]
-        if tool == "Read" and same(detail) and not any(kind == "ReadLines" and same(text.partition(" ")[2])
-                                                       for kind, text in beside):
-            return True
-        if tool == "ReadLines":
-            span, _, path_text = detail.partition(" ")
-            first, _, last = span.partition("-")
-            if same(path_text) and first.isdigit() and int(first) <= number and (not last or number <= int(last)):
-                return True
-        elif tool == "Grep" and following[0] == "Search" and (same(detail) or resolved(detail) == wanted.parent):
-            if matches(following[1]):
-                return True
-        elif tool == "Shell" and document.name in detail and re.search(r"(?<![\w-])(?:rg|grep)\s", detail):
-            try:
-                words = shlex.split(detail)
-            except ValueError:
-                words = detail.split()
-            if any(len(word) >= 3 and not word.startswith("-") and document.name not in word and matches(word)
-                   for word in words if word not in ("rg", "grep")):
-                return True
-    return False
-
-
 def unreached_sections(project: Path, needed: list[str], claim_text: str, chat: str | None) -> list[str]:
     """For each needed document, what its `Read:` text names that this turn did not reach — or, when the text names
     no heading but the contents, that. One phrase per document; none when the journal cannot tell."""
@@ -589,7 +497,7 @@ def unreached_sections(project: Path, needed: list[str], claim_text: str, chat: 
             continue
         missed: list[str] = []
         for number, line in named:
-            if heading_reached(document, number, line, entries):
+            if hookkit.heading_reached(document, number, line, entries):
                 continue
             bold = BOLD_LEAD.match(line)
             missed.append((bold.group(0) if bold else line.strip())[:100])
@@ -734,19 +642,19 @@ def opened_this_turn(payload: dict, document: Path, project: Path) -> bool:
     # `/tmp/fake-ARCHITECTURE.md`, of a *directory* named `ARCHITECTURE.md`, and even a `Grep` whose pattern
     # was the file name. Any of them satisfied "this document was opened", so the `Read:` claim cost nothing.
     # A path that cannot be resolved never matches, so an odd entry can never crash the gate.
-    wanted = resolved(str(document)) or document
+    wanted = hookkit.resolved(str(document)) or document
     try:
         total = len(document.read_text(errors="replace").splitlines())
     except OSError:
         total = 0
     for at, (tool, detail) in enumerate(entries):
-        if tool in ("Grep", "Glob") and detail and resolved(detail) == wanted:
+        if tool in ("Grep", "Glob") and detail and hookkit.resolved(detail) == wanted:
             return True
-        if tool == "Read" and detail and resolved(detail) == wanted:
+        if tool == "Read" and detail and hookkit.resolved(detail) == wanted:
             beside = entries[max(at - 1, 0):at + 2]
-            if not any(kind == "ReadLines" and resolved(text.partition(" ")[2]) == wanted for kind, text in beside):
+            if not any(kind == "ReadLines" and hookkit.resolved(text.partition(" ")[2]) == wanted for kind, text in beside):
                 return True
-        if tool == "ReadLines" and resolved(detail.partition(" ")[2]) == wanted:
+        if tool == "ReadLines" and hookkit.resolved(detail.partition(" ")[2]) == wanted:
             first, _, last = detail.partition(" ")[0].partition("-")
             if first == "1" and (not last or (last.isdigit() and int(last) >= total)):
                 return True
@@ -773,7 +681,7 @@ def unopened_documents(payload: dict, project: Path, target: Path) -> list[str]:
 # reader, "also the referand search in md files for understanding. !!!! without refering cannot proceed". Only the
 # evidence lines, filled in after approval, stay free.
 PLAN_FIELDS = ("asked", "limits", "found", "decision",
-               "reused", "new because", "security", "cause", "edge", "depends", "traces")
+               "reused", "new because", "security", "cause", "edge", "depends", "traces", "behaviour", "gone")
 PLAN_FIELD_NAMED = re.compile(r"\b(?:" + "|".join(PLAN_FIELDS) + r")" + hookkit.FIELD_LABEL, re.I)
 STATE_FILE_NAMED = re.compile(r"[\w./~-]*" + re.escape(hookkit.STATE_FILE))
 
@@ -787,7 +695,7 @@ def plan_lines(text: str) -> set[str]:
 
 def writes_plan_lines(path: Path, payload: dict) -> bool:
     """Whether this write to the state file adds or changes a plan line; deleting one does not count."""
-    after = text_after_edit(path, payload)
+    after = hookkit.text_after_edit(path, payload)
     if after is None:
         tool_input = payload.get("tool_input")
         new_text = tool_input.get("new_string") if isinstance(tool_input, dict) else None
@@ -925,13 +833,6 @@ COMMAND_SEGMENT = re.compile(r"&&|\|\||[;|\n]")
 SHOWN_RUN = 3
 
 
-def resolved(raw: str) -> Path | None:
-    try:
-        return Path(raw).resolve()
-    except (OSError, ValueError):
-        return None
-
-
 def project_document(path: Path) -> bool:
     """Whether `path` is one of a project's documents, in its `.cursor/docs/`."""
     return path.suffix.lower() == ".md" and path.parent.as_posix().endswith("/" + hookkit.DOCS)
@@ -949,7 +850,7 @@ def located_this_turn(document: Path, chat: str | None) -> bool:
         return True
     located = False
     for tool, detail in journaled:
-        seen = resolved(detail) if detail else None
+        seen = hookkit.resolved(detail) if detail else None
         if tool in EDITING and seen == document:
             located = False
         elif tool == "Read" and seen == document:
@@ -1126,7 +1027,7 @@ def refuse_code_by_shell(command: str, payload: dict) -> int | None:
                 continue
             named = base / Path(word.strip("'\"")).expanduser()
             for candidate in expanded(named):
-                path = resolved(str(candidate))
+                path = hookkit.resolved(str(candidate))
                 if path is not None and path.exists():
                     targets.append(path)
         if not targets:
@@ -1141,7 +1042,7 @@ def refuse_code_by_shell(command: str, payload: dict) -> int | None:
 def judge_read(payload: dict, chat: str | None) -> int:
     """`beforeReadFile`: refuse code read before the documents, and a jump into a document not located this turn."""
     raw, content = payload.get("file_path"), payload.get("content")
-    document = resolved(raw) if isinstance(raw, str) and raw else None
+    document = hookkit.resolved(raw) if isinstance(raw, str) and raw else None
     if document is None or not isinstance(content, str):
         return hookkit.allow()
     refused = refuse_code_before_design(document, payload, "was opened")
@@ -1170,7 +1071,7 @@ def named_documents(text: str, base: Path) -> list[Path]:
         path = Path(name).expanduser()
         path = path if path.is_absolute() else base / path
         for candidate in expanded(path):
-            document = resolved(str(candidate))
+            document = hookkit.resolved(str(candidate))
             if document is not None and project_document(document) and document.is_file() and document not in found:
                 found.append(document)
     return found
@@ -1354,7 +1255,7 @@ def main() -> int:
         tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
         # Cursor's `preToolUse` names the place as `file_path` (probe, 2026-12-10 23:05); Qwen's adapter as `path`.
         raw = tool_input.get("path") or tool_input.get("file_path")
-        searched = resolved(raw) if isinstance(raw, str) and raw else hookkit.ROOT
+        searched = hookkit.resolved(raw) if isinstance(raw, str) and raw else hookkit.ROOT
         refused = refuse_code_before_design(searched, payload, "was searched")
         return refused if refused is not None else hookkit.allow()
 
@@ -1427,9 +1328,9 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
                     "plan against what they say, then retry. If the plan must change, show it and ask for `approve` "
                     "again.",
                 )
-            if reader_said_approved(chat):
-                after = text_after_edit(gated, payload)
-                spend_approval(project_of_edit, plan_fingerprint(after) if after is not None else None, chat)
+            if hookkit.reader_said_approved(chat):
+                after = hookkit.text_after_edit(gated, payload)
+                hookkit.spend_approval(project_of_edit, hookkit.plan_fingerprint(after) if after is not None else None, chat)
             else:
                 return hookkit.deny(
                     "`Approved: yes` is the reader's word, not the agent's. Ask them to reply "
@@ -1789,6 +1690,10 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
             "waits until every changed code file is in the `Involved:` line of a named trace. Show the reader the "
             "updated plan; a changed plan needs their `approve` again.",
         ))
+    else:
+        problem = unanswered_behaviours(project, where)
+        if problem:
+            problems.append(problem)
 
     if problems:
         return hookkit.deny("\n\n".join(reader for reader, _ in problems),
@@ -1819,14 +1724,14 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
     # is a plan the reader has not seen. **With a chat ID, no fingerprint kept is no approval:** "stop" or
     # "cancel" withdrew it (`remember-prompt.py`), or the line was set without the word. Without a chat ID (an
     # older Cursor) none can be kept per chat, so it still means "cannot tell".
-    kept = approved_plan(project)
+    kept = hookkit.approved_plan(project)
     try:
-        current = plan_fingerprint(hookkit.state_path(project).read_text(errors="replace"))
+        current = hookkit.plan_fingerprint(hookkit.state_path(project).read_text(errors="replace"))
     except OSError:
         current = kept
     if current != kept and (kept or chat):
-        if reader_said_approved(chat):
-            spend_approval(project, current, chat)
+        if hookkit.reader_said_approved(chat):
+            hookkit.spend_approval(project, current, chat)
         elif kept:
             return hookkit.deny(
                 f"The plan in {where} changed after you approved it. The AI must show you what changed "
@@ -1852,8 +1757,8 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
     # with no chat (an older Cursor) cannot be compared and passes, as before.
     kept_chat = approved_chat(project)
     if chat and kept_chat != chat:
-        if reader_said_approved(chat):
-            spend_approval(project, current, chat)
+        if hookkit.reader_said_approved(chat):
+            hookkit.spend_approval(project, current, chat)
         else:
             hookkit.record("approval", f"other chat: {project.name} approved in chat "
                                        f"{kept_chat or '(none kept)'}, edit from chat {chat}")

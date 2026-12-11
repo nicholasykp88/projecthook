@@ -66,6 +66,14 @@ every turn, before you think about a cause. A hook's rule is a hard rule: follow
      — or `Depends: none because …`. A backticked name needs a search this turn.
    - `Traces:` the FLOW.md traces it touches — `Traces: 1, 16b` — or `Traces: none because …`. A release waits
      until every changed code file is in one of those traces' `Involved:` lines.
+   - `Behaviour:` every `Rule (N)` and `Reader said (N)` line in those traces, answered by id —
+     `Behaviour: 296 changed — a row opens over the plan; 263, 300 kept`. A release waits until a kept one is
+     unchanged, a changed one has its `Rule` line rewritten and a before/after `Tested:` line, and a trace holds
+     `Reader said (<release>): "<the reader's words>"` quoted in `Asked:`. A `Reader said` line is removed only with
+     the reader's click.
+   - `Gone:` one per definition a commit removes or changes — `Gone: <name> — <the feature it served> — <lost /
+     changed / still works, and why>` — after searching the name in the drawing, `FLOW.md` and `CHANGELOG.md`. The
+     commit waits for them and for the reader's `approve` of them; a lost feature is the reader's decision.
    - `Read:`, `Searched:` and `Docs:` — principles 6 and 8.
 
    Then stop for approval. Unclear request: ask, do not guess; another language: show the English back; too

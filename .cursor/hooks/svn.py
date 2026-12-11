@@ -30,6 +30,7 @@ server this was written on, outside every project, so it cannot be committed or 
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import os
 import re
@@ -330,6 +331,67 @@ def committed_code(project: Path) -> list[str]:
         words = line[9:].split(None, 3) if len(line) > 9 else []
         if len(words) == 4 and words[1] == newest and is_product_code(Path(words[3])):
             found.append(words[3])
+    return found
+
+
+# A named definition: Python `def`/`class`, JavaScript `function` or `const x = (…) =>`, a shell `name() {`.
+DEFINITION = re.compile(
+    r"^\s*(?:export\s+)?(?:async\s+)?(?:def|class|function\*?)\s+(?P<named>[A-Za-z_$][\w$]*)"
+    r"|^\s*(?:export\s+)?(?:const|let|var)\s+(?P<bound>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?"
+    r"(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)"
+    r"|^(?P<shell>[A-Za-z_][\w-]*)\s*\(\)\s*\{"
+)
+
+
+@dataclass
+class Changed:
+    """A definition the pending change removed or changed: its file, its name (the file's, outside any), whether
+    the name is gone from the file, and the lines of the last commit that were removed or replaced."""
+    file: str
+    name: str
+    removed: bool
+    lines: list[str]
+
+
+def definition_name(line: str) -> str:
+    found = DEFINITION.match(line)
+    return (found.group("named") or found.group("bound") or found.group("shell")) if found else ""
+
+
+def changed_definitions(project: Path) -> list[Changed]:
+    """Each definition in pending product code whose lines were removed or changed since the last commit.
+
+    **The reader's fear, in their words:** "programmer affraid ai wipe off previous function or enchancement" — so
+    the kit, not the AI, compares the code. The last commit's text is `svn cat`'s copy (the working copy's own, no
+    server), compared line by line with the file; a line removed or replaced belongs to the definition above it — the
+    `-` lines of `svn diff`. Lines only added remove nothing, and a new file has nothing to lose: both are skipped.
+    """
+    found: list[Changed] = []
+    for relative in pending_code(project):
+        old = run(project, None, ["svn", "cat", relative], server=False, timeout=LOCAL_TIMEOUT)
+        if old.code != 0:
+            continue
+        # `run()` strips its output, so the file is stripped too, or its first and last lines read as changed.
+        before = old.output.splitlines()
+        try:
+            after = (project / relative).read_text(errors="replace").strip().splitlines()
+        except OSError:
+            after = []
+        names_after = {definition_name(line) for line in after} - {""}
+        owner: list[str] = []
+        current = relative
+        for line in before:
+            current = definition_name(line) or current
+            owner.append(current)
+        touched: dict[str, list[str]] = {}
+        matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+        for tag, start, end, _, _ in matcher.get_opcodes():
+            if tag in ("equal", "insert"):
+                continue
+            for at in range(start, end):
+                touched.setdefault(owner[at], []).append(before[at])
+        found += [Changed(relative, name, name != relative and name not in names_after, lines)
+                  for name, lines in touched.items()]
     return found
 
 

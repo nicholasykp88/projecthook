@@ -22,8 +22,10 @@ configured — not by taking the hook down with an exception. Every helper is to
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shlex
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -363,6 +365,82 @@ def plan_traces(project: Path) -> list[str] | None:
     if "none because" in value.lower():
         return []
     return TRACE_ID.findall(re.sub(r"\([^)]*\)", "", value)) or None
+
+
+# A trace starts `1.`, `**1. …**` or `1. **…**` — the shapes the six projects use.
+TRACE_START = re.compile(r"^\s*(?:#{1,4}\s*)?(?:\*\*)?(\d+[a-z]?)\.\s")
+
+
+def trace_text(flow: str, trace: str) -> list[str] | None:
+    """The lines of trace `trace` in FLOW.md text, after its opening line; None when FLOW.md has no such trace.
+
+    A trace ends at the next trace or `## ` heading. A numbered list inside a trace would end it early; measured,
+    none of the six projects' FLOW.md has one.
+    """
+    found = False
+    inside = False
+    lines: list[str] = []
+    for line in flow.splitlines():
+        start = TRACE_START.match(line)
+        if start or line.startswith("## "):
+            inside = start is not None and start.group(1) == trace
+            found = found or inside
+            continue
+        if inside:
+            lines.append(line)
+    return lines if found else None
+
+
+# **The reader's words are kept in the trace of the feature they shaped, and every plan answers them.** Measured in
+# organization on 2026-12-11: trace 14's `Rule (296)` said a row opens the Tasks page; release 300 was asked to "open
+# the pane without leaving the page", wrote its own Rule scoped to "the Add buttons", and left 296 standing — so 301
+# followed 296 and the page left again. `Rule (N): …` is what the feature does since release N; `Reader said (N):
+# "…"` is the reader's own words that asked for it.
+BEHAVIOUR_LINE = re.compile(r"^\W*(?P<kind>Rule|Reader said)\s*\((?P<id>\d+[a-z]?)\)\s*:\s*(?P<text>.*)$")
+# The word that makes one part of a `Behaviour:` line an answer.
+BEHAVIOUR_ANSWER = re.compile(r"\b(kept|changed)\b", re.I)
+
+
+def behaviour_lines(flow: str, trace: str) -> list[tuple[str, str, str]]:
+    """Each `Rule (N): …` and `Reader said (N): …` line of trace `trace` as (kind, id, the line stripped)."""
+    found: list[tuple[str, str, str]] = []
+    for line in trace_text(flow, trace) or []:
+        matched = BEHAVIOUR_LINE.match(line)
+        if matched:
+            found.append((matched.group("kind"), matched.group("id"), line.strip()))
+    return found
+
+
+def trace_behaviours(project: Path) -> dict[str, str]:
+    """The behaviour lines of every trace the plan names, joined per id — what `approve` covered, and what a
+    release compares with it."""
+    try:
+        flow = doc(project, "FLOW.md").read_text(errors="replace")
+    except OSError:
+        return {}
+    joined: dict[str, list[str]] = {}
+    for trace in plan_traces(project) or []:
+        for _, number, line in behaviour_lines(flow, trace):
+            joined.setdefault(number, []).append(line)
+    return {number: "\n".join(lines) for number, lines in joined.items()}
+
+
+def plan_behaviours(project: Path) -> dict[str, str]:
+    """Each id a `Behaviour:` line answers, as "kept" or "changed".
+
+    Answers are split at `;`. The ids are read before the first ` — `, so a number in the description (`300px`,
+    `trace 14`) is not one: `Behaviour: 296 changed — a row opens over the plan; 263, 264, 300 kept`.
+    """
+    answers: dict[str, str] = {}
+    for value in state_fields(project, "behaviour"):
+        for answer in value.split(";"):
+            head = re.split(r"\s[—–-]\s", answer, maxsplit=1)[0]
+            word = BEHAVIOUR_ANSWER.search(head)
+            if word is None:
+                continue
+            for number in TRACE_ID.findall(re.sub(r"\([^)]*\)", "", head)):
+                answers.setdefault(number, word.group(1).lower())
+    return answers
 
 
 # **The drawing opens with an index of its own headings.** Measured: no design file had one — `organization`'s is
@@ -740,6 +818,162 @@ def approval_state() -> dict:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def reader_said_approved(chat: str | None) -> bool:
+    """Whether the reader has given the word `approved` in this chat and not yet spent or revoked it.
+
+    A chat of None (an older Cursor sends no `conversation_id`) cannot be compared, so only the word counts.
+    """
+    state = approval_state()
+    if state.get("approved") is not True:
+        return False
+    return chat is None or state.get("conversation") == chat
+
+
+def spend_approval(project: Path, plan: str | None, chat: str | None) -> None:
+    """Use the word up, so it cannot approve a second task, and keep the plan it covered and the chat it came
+    from — and, at the task's first `approve`, its named traces' behaviour lines, which a release compares with."""
+    state = approval_state()
+    plans = state.get("plans") if isinstance(state.get("plans"), dict) else {}
+    chats = state.get("chats") if isinstance(state.get("chats"), dict) else {}
+    behaviours = state.get("behaviours") if isinstance(state.get("behaviours"), dict) else {}
+    if plan:
+        plans[str(project)] = plan
+    else:
+        plans.pop(str(project), None)
+    if chat:
+        chats[str(project)] = chat
+    else:
+        chats.pop(str(project), None)
+    # **Kept from the task's first `approve`, not the last.** A second `approve` (a `Gone:` line, a plan that grew)
+    # comes after FLOW.md was edited, so taking the lines again would hide what changed since the first.
+    task = read_state(project).get("task", "")
+    kept = behaviours.get(str(project))
+    if not (isinstance(kept, dict) and kept.get("task") == task):
+        behaviours[str(project)] = {"task": task, "lines": trace_behaviours(project)}
+    try:
+        APPROVAL.write_text(json.dumps({"approved": False, "plans": plans, "chats": chats,
+                                        "behaviours": behaviours}))
+    except OSError as failure:
+        record("approval", f"not written: {failure}")
+    record("approval", f"spent on {project.name}'s plan {plan or '(unreadable)'} in chat {chat or '(unknown)'}")
+
+
+def approved_plan(project: Path) -> str | None:
+    """The fingerprint of the plan the reader last approved for this project, or None when none was kept."""
+    plans = approval_state().get("plans")
+    plan = plans.get(str(project)) if isinstance(plans, dict) else None
+    return plan if isinstance(plan, str) else None
+
+
+def approved_behaviours(project: Path) -> dict[str, str] | None:
+    """The named traces' behaviour lines at this task's first `approve`, or None when none were kept for it."""
+    behaviours = approval_state().get("behaviours")
+    kept = behaviours.get(str(project)) if isinstance(behaviours, dict) else None
+    if not isinstance(kept, dict) or kept.get("task") != read_state(project).get("task", ""):
+        return None
+    lines = kept.get("lines")
+    return lines if isinstance(lines, dict) else None
+
+
+# **An approval covers the plan the reader saw, not the task's name.** Measured in `organization`: the reader
+# approved a plan, picked an option in a form, and the work grew to include moving boxes in a diagram — with no
+# new `approve`, because the gate only asked whether the line said `yes`. These fields are evidence written
+# while the work runs, not the plan, so filling them in does not need a second word.
+EVIDENCE_FIELDS = ("read", "searched", "docs", "docs unchanged because", "tested", "log")
+EVIDENCE_LINE = re.compile(r"^\s*[-*+]?\s*(" + "|".join(EVIDENCE_FIELDS) + r")" + FIELD_LABEL, re.I)
+# **A heading of test results is evidence too.** Measured in `organization` on 2026-12-09: the agent wrote its
+# results under `### Tested (2026-12-09-275)` — a heading, so it has no colon and `EVIDENCE_LINE` did not match it,
+# and writing them changed the plan: 04:45:43 "The plan … changed after you approved it". The reader had to type
+# `approve` again for the agent's own test notes.
+EVIDENCE_HEADING = re.compile(r"^\s*#{1,6}\s*(" + "|".join(EVIDENCE_FIELDS) + r")"
+                             r"(?:\s*\([^()\n]*\))?\s*$", re.I)
+
+
+def plan_fingerprint(text: str) -> str:
+    """A short hash of the restatement without its evidence lines (and their indented continuations) and without
+    its `### Last release` notes — measured: deleting an old release note was refused as a changed plan."""
+    kept: list[str] = []
+    in_evidence = False
+    restatement = RELEASE_BLOCK.sub("", section(text, "## What I understood"))
+    for line in restatement.splitlines():
+        if EVIDENCE_LINE.match(line) or EVIDENCE_HEADING.match(line):
+            in_evidence = True
+            continue
+        if in_evidence and line.startswith((" ", "\t")):
+            continue
+        in_evidence = False
+        if line.strip():
+            kept.append(" ".join(line.split()))
+    return hashlib.sha256("\n".join(kept).encode()).hexdigest()[:16]
+
+
+def text_after_edit(path: Path, payload: dict) -> str | None:
+    """The file as this write would leave it, or None when that cannot be worked out."""
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    content = tool_input.get("content")
+    if isinstance(content, str):
+        return content
+    old, new = tool_input.get("old_string"), tool_input.get("new_string")
+    if not isinstance(old, str) or not isinstance(new, str):
+        return None
+    try:
+        current = path.read_text(errors="replace")
+    except OSError:
+        return None
+    if old not in current:
+        return None
+    return current.replace(old, new) if tool_input.get("replace_all") else current.replace(old, new, 1)
+
+
+def resolved(raw: str) -> Path | None:
+    try:
+        return Path(raw).resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def heading_reached(document: Path, number: int, line: str, entries: list[tuple[str, str]]) -> bool:
+    """Whether this turn's journal shows the heading at `number` reached: a whole read of `document`, a read whose
+    lines cover it, a `Grep` in the file or its folder whose pattern matches it, or an `rg`/`grep` naming the file
+    with a pattern that matches it."""
+    wanted = resolved(str(document))
+
+    def same(path_text: str) -> bool:
+        return resolved(path_text) == wanted
+
+    def matches(pattern: str) -> bool:
+        try:
+            return re.search(pattern, line, re.I) is not None
+        except re.error:
+            return pattern.lower() in line.lower()
+
+    for at, (tool, detail) in enumerate(entries):
+        following = entries[at + 1] if at + 1 < len(entries) else ("", "")
+        beside = entries[max(at - 1, 0):at + 2]
+        if tool == "Read" and same(detail) and not any(kind == "ReadLines" and same(text.partition(" ")[2])
+                                                       for kind, text in beside):
+            return True
+        if tool == "ReadLines":
+            span, _, path_text = detail.partition(" ")
+            first, _, last = span.partition("-")
+            if same(path_text) and first.isdigit() and int(first) <= number and (not last or number <= int(last)):
+                return True
+        elif tool == "Grep" and following[0] == "Search" and (same(detail) or resolved(detail) == wanted.parent):
+            if matches(following[1]):
+                return True
+        elif tool == "Shell" and document.name in detail and re.search(r"(?<![\w-])(?:rg|grep)\s", detail):
+            try:
+                words = shlex.split(detail)
+            except ValueError:
+                words = detail.split()
+            if any(len(word) >= 3 and not word.startswith("-") and document.name not in word and matches(word)
+                   for word in words if word not in ("rg", "grep")):
+                return True
+    return False
 
 
 def read_payload() -> dict:
