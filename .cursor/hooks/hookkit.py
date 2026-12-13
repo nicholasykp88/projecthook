@@ -349,15 +349,17 @@ TRACES_LINE = re.compile(r"^\W*traces" + FIELD_LABEL + r"(.*)$", re.I | re.M)
 TRACE_ID = re.compile(r"\b\d+[a-z]?\b")
 
 
-def plan_traces(project: Path) -> list[str] | None:
+def plan_traces(project: Path, text: str | None = None) -> list[str] | None:
     """The trace ids the plan's `Traces:` line names; [] for `Traces: none because …`; None when it has none.
 
     A placeholder (`<…>`) is no line, and words in brackets are not ids: `Traces: 1 (chat), 16b (support)`.
+    `text` is the state file as a write would leave it; None reads the file.
     """
-    try:
-        text = state_path(project).read_text(errors="replace")
-    except OSError:
-        return None
+    if text is None:
+        try:
+            text = state_path(project).read_text(errors="replace")
+        except OSError:
+            return None
     found = TRACES_LINE.search(section(text, "## What I understood"))
     if found is None or is_skeleton(found.group(1)):
         return None
@@ -395,10 +397,13 @@ def trace_text(flow: str, trace: str) -> list[str] | None:
 # organization on 2026-12-11: trace 14's `Rule (296)` said a row opens the Tasks page; release 300 was asked to "open
 # the pane without leaving the page", wrote its own Rule scoped to "the Add buttons", and left 296 standing — so 301
 # followed 296 and the page left again. `Rule (N): …` is what the feature does since release N; `Reader said (N):
-# "…"` is the reader's own words that asked for it.
-BEHAVIOUR_LINE = re.compile(r"^\W*(?P<kind>Rule|Reader said)\s*\((?P<id>\d+[a-z]?)\)\s*:\s*(?P<text>.*)$")
-# The word that makes one part of a `Behaviour:` line an answer.
-BEHAVIOUR_ANSWER = re.compile(r"\b(kept|changed)\b", re.I)
+# "…"` is the reader's own words that asked for it. A project's whole stamp counts as its number: measured in
+# organization's Qwen chat on 2026-12-11 19:43, `Reader said (2026-12-11-303)` was no line, so the restart was refused.
+BEHAVIOUR_LINE = re.compile(r"^\W*(?P<kind>Rule|Reader said)\s*\((?:\d{4}-\d{2}-\d{2}[-.])?(?P<id>\d+[a-z]?)\)"
+                            r"\s*:\s*(?P<text>.*)$")
+# One part of a `Behaviour:` line is an answer only when it opens with its ids. Measured in the same chat at 20:04:
+# "…; the fix makes every path honour it, and 270's rule is unchanged. All other trace-14 rules kept." gave id 14.
+ANSWER_HEAD = re.compile(r"^\s*(?P<ids>\d+[a-z]?(?:\s*(?:,|and)\s*\d+[a-z]?)*)\s+(?P<word>kept|changed)\b", re.I)
 
 
 def behaviour_lines(flow: str, trace: str) -> list[tuple[str, str, str]]:
@@ -425,21 +430,22 @@ def trace_behaviours(project: Path) -> dict[str, str]:
     return {number: "\n".join(lines) for number, lines in joined.items()}
 
 
-def plan_behaviours(project: Path) -> dict[str, str]:
+def plan_behaviours(project: Path, text: str | None = None) -> dict[str, str]:
     """Each id a `Behaviour:` line answers, as "kept" or "changed".
 
-    Answers are split at `;`. The ids are read before the first ` — `, so a number in the description (`300px`,
-    `trace 14`) is not one: `Behaviour: 296 changed — a row opens over the plan; 263, 264, 300 kept`.
+    Answers are split at `;`, and a part counts only when it opens with its ids, so a number in the description
+    (`300px`, `trace 14`) is not one: `Behaviour: 296 changed — a row opens over the plan; 263, 264, 300 kept`.
+    `text` is the state file as a write would leave it; None reads the file.
     """
+    values = state_fields(project, "behaviour") if text is None else field_lines(text, "behaviour")
     answers: dict[str, str] = {}
-    for value in state_fields(project, "behaviour"):
+    for value in values:
         for answer in value.split(";"):
-            head = re.split(r"\s[—–-]\s", answer, maxsplit=1)[0]
-            word = BEHAVIOUR_ANSWER.search(head)
-            if word is None:
+            head = ANSWER_HEAD.match(re.sub(r"\([^)]*\)", "", answer))
+            if head is None:
                 continue
-            for number in TRACE_ID.findall(re.sub(r"\([^)]*\)", "", head)):
-                answers.setdefault(number, word.group(1).lower())
+            for number in TRACE_ID.findall(head.group("ids")):
+                answers.setdefault(number, head.group("word").lower())
     return answers
 
 

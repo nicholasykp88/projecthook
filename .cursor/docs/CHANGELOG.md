@@ -3,6 +3,32 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.165
+
+**A plan's rule list is checked when it is written, so one fix needs one `approve`.**
+
+- Measured in organization's Qwen chat on 2026-12-11. At 20:04, `Behaviour: 270, 299 kept — …; the fix makes every
+  path honour it, and 270's … All other trace-14 rules kept.` was refused after the reader's `approve` as "names 14".
+  At 20:05 the corrected line was refused for 19 unanswered rules. The reader typed `approve` three times for one
+  fix. At 19:43, `Reader said (2026-12-11-303)` was not read as the reader's words, so the restart was refused, and
+  Qwen opened the kit's code to learn the short form.
+- Three causes, three changes. `hookkit.plan_behaviours()` read ids from any `;` part holding "kept", so the prose
+  gave 14. It now counts a part only when the part opens with its ids (`ANSWER_HEAD`, replacing `BEHAVIOUR_ANSWER`).
+  `unanswered_behaviours()` ran only at the code edit, after `approve`. It now also runs on a state-file write that
+  adds or changes a plan line, using the text as the write would leave it (`plan_traces()`, `plan_behaviours()` and
+  `unanswered_behaviours()` take that text). `BEHAVIOUR_LINE` takes a project's whole stamp, `(2026-12-11-303)` or
+  `(2026-11-25.164)`, as its number.
+- Kept on purpose: every rule is still named. "All other rules kept" is no answer, because that is how a rule slips
+  past (`.163`).
+- On Qwen's real lines, the old reading gave `14, 270, 299` and the new one gives `270, 299`. The 19-rule answer
+  reads the same in both, and the long stamp is id 303.
+- Suite, section 34 under each host: a plan with no `Behaviour:` line, and one ending "all other trace-14 rules
+  kept", are refused when written. The reader's words kept as `Reader said (2026-12-11-301)` pass the release. The
+  steps that waited for a second `approve` are gone. On `.164`'s hooks: 650 passed, 4 failed. Here: 654 passed,
+  0 failed.
+- Not seen early: a plan written by a shell command. It is still checked at the code edit.
+- Rollback point: `.164` = projectHook SVN r186, GitHub `v2026-11-25.164`.
+
 ## 2026-11-25.164
 
 **A plain `svn commit` in a project is refused and pointed to `svn.py commit`, which runs every check.**

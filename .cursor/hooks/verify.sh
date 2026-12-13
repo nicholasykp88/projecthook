@@ -6309,6 +6309,8 @@ ROWS_PLAN = f"""- Asked: "{WORDS}" — a Work row opens the pane.
 - Searched: `addBox` → static/plans.js
 - Docs: FLOW.md — trace 14"""
 BEHAVIOUR = "\n- Behaviour: 296 changed — a row opens the pane over the plan; 300 kept"
+SHORT_BEHAVIOUR = "\n- Behaviour: 296 changed — a row opens the pane; all other trace-14 rules kept"
+SAID_301 = f'Reader said (2026-12-11-301): "{WORDS}"'
 GONE = "\n- Gone: openRow — a Work row opened the Tasks page — changed: a row opens the pane (openPane), as the reader asked"
 
 
@@ -6361,23 +6363,21 @@ def rows_run(host):
     step("allow", "svn status runs", agent.shell("svn status"))
     step("allow", "svn.py commit whose message says svn commit",
          agent.shell('python3 .cursor/hooks/svn.py commit -m "after svn commit"'))
-    step("allow", "write the plan, no Behaviour line", agent.edit(state, "- (not written yet)", ROWS_PLAN),
-         swap(state, "- (not written yet)", ROWS_PLAN))
+    step("deny", "a plan with no Behaviour line is refused when written",
+         agent.edit(state, "- (not written yet)", ROWS_PLAN), said="Rule (296): a row opens the Tasks page")
+    step("deny", "a Behaviour line ending 'all other trace-14 rules kept' is refused when written",
+         agent.edit(state, "- (not written yet)", ROWS_PLAN + SHORT_BEHAVIOUR), said='Reader said (300): "open the pane')
+    step("allow", "write the plan with every rule answered", agent.edit(state, "- (not written yet)", ROWS_PLAN + BEHAVIOUR),
+         swap(state, "- (not written yet)", ROWS_PLAN + BEHAVIOUR))
     agent.prompt("approve")
     step("allow", "set Approved: yes", agent.edit(state, "Approved: no", "Approved: yes"),
          swap(state, "Approved: no", "Approved: yes"))
-    step("deny", "code waits for the Behaviour answers", agent.edit(plans, "return 'tasks';", "return 'pane';"),
-         said="Rule (296): a row opens the Tasks page")
-    step("allow", "answer 296 changed, 300 kept", agent.edit(state, "- Traces: 14", "- Traces: 14" + BEHAVIOUR),
-         swap(state, "- Traces: 14", "- Traces: 14" + BEHAVIOUR))
-    step("deny", "a changed plan waits for approve", agent.edit(plans, "return 'tasks';", "return 'pane';"))
-    agent.prompt("approve")
     old_row, new_row = "function openRow() {\n  return 'tasks';\n}\n", "function openPane() {\n  return 'pane';\n}\n"
     step("allow", "replace openRow with openPane", agent.edit(plans, old_row, new_row), swap(plans, old_row, new_row))
     old_rule, new_rule = "Rule (296): a row opens the Tasks page at that task.", "Rule (296): a row opens the pane over the plan."
     step("allow", "rewrite the changed Rule (296)", agent.edit(flow, old_rule, new_rule), swap(flow, old_rule, new_rule))
-    step("allow", "keep the reader's words as Reader said (301)", agent.edit(flow, new_rule, new_rule + f'\nReader said (301): "{WORDS}"'),
-         swap(flow, new_rule, new_rule + f'\nReader said (301): "{WORDS}"'))
+    step("allow", "keep the reader's words under the project's whole stamp", agent.edit(flow, new_rule, new_rule + "\n" + SAID_301),
+         swap(flow, new_rule, new_rule + "\n" + SAID_301))
     old_said = 'Reader said (300): "open the pane without leaving the page"'
     step("ask", "rewording the reader's words (300) asks; the reader allows it",
          agent.edit(flow, old_said, 'Reader said (300): "open the pane"'), swap(flow, old_said, 'Reader said (300): "open the pane"'))
@@ -6399,7 +6399,7 @@ def rows_run(host):
     say(not wrong, f"{tag} every step answered as a person would expect", "; ".join(wrong)[:200] or f"{len(steps)} steps")
     say("296 is marked changed, and no `Tested:`" in drift and "words from `Asked:`" not in drift,
         f"{tag} the release wants 296 tested; the reader's words are kept", drift[:90])
-    say("openPane" in plans.read_text() and "Reader said (301)" in flow.read_text(),
+    say("openPane" in plans.read_text() and SAID_301 in flow.read_text(),
         f"{tag} the edit and the reader's words are on disk", "")
 
 

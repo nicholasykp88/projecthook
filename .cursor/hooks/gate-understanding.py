@@ -330,14 +330,16 @@ def plan_line_stated(project: Path, label: str) -> bool:
 QUOTED_BEHAVIOURS = 30
 
 
-def unanswered_behaviours(project: Path, where: str) -> tuple[str, str] | None:
+def unanswered_behaviours(project: Path, where: str, text: str | None = None) -> tuple[str, str] | None:
     """The refusal for a plan whose `Behaviour:` line leaves a named trace's `Rule (N)` or `Reader said (N)` line
-    unanswered, or answers an id no named trace holds — None when every id is answered."""
+    unanswered, or answers an id no named trace holds — None when every id is answered. `text` is the state file
+    as a write would leave it; None reads the file."""
     try:
         flow = hookkit.doc(project, "FLOW.md").read_text(errors="replace")
     except OSError:
         return None
-    lines = [found for trace in hookkit.plan_traces(project) or [] for found in hookkit.behaviour_lines(flow, trace)]
+    named = hookkit.plan_traces(project, text) or []
+    lines = [found for trace in named for found in hookkit.behaviour_lines(flow, trace)]
     # A line this task added (its own `Reader said`) is not one it must answer: what `approve` saw is.
     before = hookkit.approved_behaviours(project)
     if before is not None:
@@ -345,7 +347,7 @@ def unanswered_behaviours(project: Path, where: str) -> tuple[str, str] | None:
     if not lines:
         return None
     held = sorted({number for _, number, _ in lines}, key=lambda number: (len(number), number))
-    answered = hookkit.plan_behaviours(project)
+    answered = hookkit.plan_behaviours(project, text)
     unknown = [number for number in answered if number not in held and number not in (before or {})]
     if unknown:
         return (
@@ -1363,6 +1365,14 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
         refused = refuse_plan_before_documents(payload, project_of_edit, gated)
         if refused is not None:
             return refused
+        # **The rule list is checked when the plan is written, not after the reader approves it.** Measured in
+        # organization's Qwen chat on 2026-12-11: checked only at the code edit, a short `Behaviour:` line was
+        # refused twice after `approve`, and the reader typed `approve` three times for one fix.
+        after = hookkit.text_after_edit(gated, payload)
+        problem = None if after is None else unanswered_behaviours(
+            project_of_edit, f"{project_of_edit.name}/{hookkit.DOCS}/{hookkit.STATE_FILE}", after)
+        if problem is not None:
+            return hookkit.deny(*problem)
 
     # **The state file is exempt again, but only after the approval guard has looked at it.** Measured:
     # leaving it out of the exemption made a `Write` carrying a real restatement fail, because the file
