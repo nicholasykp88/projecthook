@@ -68,6 +68,9 @@ CODE_SUFFIXES = {
     # A notebook is code. Measured: `EditNotebook` on `a.ipynb` was allowed while the project was
     # unapproved, because the suffix was not in this set and the approval check skipped it.
     ".ipynb",
+    # A phone app's own code. Measured in organization on 2026-12-13: the iOS fix in `AppDelegate.mm` was written
+    # with no approval check, because the suffix was not here.
+    ".m", ".mm", ".swift", ".kt", ".java",
 }
 
 # **Rules 5 and 7, judged on what a write adds.** The reader: "all the 10 golden rules. is hard rules!!!". Measured

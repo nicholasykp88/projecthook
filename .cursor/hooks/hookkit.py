@@ -678,7 +678,8 @@ def record(decision: str, text: str) -> None:
 # **What counts as product code when a hook scans a project, and the folders it never scans.** One walker, shared:
 # `gate-release.py` asks "did code change since the last deploy", `read-journal.py` asks "did this shell command
 # change code". Two loops would drift on which folders they skip.
-CODE_SCAN_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css", ".sh"}
+CODE_SCAN_SUFFIXES = {".py", ".js", ".ts", ".jsx", ".tsx", ".html", ".sql", ".css", ".sh",
+                      ".m", ".mm", ".swift", ".kt", ".java"}
 CODE_SCAN_SKIP = {"__pycache__", "node_modules", ".git", ".venv", "venv", ".cursor", "tests"}
 
 # A `cd` in a shell command: the folder its later relative paths start from.

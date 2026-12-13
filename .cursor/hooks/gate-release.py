@@ -35,7 +35,8 @@ ran. Both come from `svn.py` and are local commands; a project with no `url` in 
 **Where nothing is restarted, the commit is the release.** A project no systemd unit on this computer belongs to
 (`has_service()`) — a Mac, a site served from its files — releases by `svn.py commit`. A commit that carries
 product code gets the same checks, minus "nothing uncommitted", and is put to the reader; after it ran, it is
-recorded the same way. A commit of documents only is never a release.
+recorded the same way. A commit of documents only is never a release. With a service, a commit that carries code
+meets the same checks and is refused until they pass, but is not asked: the restart is the release there.
 """
 
 from __future__ import annotations
@@ -1444,6 +1445,17 @@ def main() -> int:
         # Before the commit, it is a release when it carries code; after it, `commit_release` asks the revision.
         if committed is not None and not has_service(committed) and (after or pending):
             return commit_release(committed, payload)
+        # **Code reaches the repository with its paperwork, service or not.** Measured in organization on
+        # 2026-12-13: the app's fixes (r263–r265) never meet a restart, so they shipped with no document.
+        # The restart stays the release there: it is asked and recorded, not this commit.
+        if pending:
+            result = verdict(committed, committing=True)
+            if result["permission"] != "allow":
+                return hookkit.deny(
+                    result["user_message"],
+                    result["agent_message"] + f" This commit carries code, so it needs the same paperwork a "
+                    f"release does, even though {committed.name}'s restart is its release.",
+                )
     segments = restart_segments(command)
     if not segments:
         return hookkit.allow()

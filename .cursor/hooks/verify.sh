@@ -152,6 +152,10 @@ check "shell heredoc writing code, no plan -> refused" deny gate-understanding.p
   "{\"command\":\"cd $PROBE/gov && python3 - <<PY\\nfrom pathlib import Path\\nPath('sub/x.py').write_text('x')\\nPY\"}"
 check "shell cp onto code, no plan -> refused" deny gate-understanding.py \
   "{\"command\":\"cp /tmp/x.py $PROBE/gov/sub/x.py\"}"
+# **A phone app's code is code.** Measured in organization on 2026-12-13: the iOS fix lives in `AppDelegate.mm`,
+# a suffix the kit did not count, so a shell write of it met no gate.
+check "shell cp onto an iOS AppDelegate.mm, no plan -> refused" deny gate-understanding.py \
+  "{\"command\":\"cp /tmp/x.mm $PROBE/gov/ios/AppDelegate.mm\"}"
 check "shell run with output to /tmp -> allowed" allow gate-understanding.py \
   "{\"command\":\"python3 $PROBE/gov/sub/x.py > /tmp/out.txt 2>&1\"}"
 check "shell copy of code to a backup -> allowed" allow gate-understanding.py \
@@ -5877,10 +5881,13 @@ print(answers[-1].get('permission', 'allow') if answers else 'allow')
   }
   sed_i 's/^Phase: .*/Phase: IMPLEMENT/' "$SV/.cursor/docs/WORKFLOW.md"
   before_unready="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship")"
-  sed_i 's/^Phase: .*/Phase: VERIFY/' "$SV/.cursor/docs/WORKFLOW.md"
-  before_ready="$(sv_commit beforeShellExecution "cd $SV && python3 .cursor/hooks/svn.py commit -m ship")"
   mkdir -p "$PROBE/sv-units"
   printf '[Service]\nWorkingDirectory=%s\nExecStart=/usr/bin/python3 %s/app/main.py\n' "$SV" "$SV" > "$PROBE/sv-units/svnproj.service"
+  # **With a service, code still reaches the repository with its paperwork.** Measured in organization on
+  # 2026-12-13: the app's fixes r263–r265 were committed with no document, and no restart ever checked them.
+  service_unready="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship" "$PROBE/sv-units")"
+  sed_i 's/^Phase: .*/Phase: VERIFY/' "$SV/.cursor/docs/WORKFLOW.md"
+  before_ready="$(sv_commit beforeShellExecution "cd $SV && python3 .cursor/hooks/svn.py commit -m ship")"
   with_service="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship" "$PROBE/sv-units")"
   sv_commit afterShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m ship" >/dev/null
   failed_commit_kept="$(grep -c '^Phase: VERIFY$' "$SV/.cursor/docs/WORKFLOW.md")"
@@ -5890,6 +5897,7 @@ print(answers[-1].get('permission', 'allow') if answers else 'allow')
   recorded="$(grep -c "^Release: r$released_rev\$" "$SV/.cursor/docs/WORKFLOW.md")"
   reset="$(grep -c '^Phase: PLAN$' "$SV/.cursor/docs/WORKFLOW.md")"
   before_docs="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m 'workflow reset'")"
+  service_docs="$(sv_commit beforeShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m 'workflow reset'" "$PROBE/sv-units")"
   commit_out="$commit_out$(python3 "$KIT/svn.py" commit "$SV" -m "workflow reset" 2>&1)"
   sv_commit afterShellExecution "python3 $SV/.cursor/hooks/svn.py commit $SV -m 'workflow reset'" >/dev/null
   rereleased="$(grep -c '^Release: r' "$SV/.cursor/docs/WORKFLOW.md")"
@@ -5902,6 +5910,14 @@ print(answers[-1].get('permission', 'allow') if answers else 'allow')
     printf '  FAIL  %-46s unready=%s ready=%s service=%s failed=%s recorded=%s/r%s reset=%s docs=%s rereleased=%s\n' \
       "with no service, the commit is the release" "$before_unready" "$before_ready" "$with_service" \
       "$failed_commit_kept" "$recorded" "$released_rev" "$reset" "$before_docs" "$rereleased"
+    FAIL=$((FAIL + 1))
+  fi
+  if [ "$service_unready" = deny ] && [ "$with_service" = allow ] && [ "$service_docs" = allow ]; then
+    printf '  PASS  %-46s deny, then allow unasked\n' "with a service, a code commit needs the paperwork"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s unready=%s ready=%s docs=%s\n' "with a service, a code commit needs the paperwork" \
+      "$service_unready" "$with_service" "$service_docs"
     FAIL=$((FAIL + 1))
   fi
   if grep -qF "$SVN_PW" <<< "$sv_out$wrong_out$checkout_out$risky_out$scan_out$commit_out$log_out$diff_out$revert_out$gate_out$(cat "$SV/.cursor/hooks/decisions.log" 2>/dev/null)"; then

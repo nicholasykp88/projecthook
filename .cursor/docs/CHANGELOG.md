@@ -3,6 +3,27 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.167
+
+**Every commit that carries code needs the release paperwork, service or not; and a phone app's code is code.**
+
+- The reader: "checkqwen", then "A. also check for me see ai did update architecture and flow with user
+  instruction". Measured in organization on 2026-12-13: FLOW trace 14 holds the reader's words for 303–306, but the
+  four phone-app asks (alert chime r264, blank screen r263, iOS 27 crash r265, `.xcode.env.local` r262) are in no
+  trace, no `Reader said` line and no CHANGELOG entry; only organization's WORKFLOW.md held them, and it is wiped
+  each release.
+- Two causes. `gate-release.py` checked a commit's paperwork only where no service runs the project; organization
+  has one, and the app never needs its restart, so its code shipped by commit alone. And `.m`/`.mm`/`.swift`/`.kt`/
+  `.java` were not code to the kit, so the iOS fix in `AppDelegate.mm` was neither a code commit nor a gated shell
+  write.
+- `gate-release.py` `main()`: with a service, a commit with code pending runs `verdict(committing=True)` and is
+  refused until it passes; it is allowed unasked, because the restart stays the release. No service: unchanged.
+  `hookkit.CODE_SCAN_SUFFIXES` and `gate-understanding.CODE_SUFFIXES` add the five suffixes.
+- Suite: "with a service, a code commit needs the paperwork" (refused at IMPLEMENT, allowed unasked at VERIFY, a
+  documents-only commit allowed) and "shell cp onto an iOS AppDelegate.mm, no plan -> refused". On `.166`'s hooks:
+  656 passed, 2 failed. Here: 658 passed, 0 failed.
+- Rollback point: `.166` = projectHook SVN r190, GitHub `v2026-11-25.166`.
+
 ## 2026-11-25.166
 
 **A commit goes only through `svn.py commit`. The kit's login refuses any other caller, and a program that loads it
