@@ -3,6 +3,26 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.168
+
+**The reload line is said once, and only to a chat that was open during the update.**
+
+- The reader: "keep seeing this reload the window … even in new agent", then "A". Measured over every Cursor and
+  Qwen chat on 2026-12-14: airouter's chat ended 13 of 231 replies with the line and bot's 3 of 19, with no kit
+  note in those turns — the agent copied it from its own earlier reply. Organization's Qwen session started at
+  23:51, four minutes after `.167` was installed, and its first message was told to restart Qwen.
+- Two causes. `claim_reload_alarm()` gave the marker to the next typed message of any chat and never asked when
+  that chat started. And nothing said the line is said once: `rules.mdc` named when to add it, not when to stop.
+- `first-run.py`: on `sessionStart` the chat's id is added under the marker's note; that chat's message leaves the
+  marker for an open chat and writes a `reload alarm` line. `nudge-reply.py` `kit_note_gaps()`: a reply holding
+  "Reload Window" with no `KitNote` and no `install.sh` run this turn is sent back. `rules.mdc`: the update and
+  release blocks say the line is for that reply only.
+- Suite: "the reload line is said once, to an open chat". On `.167`'s hooks: 657 passed, 2 failed. Here: 659
+  passed, 0 failed.
+- Not covered, by the reader's choice A: a new Cursor chat in a window not reloaded is not told; `.113` measured one
+  missing a newly added rule file.
+- Rollback point: `.167` = projectHook SVN r192, GitHub `v2026-11-25.167`.
+
 ## 2026-11-25.167
 
 **Every commit that carries code needs the release paperwork, service or not; and a phone app's code is code.**

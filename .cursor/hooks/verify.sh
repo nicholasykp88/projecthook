@@ -4637,7 +4637,7 @@ journal.write_text("")
 spec = importlib.util.spec_from_file_location("fr", hooks / "first-run.py")
 fr = importlib.util.module_from_spec(spec); spec.loader.exec_module(fr)
 fr.hookkit.JOURNAL = journal
-fr.claim_reload_alarm("reload-chat")
+fr.claim_reload_alarm("reload-chat", "beforeSubmitPrompt")
 assert not fr.RELOAD_ALARM.is_file(), "marker left"
 text = journal.read_text()
 assert "KitNote" in text and "restart the agent" in text, text
@@ -4657,6 +4657,48 @@ then
   PASS=$((PASS + 1))
 else
   printf '  FAIL  %-46s unit\n' "reload alarm becomes a kit note"
+  FAIL=$((FAIL + 1))
+fi
+# **A chat started after the install is not told, and the line is said once.** Measured on 2026-12-13/14: a Qwen
+# session started 4 minutes after `.167`'s install was told to restart Qwen; airouter's chat ended 13 of 231
+# replies with the reload line, copied from its own earlier reply.
+printf 'Kit was old; now new — reload the window so the new rules load.\n' > "$BARE/.cursor/hooks/.reload-alarm"
+if reload_once="$(python3 - "$BARE" <<'PY' 2>&1
+import importlib.util, sys
+from pathlib import Path
+hooks = Path(sys.argv[1]) / ".cursor/hooks"
+sys.path.insert(0, str(hooks))
+journal = hooks / "reads.log"
+journal.write_text("")
+spec = importlib.util.spec_from_file_location("fr", hooks / "first-run.py")
+fr = importlib.util.module_from_spec(spec); spec.loader.exec_module(fr)
+fr.hookkit.JOURNAL = journal
+fr.claim_reload_alarm("new-chat", "sessionStart")
+fr.claim_reload_alarm("new-chat", "beforeSubmitPrompt")
+assert fr.RELOAD_ALARM.is_file(), "a new chat took the marker"
+assert "KitNote" not in journal.read_text(), "a new chat was told"
+fr.claim_reload_alarm("open-chat", "beforeSubmitPrompt")
+assert not fr.RELOAD_ALARM.is_file(), "the open chat left the marker"
+told = journal.read_text()
+assert "open-chat\tKitNote\tKit was old; now new" in told and "new-chat" not in told, told
+specn = importlib.util.spec_from_file_location("nudge", hooks / "nudge-reply.py")
+nudge = importlib.util.module_from_spec(specn); specn.loader.exec_module(nudge)
+nudge.hookkit.JOURNAL = journal
+reply = ("TLDR: done.\nWhat you do next:\n- reload the window (Ctrl+Shift+P → Developer: Reload Window; "
+         "in Qwen, quit and start qwen again)")
+journal.write_text("")
+repeated = nudge.kit_note_gaps(reply, "later-chat")
+assert repeated and "said once" in repeated[0], repeated
+journal.write_text("install-chat\tShell\tbash .cursor/hooks/install.sh --force /scripts\n")
+assert nudge.kit_note_gaps(reply, "install-chat") == [], "the install turn was nudged"
+assert nudge.kit_note_gaps("TLDR: done.\nWhat you do next:\n- nothing — it is finished", "later-chat") == []
+print("ok")
+PY
+)" && [ "$reload_once" = ok ]; then
+  printf '  PASS  %-46s new chat quiet; repeat nudged\n' "the reload line is said once, to an open chat"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "the reload line is said once, to an open chat" "$(tr '\n' ' ' <<< "$reload_once" | cut -c1-200)"
   FAIL=$((FAIL + 1))
 fi
 # A normal release must not ask for a restart. Measured in organization's Qwen chat on 2026-12-09: 5 of 7

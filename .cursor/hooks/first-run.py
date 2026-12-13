@@ -347,20 +347,34 @@ def write_docs_rule(project: Path) -> None:
 RELOAD_ALARM = HOOKS / ".reload-alarm"
 
 
-def claim_reload_alarm(chat: str | None) -> None:
+def claim_reload_alarm(chat: str | None, event: str) -> None:
     """Turn install's `.reload-alarm` into one `KitNote` for this chat, then delete the marker.
 
     **Install is a shell script** — it cannot journal for a conversation it does not know. The next
     typed message (`beforeSubmitPrompt`) claims the marker so `read-journal.py` / `nudge-reply.py` can
     make the agent tell the reader once (choice B, 2026-12-06).
+
+    **A chat that starts after the install already has the new rules.** Measured in organization on 2026-12-13:
+    a Qwen session started at 23:51, four minutes after `.167` was installed, and its first message was told to
+    quit and start qwen again. On `sessionStart` the chat's id is added under the note; such a chat is not told,
+    and the marker waits for a chat that was open during the install.
     """
     try:
         if not RELOAD_ALARM.is_file():
             return
-        text = RELOAD_ALARM.read_text(errors="replace").strip()
+        lines = RELOAD_ALARM.read_text(errors="replace").splitlines()
+        if event == "sessionStart":
+            if chat:
+                with RELOAD_ALARM.open("a") as marker:
+                    marker.write(chat + "\n")
+            return
+        if chat and chat in (line.strip() for line in lines[1:]):
+            hookkit.record("reload alarm", f"{chat}: started after the install, not told")
+            return
         RELOAD_ALARM.unlink()
     except OSError:
         return
+    text = lines[0].strip() if lines else ""
     if text:
         hookkit.journal_line(chat, "KitNote", text)
 
@@ -461,9 +475,12 @@ def main() -> int:
     #
     # **Reload alarm is claimed only on a real message.** `sessionStart` has no reader turn yet; claiming there
     # left a `KitNote` in the journal that every later reply check in the same hooks folder saw (verify fixtures).
-    # The next typed message is when the agent must tell the reader to reload the window.
-    if payload.get("hook_event_name") == "beforeSubmitPrompt":
-        claim_reload_alarm(hookkit.conversation(payload))
+    # The next typed message is when the agent must tell the reader to reload the window; `sessionStart` only
+    # marks the chat as started after the install.
+    event = str(payload.get("hook_event_name"))
+    if event in ("sessionStart", "beforeSubmitPrompt"):
+        claim_reload_alarm(hookkit.conversation(payload), event)
+    if event == "beforeSubmitPrompt":
         print(json.dumps({"continue": True}))
         return 0
 

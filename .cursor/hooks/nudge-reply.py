@@ -647,6 +647,13 @@ def kit_note_gaps(text: str, chat: str | None) -> list[str]:
     journaled = hookkit.journal_entries(chat) or []
     notes = [detail for tool, detail in journaled if tool == "KitNote"]
     if not notes:
+        # **The reload line is said once, in the turn that asked for it.** Measured on 2026-12-14 over every chat:
+        # airouter's ended 13 of 231 replies with it and bot's 3 of 19, with no kit note in those turns — the
+        # agent copied it from its own earlier reply. The turn that ran `install.sh` may still say it.
+        installed = any(tool == "Shell" and "install.sh" in detail for tool, detail in journaled)
+        if "reload window" in text.lower() and not installed:
+            return ["the reply tells the reader to reload the window, but nothing this turn asked for it — it was "
+                    "said once already; drop that line"]
         return []
     note = notes[-1]
     found = note.split(" — ")[0]
