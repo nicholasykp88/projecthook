@@ -229,11 +229,20 @@ def connection(project: Path, config: SvnConfig) -> tuple[dict[str, str], list[s
     return env, options, stdin
 
 
-def run(project: Path, config: SvnConfig | None, command: list[str], server: bool, timeout: int) -> Outcome:
+def run(project: Path, config: SvnConfig | None, command: list[str], server: bool, timeout: int,
+        committing: bool = False) -> Outcome:
     """Run `svn <subcommand> …` (or `svnversion`) in the project, logged in when `server` is set.
 
     Never raises: a missing binary or a silent server is an `Outcome` with a sentence, so the caller reports it.
+
+    **Only `commit()` commits.** Measured in organization on 2026-12-13: Qwen imported this module and called
+    `run(…, ["svn", "commit", …])` three times (r262–r264), so no release, `Gone:` or secret check ran. `commit()`
+    passes `committing`; any other `commit`/`ci` is refused here, before the login is used.
     """
+    if len(command) > 1 and command[1] in ("commit", "ci") and not committing:
+        hookkit.record("commit refused", f"{project.name}: `svn {command[1]}` called outside `svn.py commit`")
+        return Outcome(1, "commit refused: a commit goes only through "
+                          "`python3 .cursor/hooks/svn.py commit -m \"<the release>\"`, which runs the checks first")
     env: dict[str, str] | None = None
     stdin: str | None = None
     if server and config is not None:
@@ -577,7 +586,8 @@ def commit(project: Path, config: SvnConfig, message: str) -> int:
     for line in status.output.splitlines():
         if line.startswith("!"):
             run(project, None, ["svn", "delete", "--quiet", line[8:].strip()], server=False, timeout=LOCAL_TIMEOUT)
-    outcome = run(project, config, ["svn", "commit", "-m", message], server=True, timeout=SERVER_TIMEOUT)
+    outcome = run(project, config, ["svn", "commit", "-m", message], server=True, timeout=SERVER_TIMEOUT,
+                  committing=True)
     print(outcome.output or "nothing to commit")
     return outcome.code
 

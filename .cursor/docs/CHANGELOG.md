@@ -3,6 +3,31 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.166
+
+**A commit goes only through `svn.py commit`. The kit's login refuses any other caller, and a program that loads it
+is refused.**
+
+- The reader: "read qwen organization conversation, very serious", then "A". Measured in organization's Qwen chat
+  f1e2e2aa on 2026-12-13. At 15:16 Qwen read `svn.py`'s head. It then committed r262 (15:32), r263 (16:03) and
+  r264 (17:27) from `python3 - <<'PY'` programs that import `svn` and call `svn.run(…, ["svn", "commit", …])`. No
+  release, `Gone:` or secret check ran. At 17:36 the reader asked "have you updated the architecture and also
+  flow?", and the app changes were in none of them. `.164` had listed "a program that runs `svn` itself" as not
+  seen; this was that route, taken three times.
+- Two causes. `plain_commit_project()` read only a command whose program is `svn`. `svn.run()` ran any subcommand
+  with the project's login.
+- `svn.py`: `run()` refuses `commit`/`ci` unless `commit()` passes `committing=True`, and writes a `commit refused`
+  line. `gate-release.py`: `plain_commit_project()` also refuses a command that runs Python and has a part loading
+  the module (`import svn`, `from svn import`) that names no `svn.py`. The project is the folder's, else one an
+  absolute path in the command names.
+- Suite, section 34 under each host: refused — Qwen's exact program, and a `python3 -c` from `/tmp` naming the
+  project. Allowed — `svn.py commit -m "import svn cleanup"` and `svn.py status`. The program and a direct
+  `svn.run(…commit…)`, run for real on the probe's `file://` repository, upload nothing. On `.165`'s hooks the
+  program committed (1 → 2 commits): 652 passed, 4 failed. Here: 656 passed, 0 failed.
+- Not seen: a program that reads `svn.conf`'s password and logs in itself, or a script run with no `svn` in the
+  command. The agent runs as root, so text and an in-process flag are the limits.
+- Rollback point: `.165` = projectHook SVN r189, GitHub `v2026-11-25.165`.
+
 ## 2026-11-25.165
 
 **A plan's rule list is checked when it is written, so one fix needs one `approve`.**

@@ -1150,20 +1150,30 @@ def named_project(segments: list[str]) -> Path | None:
 # The options of `svn commit` that take a value, so the value is not read as a path.
 SVN_VALUE_OPTIONS = {"-m", "--message", "-F", "--file", "--depth", "--changelist", "--cl", "--username",
                      "--password", "--config-dir", "--config-option", "--with-revprop", "--encoding"}
+# A command that runs Python, a line of it that loads the kit's `svn` module, and the absolute paths it names.
+PYTHON_RUN = re.compile(r"\bpython[\d.]*\b")
+KIT_SVN_IMPORT = re.compile(r"\bimport\s+svn\b|\bfrom\s+svn\s+import\b")
+ABSOLUTE_PATH = re.compile(r"(?<![\w.])/[\w.@+-]+(?:/[\w.@+-]+)*")
 
 
 def plain_commit_project(command: str, payload: dict) -> Path | None:
-    """The governed project, with a repository, that a plain `svn commit` (or `svn ci`) in `command` commits, or
-    None.
+    """The governed project, with a repository, that a plain `svn commit` (or `svn ci`) in `command` commits — or
+    that a Python program in `command` reaches by loading the kit's `svn` module — or None.
 
     **The SVN program run directly skips every check `svn.py commit` meets.** Measured in organization on
     2026-12-11 16:56: Qwen ran `svn commit` with 144 files scheduled, and no gate wrote a line. Each part of the
     command (split at `;`, `&&`, `||`, `&`, `|`, line breaks) is read as words, so a quoted message stays one word:
     `svn.py commit -m "after svn commit"` is not one. A `cd` moves the folder the next part starts in; the project is
     the one owning the first path argument, else that folder.
+
+    **So does a program that borrows the kit's login.** Measured in organization on 2026-12-13: Qwen read `svn.py`,
+    then committed r262–r264 from a `python3 - <<'PY'` program calling `svn.run(…, ["svn", "commit", …])`. A part
+    that loads the module (`import svn`, `from svn import`) in a command that runs Python, and names no `svn.py`, is
+    such a program; its project is the folder's, else the first one a path in the command names.
     """
     cwd = payload.get("cwd")
     folder = Path(cwd) if isinstance(cwd, str) and cwd else hookkit.ROOT
+    runs_python = PYTHON_RUN.search(command) is not None
     for part in COMMAND_SEPARATOR.split(command):
         for piece in part.split("|"):
             try:
@@ -1174,6 +1184,12 @@ def plain_commit_project(command: str, payload: dict) -> Path | None:
                 continue
             if words[0] == "cd" and len(words) > 1:
                 folder = folder / Path(words[1]).expanduser()
+                continue
+            if runs_python and KIT_SVN_IMPORT.search(piece) and not any(Path(word).name == "svn.py" for word in words):
+                for place in [folder, *(Path(found) for found in ABSOLUTE_PATH.findall(command))]:
+                    project = hookkit.owning_project(place if place.is_dir() else place.parent)
+                    if project is not None and hookkit.governed(project) and svn.configured(project):
+                        return project
                 continue
             if Path(words[0]).name != "svn" or len(words) < 2 or words[1] not in ("commit", "ci"):
                 continue
@@ -1413,9 +1429,10 @@ def main() -> int:
         if plain is not None:
             return hookkit.deny(
                 f"{plain.name}'s code is committed through the kit, so its checks run first.",
-                f"Command refused: a plain `svn commit` in {plain.name} skips the release checks, the check of the "
-                "code it removes (`Gone:`) and the secret check. Commit with "
-                "`python3 .cursor/hooks/svn.py commit -m \"<the release>\"` from the project's folder instead.",
+                f"Command refused: a plain `svn commit` in {plain.name}, or a program that loads the kit's `svn` "
+                "module, skips the release checks, the check of the code it removes (`Gone:`) and the secret check. "
+                "Commit with `python3 .cursor/hooks/svn.py commit -m \"<the release>\"` from the project's folder, "
+                "and use `svn.py <command>` for everything else.",
             )
         committed = committed_project(command, payload)
         pending = bool(committed is not None and not after and svn.pending_code(committed))

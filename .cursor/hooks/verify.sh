@@ -6311,6 +6311,15 @@ ROWS_PLAN = f"""- Asked: "{WORDS}" — a Work row opens the pane.
 BEHAVIOUR = "\n- Behaviour: 296 changed — a row opens the pane over the plan; 300 kept"
 SHORT_BEHAVIOUR = "\n- Behaviour: 296 changed — a row opens the pane; all other trace-14 rules kept"
 SAID_301 = f'Reader said (2026-12-11-301): "{WORDS}"'
+BORROWED_LOGIN = """cd . && python3 - <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(".cursor/hooks").resolve()))
+import svn
+project = Path(".").resolve()
+config = svn.read_config(project)
+res = svn.run(project, config, ["svn","commit","-m","naxai: x","static"], server=True, timeout=svn.SERVER_TIMEOUT)
+PY"""
 GONE = "\n- Gone: openRow — a Work row opened the Tasks page — changed: a row opens the pane (openPane), as the reader asked"
 
 
@@ -6363,6 +6372,14 @@ def rows_run(host):
     step("allow", "svn status runs", agent.shell("svn status"))
     step("allow", "svn.py commit whose message says svn commit",
          agent.shell('python3 .cursor/hooks/svn.py commit -m "after svn commit"'))
+    step("deny", "Qwen's 2026-12-13 program that borrows the kit's login is refused",
+         agent.shell(BORROWED_LOGIN), said="svn.py commit")
+    step("deny", "a python -c from /tmp loading the project's svn module is refused",
+         agent.shell(f"cd /tmp && python3 -c \"import sys; sys.path.insert(0, '{root}/.cursor/hooks'); import svn\""),
+         said="svn.py commit")
+    step("allow", "svn.py commit whose message says import svn",
+         agent.shell('python3 .cursor/hooks/svn.py commit -m "import svn cleanup"'))
+    step("allow", "svn.py status runs", agent.shell("python3 .cursor/hooks/svn.py status"))
     step("deny", "a plan with no Behaviour line is refused when written",
          agent.edit(state, "- (not written yet)", ROWS_PLAN), said="Rule (296): a row opens the Tasks page")
     step("deny", "a Behaviour line ending 'all other trace-14 rules kept' is refused when written",
@@ -6401,6 +6418,17 @@ def rows_run(host):
         f"{tag} the release wants 296 tested; the reader's words are kept", drift[:90])
     say("openPane" in plans.read_text() and SAID_301 in flow.read_text(),
         f"{tag} the edit and the reader's words are on disk", "")
+    commits = lambda: subprocess.run(["svn", "log", "-q", f"file://{repo}"], capture_output=True, text=True).stdout.count("\nr")
+    before = commits()
+    borrowed = subprocess.run([sys.executable, "-c", BORROWED_LOGIN.split("<<'PY'\n")[1].rsplit("\nPY", 1)[0]],
+                              cwd=root, capture_output=True, text=True)
+    direct = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, '.cursor/hooks'); import svn; "
+                             "from pathlib import Path; p = Path('.').resolve(); "
+                             "o = svn.run(p, svn.read_config(p), ['svn', 'commit', '-m', 'x', 'static'], server=True, "
+                             "timeout=60); print(o.code, o.output)"], cwd=root, capture_output=True, text=True)
+    say(commits() == before and "svn.py commit" in direct.stdout and borrowed.returncode == 0,
+        f"{tag} the kit's login refuses a commit outside svn.py commit; nothing reaches the repository",
+        f"{before} -> {commits()} {direct.stdout[:120]} {borrowed.stderr[-120:]}")
 
 
 for host in (Qwen, Cursor):
