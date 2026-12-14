@@ -92,9 +92,14 @@ PROTECTED_STATE = {
 # mentioned a hooks path was refused because an earlier line held `cp`. One line per segment, or the
 # guard argues with prose. `>` followed by `=` is a comparison, not a redirect — measured: a read-only
 # `awk '$1 >= "2026-11-28"' decisions.log` was refused as a write to the record.
+# Of `.qwen/`, only `settings.json` governs the session (it lists the hooks); `.qwen/tmp` is Qwen's scratch.
+# A path into another plain name under `.qwen/` does not match; `.qwen`, `.qwen/`, a wildcard like `.qwen/*` and a
+# `..` back out still do, because they can reach the settings. Measured: organization's `rm -rf .qwen/tmp` was put
+# to the reader.
+QWEN_GUARDED = r"\.qwen(?!/(?!settings\.json|\.\.)[\w.-]+(?:[\s'\"]|$|/(?![^\s'\"]*\.\.)))"
 SHELL_WRITE_ANYWHERE = re.compile(
     r"(?:>>?(?!=)|\btee\b|\brm\b|\bsed\s+-i|\bperl\s+-pi|\btruncate\b|\bdd\b|\bchmod\b|\bchown\b)"
-    r"[^|&;\n]*\.(?:cursor|qwen)\b",
+    rf"[^|&;\n]*(?:\.cursor\b|{QWEN_GUARDED})",
     re.I,
 )
 # The last word of a `cp`/`mv`/`install` command, which is its destination — up to the next `|`, `&`, `;` or line
@@ -247,7 +252,7 @@ def writes_into_hooks(command: str) -> bool:
         for line in segment.splitlines():
             for found in LAST_ARG.finditer(line):
                 words = found.group(1).split()
-                if not words or (".cursor" not in words[-1] and ".qwen" not in words[-1]):
+                if not words or (".cursor" not in words[-1] and not re.search(QWEN_GUARDED, words[-1])):
                     continue
                 destination = Path(words[-1].strip("'\""))
                 resolved = destination.resolve()

@@ -515,6 +515,20 @@ check "Qwen's settings -> refused" deny guard-hooks.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$PROBE/.qwen/settings.json\"}}"
 check "Qwen's settings by shell -> put to the reader" ask guard-hooks.py \
   "{\"command\":\"echo '{}' > $PROBE/.qwen/settings.json\"}"
+check "Qwen's temp folder removed -> allowed" allow guard-hooks.py \
+  "{\"command\":\"rm -rf .playwright-mcp $PROBE/.qwen/tmp\"}"
+check "a copy into Qwen's temp folder -> allowed" allow guard-hooks.py \
+  "{\"command\":\"cp x $PROBE/.qwen/tmp/y\"}"
+check "Qwen's whole folder removed -> put to the reader" ask guard-hooks.py \
+  "{\"command\":\"rm -rf $PROBE/.qwen/\"}"
+check "a wildcard in Qwen's folder -> put to the reader" ask guard-hooks.py \
+  "{\"command\":\"rm $PROBE/.qwen/s*\"}"
+check "back out of Qwen's temp folder to its settings -> put to the reader" ask guard-hooks.py \
+  "{\"command\":\"rm $PROBE/.qwen/tmp/../settings.json\"}"
+check "a copy onto Qwen's settings -> put to the reader" ask guard-hooks.py \
+  "{\"command\":\"cp x $PROBE/.qwen/settings.json\"}"
+check "Qwen's temp folder and the hooks in one command -> put to the reader" ask guard-hooks.py \
+  "{\"command\":\"rm -rf $PROBE/.qwen/tmp $PROBE/.cursor/hooks\"}"
 check "documentation -> allowed" allow guard-hooks.py \
   "{\"tool_name\":\"Write\",\"tool_input\":{\"path\":\"$KIT/README.md\"}}"
 check "another project's file -> allowed" allow guard-hooks.py \

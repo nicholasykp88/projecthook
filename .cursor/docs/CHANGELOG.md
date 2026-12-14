@@ -3,6 +3,21 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.169
+
+**Qwen deleting its own temp folder is no longer put to the reader; its settings still are.**
+
+- The reader, 01:35, about organization's Qwen: "rm -rf .playwright-mcp .qwen/tmp … Allow it? how?", then "B".
+  The guard's shell pattern ended `\.(?:cursor|qwen)\b`, so any path under `.qwen/` was asked as if it were
+  `.qwen/settings.json` — the one file there that lists the hooks.
+- `guard-hooks.py` `QWEN_GUARDED`: `.qwen` counts unless it is followed by `/<plain name>` other than
+  `settings.json` with no `..` after it. `SHELL_WRITE_ANYWHERE` and `writes_into_hooks()`'s copy check both use
+  it. `.qwen`, `.qwen/`, `.qwen/*`, `.qwen/s*`, `.qwen/tmp/../settings.json` and the settings file are still
+  asked; `.cursor` is unchanged.
+- Suite: seven new checks in section 2. On `.168`'s hooks: 664 passed, 2 failed (the temp-folder delete and copy
+  asked). Here: 666 passed, 0 failed.
+- Rollback point: `.168` = projectHook SVN r194, GitHub `v2026-11-25.168`.
+
 ## 2026-11-25.168
 
 **The reload line is said once, and only to a chat that was open during the update.**
