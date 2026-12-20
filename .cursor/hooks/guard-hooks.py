@@ -162,6 +162,22 @@ def outside(word: str, project: Path) -> bool:
     return not any(path.is_relative_to(root) for root in (project, *SCRATCH))
 
 
+def in_scratch(word: str, base: Path, project: Path) -> bool:
+    """Whether `word`, resolved from `base`, lies under `SCRATCH` or the project's `.qwen/tmp` — Qwen's own scratch.
+
+    Measured in organization 18:04–18:11: it ignores `.qwen` in SVN, so a `.qwen` inside any word matched as an
+    ignored name — a temp page under `.qwen/tmp` and a `find` in Qwen's memory folder were asked as "cannot be
+    undone". A `..` or a link out resolves elsewhere and is judged as before. Inside the project only `.qwen/tmp`
+    counts: a project may itself live under `/tmp`."""
+    try:
+        path = (base / Path(word.strip("'\"")).expanduser()).resolve()
+    except (OSError, ValueError):
+        return False
+    if path.is_relative_to(project.resolve()):
+        return path.is_relative_to((project / ".qwen" / "tmp").resolve())
+    return any(path.is_relative_to(root) for root in SCRATCH)
+
+
 def not_undoable(command: str, cwd: Path) -> str:
     """What in a shell command SVN could not undo, or "" — an ignored name or an outside path that a writing part
     names, a `>` target of either, or any writing part after a `cd` into one."""
@@ -177,6 +193,8 @@ def not_undoable(command: str, cwd: Path) -> str:
         words = ["sh", *command.split()]
 
     def reached(word: str) -> bool:
+        if in_scratch(word, cwd, project):
+            return False
         return names_ignored(word, names) or outside(word, project)
 
     parts: list[list[str]] = [[]]
@@ -392,6 +410,8 @@ def main() -> int:
             parts = path.relative_to(project).parts
         except ValueError:
             parts = ()
+        if in_scratch(str(path), project, project):
+            return hookkit.allow()
         if any(part in names for part in parts) or outside(str(path), project):
             return hookkit.ask(
                 f"This edit changes `{path}`, which SVN does not keep — it cannot be undone from SVN. Allow it?",

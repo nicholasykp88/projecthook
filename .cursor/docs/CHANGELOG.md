@@ -3,6 +3,25 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.171
+
+**Qwen's own scratch — its temp folder in the project, its memory folder — is no longer asked as "cannot be undone".**
+
+- The reader, 18:28: "fix it. and simulate again". At 18:04:58, 18:09:18 and 18:11:04 organization's Qwen was asked
+  for a `find` in its memory folder, an edit of `.qwen/tmp/kept-harness2.html`, and `rm -f …/.qwen/tmp/… && rm -rf
+  …/.playwright-mcp`. `.169` fixed only `QWEN_GUARDED`; organization's `svn:ignore` lists `.qwen`, so
+  `not_undoable()`'s ignored-name match and the tool path's caught every path through `.qwen`.
+- `guard-hooks.py` `in_scratch()`: a word (resolved from the command's folder) or an edit path under `SCRATCH` or
+  the project's `.qwen/tmp` is not asked. Inside the project only `.qwen/tmp` counts — the first draft let every
+  path through in the suite's project under `/tmp` (9 failures), so that line is the suite's catch. A `..` out,
+  another file under `.qwen`, the settings file, `data` and `config.yaml` are still asked.
+- Simulation: every guard `ask` in organization's decisions.log from 18:00 replayed on `.170` and here. Qwen's
+  scratch went from `ask` to `allow` (find, temp edit, temp delete); `config.yaml` edits and the `chown` naming
+  `.cursor/docs` stay `ask`. The suite's Qwen and Cursor sessions: 33 steps each, as expected.
+- Replaying on organization's installed guard wrote 35 `ask` lines into its decisions.log (18:18:03–04,
+  18:48:00–12) — not the reader's; leave them out of any count. Replays now run a copy.
+- Suite: seven new checks. On `.170`'s guard: 674 passed, 4 failed. Here: 678 passed, 0 failed.
+
 ## 2026-11-25.170
 
 **A user's upload is no longer demanded in a trace; an owner change is no longer asked as "cannot be undone".**

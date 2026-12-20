@@ -5720,6 +5720,16 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
   sv_guard "an owner change outside the project -> asked" ask "chown nobody /etc/hosts"
   sv_guard "an owner change, then a delete -> asked" ask "chown nobody data/a && rm data/a"
   sv_guard "an owner change of the hooks -> asked" ask "chown nobody .cursor/hooks/guard-hooks.py"
+  # Measured in organization 18:04–18:11: it ignores `.qwen`, and Qwen's own scratch was asked as "cannot be undone".
+  svn propset svn:ignore "$(printf 'data\nconfig.yaml\n.qwen\n')" "$SV" >/dev/null 2>&1
+  sv_guard "Qwen's temp folder, .qwen ignored -> allowed" allow "rm -rf .qwen/tmp"
+  sv_guard "Qwen's temp page by full path -> allowed" allow "rm -f $SV/.qwen/tmp/kept-harness2.html && rm -rf $SV/.playwright-mcp"
+  sv_guard "a search in Qwen's memory folder -> allowed" allow "find $HOME/.qwen/projects/x/memory -type f | sort"
+  sv_guard "a .. out of Qwen's temp folder -> asked" ask "rm -f .qwen/tmp/../notes.txt"
+  sv_guard "the ignored data, .qwen ignored -> asked" ask "rm -rf data"
+  sv_edit "editing Qwen's temp page -> allowed" allow "$SV/.qwen/tmp/x.html"
+  sv_edit "editing another file under .qwen -> asked" ask "$SV/.qwen/notes.txt"
+  svn propset svn:ignore "$(printf 'data\nconfig.yaml\n')" "$SV" >/dev/null 2>&1
   sv_edit "editing the ignored settings -> asked" ask "$SV/config.yaml"
   sv_edit "editing inside the ignored folder -> asked" ask "$SV/data/notes.txt"
   sv_edit "editing tracked code -> allowed" allow "$SV/app.py"
