@@ -338,11 +338,17 @@ def code_changed_since_deploy(project: Path) -> list[Path]:
 
     Uses file times rather than a second hash store: `Last deploy` is already written by the gate, so this
     adds no state. A project with no recorded deploy is not judged — there is nothing to compare to.
+
+    **What SVN ignores is the app's data, not its code.** Measured in organization, 2026-12-20 17:03: a user's
+    uploaded `data/uploads/…/f2552b….html` and five daily backups of it were demanded in trace 23's `Involved:`
+    line, and the agent wrote all six there. A top-level name in `svn.ignored_names()` is left out.
     """
     when = last_deploy(project)
     if when is None:
         return []
-    return hookkit.code_changed_since(project, when)
+    ignored = svn.ignored_names(project) if not SVN_MISSING else set()
+    return [path for path in hookkit.code_changed_since(project, when)
+            if path.relative_to(project).parts[0] not in ignored]
 
 
 def stale_documents(project: Path) -> list[str]:

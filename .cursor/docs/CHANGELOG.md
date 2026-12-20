@@ -3,6 +3,26 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.170
+
+**A user's upload is no longer demanded in a trace; an owner change is no longer asked as "cannot be undone".**
+
+- The reader, 17:32: "fix it", after the 17:11 check of organization's Qwen. At 17:03:38 organization's release 316
+  was refused because `data/uploads/2026/12/f2552b….html` and five daily backups of it "changed since the last
+  deploy but is not in the `Involved:` line of trace 23"; the agent wrote all six into FLOW.md. `data` is in
+  organization's `svn:ignore`: it is the app's data, not its code. `hookkit.code_changed_since` walks every `.html`.
+- `gate-release.py` `code_changed_since_deploy()`: a path whose top-level name is in `svn.ignored_names()` is left
+  out. It feeds the stale-document check, the trace-list check and the no-service commit check; `read-journal.py`
+  and the unreadable-file check (which must still see `config.yaml`) are unchanged. Live, from release 315's time:
+  15 files before, 9 after — the 6 uploads gone.
+- At 17:05:19 the release gate refused the restart, "`IMG_8143.PNG` is root:root 600 … (`chown`), then restart", and
+  `guard-hooks.py` then asked twice for that `chown`, as "cannot be undone from SVN". `not_undoable()` now judges a
+  `chown`/`chgrp` part by outside paths only. `chown … /etc/passwd`, a `chown` on `.cursor/`, and a delete in the
+  same command are still asked. Live: organization's 17:05 command → `allow`; `chown organization /etc/passwd` → `ask`.
+- Suite: five new checks. On `.169`'s hooks: 669 passed, 2 failed (the upload demanded, the `chown` asked). Here:
+  671 passed, 0 failed.
+- Not done here: organization's FLOW.md trace 23 still lists the six uploads — remove them in that window.
+
 ## 2026-11-25.169
 
 **Qwen deleting its own temp folder is no longer put to the reader; its settings still are.**

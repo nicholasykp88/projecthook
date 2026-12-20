@@ -202,8 +202,12 @@ def not_undoable(command: str, cwd: Path) -> str:
             return " ".join(part)[:80]
         # A copy is judged by its destination: `cp data/app.db /tmp/t.db` takes a scratch copy.
         arguments = part[-1:] if program == "cp" else part[1:]
+        # An owner change loses no content and another `chown` reverses it, so an ignored name is not asked; a
+        # path outside the project still is. Measured: `gate-release.py` refused organization's restart at 17:05
+        # saying "`chown`, then restart", and this guard then asked twice for that `chown`.
+        owner_only = program in ("chown", "chgrp")
         for word in arguments:
-            if reached(word):
+            if outside(word, project) if owner_only else reached(word):
                 return word[:80]
     return ""
 

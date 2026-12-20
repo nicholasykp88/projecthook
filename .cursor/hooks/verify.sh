@@ -3397,6 +3397,22 @@ check_inv() {
 check_inv "a changed file only in the file map is demanded" "$(inv_run)" "chat.py,routers/chat.py"
 printf 'Involved: routers/chat.py (since 2), chat.py\n' >> "$INV/.cursor/docs/FLOW.md"
 check_inv "changed files in Involved lines pass" "$(inv_run)" ""
+# Measured in organization 17:03: a user's uploaded `.html` under the SVN-ignored `data` was demanded in a trace.
+mkdir -p "$INV/data/uploads" "$INV/static/data"
+printf '<p>upload</p>\n' > "$INV/data/uploads/x.html"
+printf 'let y;\n' > "$INV/static/data/y.js"
+inv_ignored="$(python3 - "$KIT" "$INV" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+gr.svn.ignored_names = lambda project: {"data"}
+print(",".join(gr.files_missing_from_traces(Path(sys.argv[2]))))
+PY
+)"
+check_inv "an SVN-ignored upload is not demanded in a trace" "$inv_ignored" "static/data/y.js"
+rm -rf "$INV/data" "$INV/static/data"
 # The plan names traces: only those traces' lists count. Three header shapes, a trace with no list, an unknown id.
 printf '# f\n\n## Traces\n\n1. send.\nInvolved: static/chat.js (since 1)\n\n**2. support.**\nInvolved: routers/chat.py (since 2), chat.py\n\n3. **report.**\nno list yet\n\n## Notes\n\nInvolved: chat.py\n' > "$INV/.cursor/docs/FLOW.md"
 inv_plan() {
@@ -5699,6 +5715,11 @@ if command -v svn >/dev/null 2>&1 && command -v svnadmin >/dev/null 2>&1; then
   sv_guard "a delete on its own line after a read -> asked" ask "$(printf 'echo ok\nrm -rf data')"
   sv_guard "a commit message saying data -> allowed" allow 'python3 .cursor/hooks/svn.py commit -m "fix data export"'
   sv_guard "a check of tracked code -> allowed" allow "node --check a.js && echo ok | tail -4"
+  # Measured in organization 17:05: the release check said "`chown`, then restart", and this guard asked for it.
+  sv_guard "an owner change of an ignored file -> allowed" allow "chown nobody config.yaml && stat -c %U config.yaml"
+  sv_guard "an owner change outside the project -> asked" ask "chown nobody /etc/hosts"
+  sv_guard "an owner change, then a delete -> asked" ask "chown nobody data/a && rm data/a"
+  sv_guard "an owner change of the hooks -> asked" ask "chown nobody .cursor/hooks/guard-hooks.py"
   sv_edit "editing the ignored settings -> asked" ask "$SV/config.yaml"
   sv_edit "editing inside the ignored folder -> asked" ask "$SV/data/notes.txt"
   sv_edit "editing tracked code -> allowed" allow "$SV/app.py"
