@@ -3,18 +3,54 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.173
+
+**A part the plan calls new must be in every document the plan says it updated.**
+
+- The reader: "check the flow and architecture are update and refered and no flaws", then "why it was wrong. not
+  just fix your work, you need to know the root cause." The check found four wrong lines in this kit's own documents.
+- **The root cause, measured.** Facts written with no command behind them, and a kit whose own release nothing
+  reads. `decisions.log` holds no line on 2026-12-21 (the last on 2026-12-20 23:41:32, the next 2026-12-22 01:00:20):
+  the `.172` turn paused over a day, and its date, worked out by hand, came out one day short. `.172`'s "seven new
+  checks" was `.171`'s sentence with new totals (683 − 678 is five). Three times in `.172`'s entry are in no log.
+  And `.172`'s plan called `this_task_text()` new and said FLOW.md was updated; FLOW.md never held it. Nothing
+  caught them: `svn.pending_code()` never counts the kit's `.cursor/` files as code, so this folder's commits are
+  never judged as a release (AGENTS.md: "no gate checks it: the steps above are checked by you");
+  `stale_documents()` passes a document when any byte of it changed; `check-drift.py` reads cited names and
+  file-map counts.
+- `gate-release.py` `new_names_missing()`: the first backticked words after each `New because:` in this task's
+  `## What I understood` must be held by each design document and CHANGELOG.md that a `Docs:` line there names;
+  otherwise `release_problems()` refuses, naming each. The label is read anywhere in a line, because organization
+  writes `Reused: … New because: …` on one line. The reader picked this over checking the kit's own release like a
+  project's (which would have caught none of the four), and over no new check.
+- The hint, in every copy: `rules.mdc` principle 4, `first-run.py`'s plan template and the two hints in
+  `gate-understanding.py`'s refusals ask `New because:` to name the new part first, in backticks. Organization's
+  three `New because:` lines were prose, so without it nothing there would be checked.
+- `.172` corrected: "seven new checks" → "five"; the three times no log holds are removed (19:08, 19:22,
+  22:52–23:20).
+- Two traps in ARCHITECTURE.md: a long pause moves the date; a copied sentence keeps its old count.
+- Suite: seven new checks — six probe cases and the kit's own plan (section 30). On `.172`'s gate: 687 passed, 3
+  failed (the missing name, the one-line label, the kit's own plan). Here: 690 passed, 0 failed.
+- Caught before release by the own-plan check: the first draft read the label where this plan quotes it in backticks
+  (`New because:`) and named the words after it as new parts. A label inside backticks is now skipped, with a check.
+- Simulation: `.172`'s plan with its documents as shipped → refused, `this_task_text` — FLOW.md; organization's
+  current plan → nothing refused (its `New because:` lines are prose); this folder's plan before this entry →
+  `new_names_missing` — CHANGELOG.md, after → nothing missing.
+- Not covered: a date or a count written into a sentence — no script judges it; the traps say to copy it from a
+  command.
+
 ## 2026-11-25.172
 
 **A release whose fix nobody has seen pass says so in the reader's question.**
 
-- The reader, 19:08: "you are a general code builder. you should able to prevent this happend". Organization's
+- The reader: "you are a general code builder. you should able to prevent this happend". Organization's
   release 317 shipped the iPhone share "fix" — a wrong one — on `Tested: … after: openHostApp … — NOT yet passed`,
   and the restart question said "Its paperwork is complete". `unproven_fix()` only looked for the words `before:`
   and `after:`; 316 and 318 shipped the same way.
 - `gate-release.py` `unproven_cases()`: each this-task `Tested:` line whose `after:` holds no `PASS` word, or only
   `PASS as code` (a code read is not a run). The restart and the no-service commit question now open with "Not proven
   yet — allowing ships untested what nobody has seen pass: `<case>` — after: <its words>", say "paperwork is in
-  place", and the `released` log line ends `; unproven: …`. The reader picked this over a refusal (19:22: "ask me,
+  place", and the `released` log line ends `; unproven: …`. The reader picked this over a refusal ("ask me,
   and say clearly it is not proven yet"): a phone fix this server cannot run still ships, by their click.
 - `this_task_text()`: `unproven_fix()` and `unproven_cases()` leave out `## Parked plans` as well as `### Last
   release` — organization's parked release-306 lines were named in plan 319's question, and one of their passes
@@ -22,10 +58,10 @@ it: what changed, and why it matters. A version with no entry here is a version 
 - Caught by simulating organization's real lines before release: a "PASS right after `after:`" rule refused
   release 318, whose browser tests passed as `after: … (PASS)` — `PASS` now counts anywhere after `after:`; and a
   "keep only `## What I understood`" cut broke four suite checks — narrowed to `## Parked plans`.
-- Suite: seven new checks. On `.171`'s gate: 679 passed, 4 failed. Here: 683 passed, 0 failed.
+- Suite: five new checks. On `.171`'s gate: 679 passed, 4 failed. Here: 683 passed, 0 failed.
 - Not covered: Qwen's private memory notes ("FIX SHIPPED", "CONFIRMED cause") — the kit does not read them.
 - Host note: Cursor's preToolUse hook failed with `spawn E2BIG` on every edit of `verify.sh` (386 KB) and of this
-  file (22:52–23:20); those edits were written by a shell script under the same plan gate, by the reader's pick.
+  file; those edits were written by a shell script under the same plan gate, by the reader's pick.
 
 ## 2026-11-25.171
 

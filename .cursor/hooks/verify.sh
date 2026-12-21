@@ -971,6 +971,47 @@ else
   FAIL=$((FAIL + 1))
 fi
 
+# **A part the plan calls new is in each document it says it updated.** Measured in `.172`: the plan's
+# `New because:` named `this_task_text()`, its `Docs:` named FLOW.md, and FLOW.md never held it.
+new_parts_project() {
+  # new_parts_project <name> <lines for What I understood> <FLOW.md text>
+  local dir
+  dir=$(docs_project "$1")
+  python3 - "$dir/.cursor/docs/WORKFLOW.md" "$2" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace("## What I understood\n\n", "## What I understood\n\n" + sys.argv[2] + "\n", 1))
+PY
+  printf '%s\n' "$3" > "$dir/.cursor/docs/FLOW.md"
+  printf '%s' "$dir"
+}
+D=$(new_parts_project docs-new-missing $'- New because: `tally()` — nothing counts it\n- Docs: FLOW.md trace 1' 'The trace names nothing new.')
+new_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$D")" | python3 "$KIT/gate-release.py" 2>&1)"
+if grep -q '"permission": "deny"' <<< "$new_out" && grep -q 'does not name them: `tally`' <<< "$new_out"; then
+  printf '  PASS  %-46s refused, the name and the document named\n' "a new part its claimed document lacks"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "a new part its claimed document lacks" "$(head -c 300 <<< "$new_out")"
+  FAIL=$((FAIL + 1))
+fi
+D=$(new_parts_project docs-new-held $'- New because: `tally()` — nothing counts it\n- Docs: FLOW.md trace 1' 'The trace calls tally() once per row.')
+check "a new part its claimed document holds -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+D=$(new_parts_project docs-new-unclaimed $'- New because: `tally()` — nothing counts it\n- Docs: ARCHITECTURE.md — the totals' 'The trace names nothing new.')
+check "a document no Docs line names -> not judged" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+D=$(new_parts_project docs-new-prose $'- New because: nothing counts the rows\n- Docs: FLOW.md trace 1' 'The trace names nothing new.')
+check "a New because with no backticked name -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+D=$(new_parts_project docs-new-inline $'- Reused: the row loop. New because: `tally()` — nothing counts it\n- Docs: FLOW.md trace 1' 'The trace names nothing new.')
+check "Reused and New because on one line -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+# Measured on this kit's own `.173` plan: lines quoting the label, `New because:` in backticks, were read as labels.
+D=$(new_parts_project docs-new-quoted $'- The plan quotes `New because: none`, and the `New because:` label beside `tally()`\n- Docs: FLOW.md trace 1' 'The trace names nothing new.')
+check "a quoted New because label is not read -> asked" ask gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+
 # Measured: release 176 shipped at VERIFY with no browser test. This is that exact shape, and it must
 # now be refused — the fixture's automatic `Tested:` line is removed to reproduce it.
 D=$(docs_project docs-tested-none)
@@ -5394,6 +5435,27 @@ if [ -n "$KITSELF" ]; then
       PASS=$((PASS + 1))
     else
       printf '  FAIL  %-46s says %s, VERSION is %s\n' "the kit's own stamp matches its VERSION" "$stated" "$want"
+      FAIL=$((FAIL + 1))
+    fi
+  fi
+  # **The kit's own plan is held to the documents it names.** Measured: `.172`'s plan called `this_task_text()`
+  # new and said FLOW.md was updated; FLOW.md never held it, and no release check runs in this folder.
+  if grep -q 'hookkit\.py' "$KITSELF/.cursor/docs/ARCHITECTURE.md" 2>/dev/null; then
+    own_new="$(python3 - "$KIT" "$KITSELF" 2>&1 <<'PY'
+import importlib.util, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location("gr", Path(sys.argv[1]) / "gate-release.py")
+gr = importlib.util.module_from_spec(spec); spec.loader.exec_module(gr)
+print("; ".join(gr.new_names_missing(Path(sys.argv[2]))))
+PY
+)"
+    own_rc=$?
+    if [ "$own_rc" -eq 0 ] && [ -z "$own_new" ]; then
+      printf '  PASS  %-46s none missing\n' "the kit's own new parts are in its documents"
+      PASS=$((PASS + 1))
+    else
+      printf '  FAIL  %-46s %s\n' "the kit's own new parts are in its documents" "$(head -c 300 <<< "$own_new")"
       FAIL=$((FAIL + 1))
     fi
   fi

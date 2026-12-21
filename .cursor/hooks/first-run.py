@@ -55,7 +55,7 @@ Next: (nothing planned)
 ## What I understood  (agent: what you think was asked, what you will change, what you assume)
 
 - (not written yet)
-- Reused: <file> `<function>`, or New because: <why nothing fits>
+- Reused: <file> `<function>`, or New because: `<the new part>` — <why nothing fits>
 - Security: <what the change exposes and how it is handled>, or Security: none because <reason>
 - Cause: <why the fault happens> — shown by <the log line or command>, or Cause: none because <not a fault>
 - Edge: `<a risky case: a save that fails, an empty input, a refused user>` → <what must happen>, or Edge: none because <reason>

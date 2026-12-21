@@ -1460,7 +1460,7 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
             f"Fill in `## What I understood` in `{where}` first. Paste these lines and change the "
             "words after each colon:\n"
             "    Asked: what the reader wants, in plain words\n"
-            "    Reused: <the file and function that already does it>, or New because: <why nothing fits>\n"
+            "    Reused: <the file and function that already does it>, or New because: `<the new part>` — <why nothing fits>\n"
             "    Security: <what the change exposes and how it is handled>, or Security: none because <reason>\n"
             "    Cause: <why the fault happens> — shown by <the log line or command>, or Cause: none because <not a fault>\n"
             "    Edge: `<a risky case>` → <what must happen>, one line each, or Edge: none because <reason>\n"
@@ -1623,7 +1623,8 @@ def judge_edit(payload: dict, target: str, chat: str | None, command: str | None
     if reused_or_new(project) == "missing":
         problems.append((
             f"`{where}` does not say what already does this job. Add one line to the restatement: "
-            "`Reused: <file> `function`` when something exists, or `New because: <why nothing fits>`.",
+            "`Reused: <file> `function`` when something exists, or `New because:` naming the new part first, in "
+            "backticks, and why nothing fits.",
             f"Edit blocked: the restatement in {where} names no existing code. Before adding anything, "
             "find what already does it — `AGENTS.md` says which file owns what, `ARCHITECTURE.md` holds "
             "the rules. Then write either `Reused: <path> ``<name>``` or `New because: <reason>`. A "

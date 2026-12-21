@@ -732,6 +732,46 @@ def unproven_fix(project: Path) -> bool:
                    for line in hookkit.field_lines(text, "tested"))
 
 
+# `New because:` anywhere in a line: organization writes `Reused: … New because: …` on one line, and
+# `hookkit.field_pairs()` reads only a line's first label.
+NEW_BECAUSE = re.compile(r"\bNew because:(.*)", re.I)
+# A document a `Docs:` line names: `Docs: FLOW.md trace 5, ARCHITECTURE.md — the gates`.
+NAMED_DOCUMENT = re.compile(r"\b[\w-]+\.md\b")
+
+
+def new_names_missing(project: Path) -> list[str]:
+    """Each part this task calls new that a document it says it updated does not hold, as "`name` — FLOW.md".
+
+    The part is the first backticked words after a `New because:`, a trailing `()` dropped; the documents are the
+    design documents and CHANGELOG.md that a `Docs:` line of `## What I understood` names and the project keeps.
+    **Measured in `.172`:** the plan's `New because:` named `this_task_text()` and its `Docs:` named FLOW.md; FLOW.md
+    never held it, and `stale_documents()` passed FLOW.md because other lines of it had changed.
+    """
+    try:
+        text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return []
+    plan = hookkit.section(this_task_text(text), "## What I understood")
+    names: list[str] = []
+    for line in plan.splitlines():
+        for found in NEW_BECAUSE.finditer(line):
+            # A label inside backticks (`New because:`) is the plan quoting the label, not using it.
+            if line.count("`", 0, found.start()) % 2:
+                continue
+            first = BACKTICKED.search(found.group(1))
+            if first:
+                names.append(first.group(1).removesuffix("()"))
+    claimed = {name for line in hookkit.field_lines(plan, "docs") for name in NAMED_DOCUMENT.findall(line)}
+    missing: list[str] = []
+    for document in (*hookkit.DESIGN_DOCS, "CHANGELOG.md"):
+        path = hookkit.doc(project, document)
+        if document not in claimed or not path.is_file():
+            continue
+        held = path.read_text(errors="replace")
+        missing += [f"`{name}` — {document}" for name in names if name not in held]
+    return missing
+
+
 def verdict(project: Path, committing: bool = False) -> dict[str, str]:
     """Allow, or deny with every problem the release has — one refusal, not one per attempt.
 
@@ -902,6 +942,24 @@ def release_problems(project: Path, committing: bool = False) -> Iterator[dict[s
                 "changed since then. Update the section this change made inaccurate (and the "
                 "`Last verified against the code` line), then retry. A note in "
                 f"`{hookkit.STATE_FILE}` does not count — the document has to hold the change."
+            ),
+        }
+
+    # **A document that changed is not a document that holds the change.** `stale_documents()` passes FLOW.md
+    # when any line of it moved; this asks for the part the plan itself calls new.
+    missing = new_names_missing(project)
+    if missing:
+        listed = "; ".join(missing)
+        yield {
+            "permission": "deny",
+            "user_message": (
+                f"The plan calls these new, and a document it says it updated does not name them: {listed}. "
+                "The release waits until that document describes them."
+            ),
+            "agent_message": (
+                f"Deploy blocked: {listed}. Each is the first backticked name after a `New because:` in {where}, "
+                "and a `Docs:` line there says that document was updated. Describe it in that document, or correct "
+                "the `Docs:` line."
             ),
         }
 
