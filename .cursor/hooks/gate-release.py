@@ -673,22 +673,63 @@ def untested_edges(project: Path) -> list[str]:
     return problems
 
 
-def unproven_fix(project: Path) -> bool:
-    """Whether the plan names a fault's cause but no `Tested:` line of this task shows `before:` and `after:`.
+# An `after:` that is a run that passed: the word PASS anywhere after it — organization writes `after: <what it
+# saw> (PASS)`. `PASS as code` is a code read, not a run; `NOT yet passed` holds no PASS word.
+AFTER_PASSED = re.compile(r"\bafter:.*\bPASS\b(?!\s+as\s+code)", re.I)
 
-    `Cause: none because …` is not a fix and passes. The `### Last release` block is stripped first, so the
-    previous release's before/after cannot prove this one.
+
+PARKED_PLANS = re.compile(r"^## Parked plans\b.*?(?=^## |\Z)", re.M | re.S)
+
+
+def this_task_text(text: str) -> str:
+    """A state file without its `### Last release` block and its `## Parked plans` section — this task only.
+
+    Measured in organization's WORKFLOW.md: `## Parked plans` held release 306's `Tested:` lines, and one of their
+    passes counted as proof for plan 319."""
+    return hookkit.RELEASE_BLOCK.sub("", PARKED_PLANS.sub("", text))
+# The reader's question opens with this when `unproven_cases()` names any.
+UNPROVEN = "Not proven yet — allowing ships untested what nobody has seen pass: {}. "
+
+
+def unproven_cases(project: Path) -> list[str]:
+    """Each `Tested:` line of this task whose `after:` is not a pass, as `<case> — after: <its words>`.
+
+    **Measured in organization, release 317:** the iPhone share "fix" shipped on `after: pending vega's build — NOT
+    yet passed`, the question said "Its paperwork is complete", and the fix was wrong. Code the server cannot run
+    still ships — the reader decides — but the question names it first. The `### Last release` block is stripped.
     """
     try:
         text = hookkit.state_path(project).read_text(errors="replace")
+    except OSError:
+        return []
+    cases: list[str] = []
+    for line in hookkit.field_lines(this_task_text(text), "tested"):
+        if "after:" not in line.lower() or AFTER_PASSED.search(line):
+            continue
+        named = re.search(r"`([^`]+)`", line)
+        after = line[line.lower().index("after:") + len("after:"):].strip()
+        if len(after) > 200:
+            after = after[:200].rsplit(" ", 1)[0] + " …"
+        cases.append(f"`{named.group(1) if named else line[:60]}` — after: {after}")
+    return cases
+
+
+def unproven_fix(project: Path) -> bool:
+    """Whether the plan names a fault's cause but no `Tested:` line of this task shows `before:` and `after:`.
+
+    `Cause: none because …` is not a fix and passes. Only this task counts (`this_task_text()`), so the previous
+    release's before/after and a parked plan's cannot prove this one. A pending `after:` passes here — the reader
+    picked that, 2026-12-20 — and `unproven_cases()` names it in their question instead.
+    """
+    try:
+        text = this_task_text(hookkit.state_path(project).read_text(errors="replace"))
     except OSError:
         return False
     causes = [claim for claim in hookkit.field_lines(text, "cause") if not hookkit.is_skeleton(claim)]
     if all(claim.lower().startswith("none because") for claim in causes):
         return False
-    this_task = hookkit.RELEASE_BLOCK.sub("", text)
     return not any("before:" in line.lower() and "after:" in line.lower()
-                   for line in hookkit.field_lines(this_task, "tested"))
+                   for line in hookkit.field_lines(text, "tested"))
 
 
 def verdict(project: Path, committing: bool = False) -> dict[str, str]:
@@ -1385,9 +1426,11 @@ def commit_release(project: Path, payload: dict) -> int:
         )
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
+    unproven = unproven_cases(project)
     return hookkit.ask(
-        f"{newer_kit_note()}Commit {project.name}{release}? It has no service here, so this commit is the release. "
-        "Its paperwork is complete: approval, restatement, test and log line were checked, and the stamps, "
+        f"{newer_kit_note()}{UNPROVEN.format('; '.join(unproven)) if unproven else ''}"
+        f"Commit {project.name}{release}? It has no service here, so this commit is the release. "
+        "Its paperwork is in place: approval, restatement, test and log line were checked, and the stamps, "
         "release page and changelog wherever the project keeps them.",
         "The release checks passed; the commit is now the reader's decision. It is recorded only if they allow it "
         "and nothing is left uncommitted.",
@@ -1399,13 +1442,16 @@ def record_release(project: Path, chat: str | None) -> None:
     A newer kit on GitHub is journaled for `chat`, the chat that ran the release."""
     stamp = read_config_release(project)
     revision = svn.revision(project)
+    unproven = unproven_cases(project)
     record_deploy(project, stamp, datetime.now().strftime("%Y-%m-%d %H:%M"), revision)
     # The document hashes describe the project as it is *at this release*, which is what the next
     # deploy compares against. Written here and nowhere else, so they cannot be set by hand.
     record_documents(project)
     reset_for_next_task(project)
     committed = f" svn r{revision}" if revision else ""
-    hookkit.record("released", f"{project.name} {stamp or '(no stamp)'}{committed} recorded; the task in {hookkit.STATE_FILE} is reset")
+    shipped_untested = f"; unproven: {'; '.join(unproven)}" if unproven else ""
+    hookkit.record("released", f"{project.name} {stamp or '(no stamp)'}{committed} recorded; the task in "
+                               f"{hookkit.STATE_FILE} is reset{shipped_untested}")
     # **The agent learns of a newer kit from the reply check, not from this hook's answer.** Measured in
     # organization release 226: an allowed restart shows the agent only the command's output, so `.92`'s
     # request in `agent_message` never arrived. `nudge-reply.py` reads this line.
@@ -1528,10 +1574,12 @@ def main() -> int:
     stamp = read_config_release(project)
     release = f" as release {stamp}" if stamp else ""
     committed = " Everything on disk is committed to SVN." if svn.configured(project) else ""
+    unproven = unproven_cases(project)
     # **The kit note goes first.** Measured in organization: as the last sentence of this question it was
     # allowed in 8 seconds and never read.
     return hookkit.ask(
-        f"{newer_kit_note()}Restart {project.name}{release}? Its paperwork is complete: approval, restatement, test "
+        f"{newer_kit_note()}{UNPROVEN.format('; '.join(unproven)) if unproven else ''}"
+        f"Restart {project.name}{release}? Its paperwork is in place: approval, restatement, test "
         f"and log line were checked, and the stamps, release page and changelog wherever the project keeps them.{committed}",
         "The release checks passed; the restart is now the reader's decision. It is recorded only if they "
         "allow it and it runs.",

@@ -934,6 +934,42 @@ fi
 D=$(docs_project docs-cause-proven $'Cause: rounded twice — shown by total=10.01\nTested: `rounding` -> before: FAIL; after: PASS')
 check "a Cause with before/after -> asked" ask gate-release.py \
   "{\"command\":\"systemctl restart $(basename "$D")\"}"
+# Measured in organization, release 317: the iPhone share "fix" shipped on a pending `after:`, and was wrong.
+# The reader picked "ask me, and say clearly it is not proven yet" (2026-12-20): such a fix is asked, never refused.
+for shape in "pending|after: pending vega's build — NOT yet passed|share on a rebuilt app" "code|after: PASS as code|share"; do
+  IFS='|' read -r tag after case <<< "$shape"
+  D=$(docs_project "docs-cause-$tag" "Cause: open refused — shown by the Xcode log"$'\n'"Tested: \`$case\` -> before: FAIL; $after")
+  pend_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$D")" | python3 "$KIT/gate-release.py" 2>&1)"
+  if grep -q '"permission": "ask"' <<< "$pend_out" && grep -q "nobody has seen pass: \`$case\`" <<< "$pend_out"; then
+    printf '  PASS  %-46s asked, the case named\n' "a fix whose after: is $tag -> asked, named"
+    PASS=$((PASS + 1))
+  else
+    printf '  FAIL  %-46s %s\n' "a fix whose after: is $tag -> asked, named" "$(head -c 300 <<< "$pend_out")"
+    FAIL=$((FAIL + 1))
+  fi
+done
+# Measured in organization: `## Parked plans` below the task held release 306's passes; they must not prove this one.
+D=$(docs_project docs-cause-parked $'Cause: x — shown by y\nTested: `share` -> PASS\n\n## Parked plans\n\n### old\nTested: `rounding` -> before: FAIL; after: PASS')
+check "a parked plan's before/after proves nothing -> refused" deny gate-release.py \
+  "{\"command\":\"systemctl restart $(basename "$D")\"}"
+D=$(docs_project docs-cause-mixed $'Cause: open refused — shown by the Xcode log\nTested: `the tray` -> before: FAIL; after: PASS\nTested: `share on a rebuilt app` -> before: FAIL; after: pending vega\'s build')
+mixed_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$D")" | python3 "$KIT/gate-release.py" 2>&1)"
+if grep -q '"permission": "ask"' <<< "$mixed_out" && grep -q 'nobody has seen pass: `share on a rebuilt app`' <<< "$mixed_out" \
+   && ! grep -q 'the tray` —' <<< "$mixed_out" && ! grep -q 'paperwork is complete' <<< "$mixed_out"; then
+  printf '  PASS  %-46s asked, the pending case named\n' "one pass, one pending -> the question names it"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "one pass, one pending -> the question names it" "$(head -c 300 <<< "$mixed_out")"
+  FAIL=$((FAIL + 1))
+fi
+proven_out="$(printf '{"command":"systemctl restart %s"}' "$(basename "$(docs_project docs-cause-allpass $'Cause: x — shown by y\nTested: `rounding` -> before: FAIL; after: PASS (10.00)')")" | python3 "$KIT/gate-release.py" 2>&1)"
+if grep -q '"permission": "ask"' <<< "$proven_out" && ! grep -q 'Not proven' <<< "$proven_out"; then
+  printf '  PASS  %-46s asked, nothing named\n' "every after: a PASS -> no unproven note"
+  PASS=$((PASS + 1))
+else
+  printf '  FAIL  %-46s %s\n' "every after: a PASS -> no unproven note" "$(head -c 300 <<< "$proven_out")"
+  FAIL=$((FAIL + 1))
+fi
 
 # Measured: release 176 shipped at VERIFY with no browser test. This is that exact shape, and it must
 # now be refused — the fixture's automatic `Tested:` line is removed to reproduce it.

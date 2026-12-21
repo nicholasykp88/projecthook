@@ -3,6 +3,30 @@
 One entry per release, newest first. Written for the person who installs this, not for the person who wrote
 it: what changed, and why it matters. A version with no entry here is a version nobody can explain later.
 
+## 2026-11-25.172
+
+**A release whose fix nobody has seen pass says so in the reader's question.**
+
+- The reader, 19:08: "you are a general code builder. you should able to prevent this happend". Organization's
+  release 317 shipped the iPhone share "fix" — a wrong one — on `Tested: … after: openHostApp … — NOT yet passed`,
+  and the restart question said "Its paperwork is complete". `unproven_fix()` only looked for the words `before:`
+  and `after:`; 316 and 318 shipped the same way.
+- `gate-release.py` `unproven_cases()`: each this-task `Tested:` line whose `after:` holds no `PASS` word, or only
+  `PASS as code` (a code read is not a run). The restart and the no-service commit question now open with "Not proven
+  yet — allowing ships untested what nobody has seen pass: `<case>` — after: <its words>", say "paperwork is in
+  place", and the `released` log line ends `; unproven: …`. The reader picked this over a refusal (19:22: "ask me,
+  and say clearly it is not proven yet"): a phone fix this server cannot run still ships, by their click.
+- `this_task_text()`: `unproven_fix()` and `unproven_cases()` leave out `## Parked plans` as well as `### Last
+  release` — organization's parked release-306 lines were named in plan 319's question, and one of their passes
+  made it look proven.
+- Caught by simulating organization's real lines before release: a "PASS right after `after:`" rule refused
+  release 318, whose browser tests passed as `after: … (PASS)` — `PASS` now counts anywhere after `after:`; and a
+  "keep only `## What I understood`" cut broke four suite checks — narrowed to `## Parked plans`.
+- Suite: seven new checks. On `.171`'s gate: 679 passed, 4 failed. Here: 683 passed, 0 failed.
+- Not covered: Qwen's private memory notes ("FIX SHIPPED", "CONFIRMED cause") — the kit does not read them.
+- Host note: Cursor's preToolUse hook failed with `spawn E2BIG` on every edit of `verify.sh` (386 KB) and of this
+  file (22:52–23:20); those edits were written by a shell script under the same plan gate, by the reader's pick.
+
 ## 2026-11-25.171
 
 **Qwen's own scratch — its temp folder in the project, its memory folder — is no longer asked as "cannot be undone".**
